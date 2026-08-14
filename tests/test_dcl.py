@@ -306,3 +306,219 @@ def test_class_weight_recovers_starved_minority(policy):
     rec_wt = minority_recall("balanced_sqrt")
     assert rec_none < 0.9                                  # unweighted starves the rare class
     assert rec_wt > rec_none                               # sqrt-damped weights recover it
+
+
+# ---------------------------------------------------------------------------
+# Classifier fast path + accuracy diagnostics (2026-07-17)
+# ---------------------------------------------------------------------------
+
+@pytest.mark.skipif(not pytest.importorskip("xgboost"), reason="xgboost required")
+def test_xgb_estimator_inplace_predict_matches_sklearn():
+    """The Booster.inplace_predict fast path must reproduce sklearn's predict
+    exactly (argmax over the same probabilities, dense-class mapping intact)."""
+    from agents.dcl import _XGBEstimator
+    rng = np.random.default_rng(0)
+    X = rng.random((800, 12)).astype(np.float32)
+    y = rng.integers(0, 4, 800)
+    y[y == 1] = 3                       # sparse label set → exercises _classes map
+    est = _XGBEstimator(n_classes=4, params={'n_estimators': 30, 'max_depth': 4})
+    est.fit(X, y)
+    Xt = rng.random((300, 12)).astype(np.float32)
+    fast = est.predict(Xt)
+    slow = est._classes[est._clf.predict(Xt).astype(int)].astype(int)
+    np.testing.assert_array_equal(fast, slow)
+    assert set(np.unique(fast)).issubset({0, 2, 3})
+
+
+def test_decomposition_fit_logs_accuracy_metrics():
+    """fit() records in-sample accuracy each round and, from the second round
+    on, out-of-sample accuracy of the previous classifier on the fresh data."""
+    env = _make_env(T=6)
+    decomp = build_decomposition('sequential', env, estimator_kind='xgboost')
+    rng = np.random.default_rng(3)
+    n = env.config.n_assets
+
+    def dataset(seed):
+        r = np.random.default_rng(seed)
+        states = []
+        labels = []
+        for _ in range(30):
+            s = State(r.uniform(0, 1, n), np.zeros(n), np.zeros(n),
+                      np.zeros(n), np.zeros(n))
+            states.append(s)
+            labels.append(r.integers(0, 3, n))
+        return states, np.stack(labels)
+
+    s0, l0 = dataset(1)
+    decomp.fit(s0, l0)
+    m0 = decomp.last_fit_metrics
+    assert {'clf_train_acc', 'clf_train_balanced_acc', 'clf_rows',
+            'clf_frac_nonzero_label'} <= set(m0)
+    assert 'clf_oos_acc' not in m0          # round 0: no previous classifier
+
+    s1, l1 = dataset(2)
+    decomp.fit(s1, l1)
+    m1 = decomp.last_fit_metrics
+    assert 'clf_oos_acc' in m1 and 'clf_oos_balanced_acc' in m1
+    assert 0.0 <= m1['clf_oos_acc'] <= 1.0
+    assert 0.0 <= m1['clf_train_acc'] <= 1.0
+
+
+def test_decomposition_score_without_fitting():
+    """score() evaluates the current classifier without touching it — {} before
+    the first fit, fresh-data metrics after (the mini-batch-round OOS path)."""
+    env = _make_env(T=6)
+    decomp = build_decomposition('sequential', env, estimator_kind='xgboost')
+    n = env.config.n_assets
+    r = np.random.default_rng(5)
+    states = [State(r.uniform(0, 1, n), np.zeros(n), np.zeros(n),
+                    np.zeros(n), np.zeros(n)) for _ in range(20)]
+    labels = np.stack([r.integers(0, 3, n) for _ in range(20)])
+    assert decomp.score(states, labels) == {}          # never fitted
+    decomp.fit(states, labels)
+    m = decomp.score(states, labels)
+    assert {'clf_oos_acc', 'clf_oos_balanced_acc'} == set(m)
+    assert 0.0 <= m['clf_oos_acc'] <= 1.0
+    # score() must not alter the estimator or its fit metrics
+    before = dict(decomp.last_fit_metrics)
+    decomp.score(states, labels)
+    assert decomp.last_fit_metrics == before
+
+
+# ---------------------------------------------------------------------------
+# Round-3 features: CPI blending, weighted fitting, buffer retention policies
+# ---------------------------------------------------------------------------
+
+def _labelled_states(env, n=25, seed=5):
+    """n reset-like states with varied conditions (h=0 so renovate is feasible)."""
+    N = env.config.n_assets
+    r = np.random.default_rng(seed)
+    states = []
+    for k in range(n):
+        s = State(r.uniform(0.1, 0.9, N), np.zeros(N), np.zeros(N),
+                  np.zeros(N), np.zeros(N))
+        s.t = int(k % env.config.T)
+        states.append(s)
+    return states
+
+
+def test_cpi_mixture_deterministic_and_blends():
+    pytest.importorskip("xgboost")
+    env = _make_env(T=6)
+    dec = build_decomposition('independent', env, estimator_kind='xgboost')
+    states = _labelled_states(env, n=30)
+    N = env.config.n_assets
+
+    # prev policy: mostly-none labels (asset 0 repairs, keeping 2 classes so the
+    # classifier fit is well-posed); new policy: all-renovate labels
+    lab_prev = np.zeros((len(states), N), dtype=int)
+    lab_prev[:, 0] = 1
+    dec.fit(states, lab_prev)
+    dec.snapshot_prev()
+    dec.fit(states, np.full((len(states), N), 2, dtype=int))
+    a_new = dec.act(states[0])
+    a_prev = dec.act(states[0], use_prev=True)
+    assert np.any(a_new != a_prev), "prev/new policies should differ for this test"
+
+    agent = DCLAgent(dec, None, env, 'independent', cpi_alpha=0.5, cpi_seed=3)
+    # deterministic: same (seed, state) -> same coin -> same action
+    for s in states[:6]:
+        assert np.array_equal(agent.act(s), agent.act(s))
+    # alpha=1: always the NEW classifier; alpha~0+: (coin >= alpha) -> always prev
+    hi = DCLAgent(dec, None, env, 'independent', cpi_alpha=1.0, cpi_seed=3)
+    lo = DCLAgent(dec, None, env, 'independent', cpi_alpha=1e-12, cpi_seed=3)
+    assert np.array_equal(hi.act(states[0]), a_new)
+    assert np.array_equal(lo.act(states[0]), a_prev)
+    # alpha=0.5: both policies appear across states (mixture actually mixes)
+    used_new = used_prev = 0
+    for s in states:
+        a = agent.act(s)
+        if np.array_equal(a, dec.act(s)):
+            used_new += 1
+        elif np.array_equal(a, dec.act(s, use_prev=True)):
+            used_prev += 1
+    assert used_new > 0 and used_prev > 0
+
+    # without a snapshot, the prev side of the coin falls back to the heuristic
+    dec2 = build_decomposition('independent', env, estimator_kind='xgboost')
+    dec2.fit(states, np.full((len(states), N), 2, dtype=int))
+    heur = _heuristic(env)
+    ag2 = DCLAgent(dec2, heur, env, 'independent', cpi_alpha=1e-12, cpi_seed=3)
+    assert np.array_equal(ag2.act(states[0]), heur.act(states[0]))
+
+
+def test_weighted_fit_downweights_stale_labels():
+    """Duplicate states with CONFLICTING labels: near-zero weight on one copy
+    must make the classifier follow the other (the recency-decay mechanism)."""
+    pytest.importorskip("xgboost")
+    env = _make_env(T=6)
+    N = env.config.n_assets
+    states = _labelled_states(env, n=20)
+    lab_none = np.zeros((len(states), N), dtype=int)
+    lab_ren = np.full((len(states), N), 2, dtype=int)
+    both_states = states + states
+    both_labels = np.concatenate([lab_none, lab_ren])
+
+    dec = build_decomposition('independent', env, estimator_kind='xgboost')
+    w = np.concatenate([np.full(len(states), 1e-6), np.ones(len(states))])
+    dec.fit(both_states, both_labels, state_weights=w)
+    a = dec.act(states[0])
+    assert np.count_nonzero(a == 2) > N // 2       # follows the heavy (renovate) copy
+
+    dec.fit(both_states, both_labels, state_weights=w[::-1].copy())
+    a = dec.act(states[0])
+    assert np.count_nonzero(a == 0) > N // 2       # reversed weights -> none
+
+
+def test_label_buffer_retention_policies(tmp_path):
+    """_buffer_insert: fifo keeps the newest, balanced protects acting states,
+    reservoir is a deterministic uniform sample of the whole stream."""
+    pytest.importorskip("xgboost")
+    env = _make_env(T=6)
+
+    def fresh(policy, cap):
+        trainer, _ = _trainer(env, 'sequential', 'xgboost', tmp_path,
+                              label_buffer_capacity=cap,
+                              label_buffer_policy=policy)
+        return trainer
+
+    lab = lambda k: np.full(3, k, dtype=int)       # non-none count: 3*(k != 0)
+
+    t = fresh('fifo', 4)
+    t._buffer_insert(list(range(3)), [lab(0)] * 3, 0, t.config)
+    t._buffer_insert(list(range(3, 6)), [lab(2)] * 3, 1, t.config)
+    assert t._label_buf_states == [2, 3, 4, 5]     # oldest evicted
+    assert t._label_buf_rounds == [0, 1, 1, 1]
+
+    t = fresh('balanced', 4)
+    # rounds 0-1: two acting states among six; eviction must keep both
+    t._buffer_insert([0, 1, 2], [lab(2), lab(0), lab(0)], 0, t.config)
+    t._buffer_insert([3, 4, 5], [lab(0), lab(2), lab(0)], 1, t.config)
+    kept = t._label_buf_states
+    assert 0 in kept and 4 in kept                 # acting states survive
+    assert len(kept) == 4
+
+    t1, t2 = fresh('reservoir', 4), fresh('reservoir', 4)
+    for t in (t1, t2):
+        t._buffer_insert(list(range(6)), [lab(0)] * 6, 0, t.config)
+        t._buffer_insert(list(range(6, 12)), [lab(2)] * 6, 1, t.config)
+    assert len(t1._label_buf_states) == 4 and t1._label_buf_seen == 12
+    assert t1._label_buf_states == t2._label_buf_states     # keyed_philox: deterministic
+    assert t1._label_buf_rounds == t2._label_buf_rounds
+
+
+def test_minibatch_round_with_decay_and_cpi(tmp_path):
+    """End-to-end: 2 mini-batch rounds with the label buffer, recency decay and
+    CPI enabled — buffered fit runs, fresh-OOS metrics logged, prev snapshot
+    taken once the round-0 classifier exists."""
+    pytest.importorskip("xgboost")
+    env = _make_env(T=6)
+    trainer, dec = _trainer(env, 'sequential', 'xgboost', tmp_path,
+                            n_rounds=2, label_buffer_capacity=100,
+                            buffer_recency_decay=0.5)
+    trainer.agent.cpi_alpha = 0.5                  # read via getattr in train()
+    trainer.train()
+    assert dec._fitted
+    assert 'clf_buffer_states' in dec.last_fit_metrics
+    assert 'clf_oos_acc' in dec.last_fit_metrics   # fresh-only OOS (round 1)
+    assert getattr(dec, 'prev_est', None) is not None   # CPI snapshot before round-1 fit

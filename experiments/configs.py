@@ -201,8 +201,9 @@ def build_experiment(config: ExperimentConfig):
     # ADP 'policy' action-search init: seed the local search from the same heuristic
     # used to warmstart the buffer (training.warmstart). Built here because _build_agent
     # only sees the `agent` block, not training.warmstart.
-    from agents.dqn import ADPAgent
-    if isinstance(agent, ADPAgent) and agent.init_action_mode == 'policy':
+    from agents.dqn import ValueBasedAgent, QMCAgent
+    if (isinstance(agent, (ValueBasedAgent, QMCAgent))
+            and agent.init_action_mode == 'policy'):
         _ws_cfg = tc_dict.get('warmstart')
         if _ws_cfg is None:
             raise ValueError(
@@ -210,6 +211,94 @@ def build_experiment(config: ExperimentConfig):
                 "heuristic config (the search seed reuses the warmstart heuristic)."
             )
         agent.warmstart_policy = _build_agent(AgentConfig.from_dict(_ws_cfg), env, config.seed)
+
+    # 7b. On-policy travel surrogate (surrogate roadmap step 2;
+    # docs/surrogate_tap_integration.md §4.0/§8). Builds the shared
+    # SurrogateTravel + ExactTravel + label sink + demand schedule; the
+    # per-algorithm consumption is wired in the trainer branches below:
+    #   adp/dqn — surrogate-in-search + exact-commit (agent.search_travel_model)
+    #   ppo     — F2 curriculum env (Phase 1) + Phase-0 label harvest on the real env
+    #   dcl     — surrogate-rollout oracle with round-boundary refits
+    travel_surrogate = None
+    surrogate_schedule = None
+    _ts_cfg = tc_dict.get('travel_surrogate') or {}
+    if _ts_cfg.get('enabled', False):
+        _TS_KEYS = {'enabled', 'feature_set', 'target_transform', 'min_labels',
+                    'refit_every', 'refit_growth', 'promote_after',
+                    'label_every_episodes', 'label_top_y', 'fallback',
+                    'use_in_search', 'xgb_params', 'max_tracked_requests'}
+        _unknown = set(_ts_cfg) - _TS_KEYS
+        if _unknown:
+            raise ValueError(
+                f"Unknown key(s) in training.travel_surrogate: {sorted(_unknown)}. "
+                f"Valid keys: {sorted(_TS_KEYS)}")
+        if config.agent.agent_type not in ('adp', 'dqn', 'ppo', 'dcl'):
+            raise ValueError(
+                "training.travel_surrogate supports agent_type adp/dqn/ppo/dcl "
+                f"(step-2 arms), got {config.agent.agent_type!r}.")
+        # n_workers > 1 is supported: spawn workers receive a frozen surrogate
+        # snapshot (SurrogateTravel.__getstate__) and return harvested labels +
+        # demand counts, merged in episode order by the trainers.
+
+        from env.mdp import compute_additive_travel_lut
+        from env.travel_model import (AdditiveTravel, DemandLabelingSchedule,
+                                      ExactTravel, SurrogateTravel,
+                                      make_label_sink)
+        _exact_travel = ExactTravel.from_env(env)
+        # Additive LUT: engineered feature G1 + the default pre-fit fallback.
+        # Computed on the exact env (2N TAP solves, cached) — and those 2N
+        # single-closure configs double as the store's first labels.
+        _lut = compute_additive_travel_lut(env)
+        travel_surrogate = SurrogateTravel(
+            env_config.n_assets, env_config.vot, env_config.traffic_cost_factor,
+            env_config.dt,
+            additive_lut=_lut,
+            exact=_exact_travel,
+            fallback={'exact': _exact_travel, 'additive': AdditiveTravel(*_lut),
+                      'none': None}[_ts_cfg.get('fallback', 'additive')],
+            feature_set=_ts_cfg.get('feature_set', 'engineered'),
+            target_transform=_ts_cfg.get('target_transform', 'symlog'),
+            min_labels=int(_ts_cfg.get('min_labels', 100)),
+            refit_every=int(_ts_cfg.get('refit_every', 100)),
+            refit_growth=float(_ts_cfg.get('refit_growth', 0.1)),
+            promote_after=int(_ts_cfg.get('promote_after', 0)),
+            max_tracked_requests=int(_ts_cfg.get('max_tracked_requests', 200_000)),
+            seed=config.seed,
+            xgb_params=_ts_cfg.get('xgb_params'),
+        )
+        _eye = np.eye(env_config.n_assets, dtype=np.uint8)
+        for _i in range(env_config.n_assets):
+            travel_surrogate.add_label(2 * _eye[_i], _exact_travel.evh_from_config(2 * _eye[_i]))
+            travel_surrogate.add_label(1 * _eye[_i], _exact_travel.evh_from_config(1 * _eye[_i]))
+        # Harvest every training-phase exact solve into the label store
+        # (evaluation is post-mortem: its solves are excluded — §4 rule 1).
+        env.set_travel_label_sink(make_label_sink(travel_surrogate))
+        surrogate_schedule = DemandLabelingSchedule(
+            travel_surrogate,
+            every_episodes=int(_ts_cfg.get('label_every_episodes', 10)),
+            top_y=int(_ts_cfg.get('label_top_y', 5)),
+        )
+        # Surrogate-in-search for the value-based agents (exact-commit: env.step
+        # stays exact and keeps labeling the committed configs).
+        from agents.dqn import ValueBasedAgent
+        if isinstance(agent, ValueBasedAgent) and _ts_cfg.get('use_in_search', True):
+            agent.search_travel_model = travel_surrogate
+
+    # 7c. Surrogate congestion features into the VFA (I4, report §2.5):
+    # agent.extra.surrogate_features = 'static' | 'lookahead' (+ lookahead_K).
+    _sf_mode = (config.agent.extra or {}).get('surrogate_features')
+    if _sf_mode:
+        from agents.dqn import ValueBasedAgent
+        if travel_surrogate is None:
+            raise ValueError("agent.extra.surrogate_features requires "
+                             "training.travel_surrogate to be enabled.")
+        if not isinstance(agent, ValueBasedAgent):
+            raise ValueError("surrogate_features is for value-based agents (adp/dqn).")
+        from agents.fn.surrogate_features import SurrogateFeatureAugmenter
+        agent.value_fn.set_feature_augmenter(SurrogateFeatureAugmenter(
+            travel_surrogate, env_config, mode=_sf_mode,
+            lookahead_K=int((config.agent.extra or {}).get('lookahead_K', 8))))
+
     # Stable config hash (excludes 'seed' so reseeded runs don't auto-resume mismatched checkpoints)
     _cfg_dict_no_seed = {k: v for k, v in json.loads(config.to_json()).items() if k != 'seed'}
     _config_hash = hashlib.sha256(
@@ -250,6 +339,9 @@ def build_experiment(config: ExperimentConfig):
         early_stop_min_seconds=float(tc_dict.get('early_stop_min_seconds', 0.0)),
         early_stop_episodes=int(tc_dict.get('early_stop_episodes', 0)),
         early_stop_interval_seconds=float(tc_dict.get('early_stop_interval_seconds', 0.0)),
+        hbase_episodes=int(tc_dict.get('hbase_episodes', 20)),
+        gated_updates=bool(tc_dict.get('gated_updates', False)),
+        gate_episodes=int(tc_dict.get('gate_episodes', 16)),
     )
 
     # 8. Logger
@@ -441,6 +533,14 @@ def build_experiment(config: ExperimentConfig):
             curriculum_reset_critic=bool(tc_dict.get('curriculum_reset_critic', False)),
             curriculum_phase_budget_frac=float(tc_dict.get('curriculum_phase_budget_frac', 0.5)),
             curriculum_phase1_max_episodes=int(tc_dict.get('curriculum_phase1_max_episodes', 0)),
+            # Surrogate curriculum (report §3.3): Phase 0 collects on the REAL
+            # env by default so its exact solves seed the label store.
+            curriculum_phase0_on_real_env=bool(tc_dict.get(
+                'curriculum_phase0_on_real_env', travel_surrogate is not None)),
+            # Batched collection (Phases 1+2): episodes per PPO update; also the
+            # parallel batch when n_workers > 1.
+            update_interval=int(tc_dict.get('update_interval', 1)),
+            n_workers=_n_workers,
         )
 
         # Naive-additive curriculum travel (item 4): default on. The curriculum env keeps
@@ -452,16 +552,26 @@ def build_experiment(config: ExperimentConfig):
         curriculum_env = None
         heuristic_agent = None
         if ppo_config.curriculum_phase0_episodes > 0:
-            if _additive_curriculum:
-                from env.mdp import compute_additive_travel_lut
-                _lut = compute_additive_travel_lut(env)     # on the real-TAP env, once
-                simplified_config = env_config              # additive travel bypasses tcf
+            if travel_surrogate is not None:
+                # F2 curriculum (report §3.3): Phase 1 trains on the surrogate
+                # travel model (supersedes the F1 additive rung). NullTAP as
+                # tap_fn is a placeholder — with a travel model plugged in the
+                # env never solves TAP itself.
+                simplified_config = env_config
+                curriculum_env = InfraEnv(network, NullTAP(), simplified_config,
+                                          rng_seed=config.seed + 9999)
+                curriculum_env.set_travel_model(travel_surrogate)
             else:
-                simplified_config = dataclasses.replace(env_config, traffic_cost_factor=0.0)
-            curriculum_env = InfraEnv(network, NullTAP(), simplified_config,
-                                      rng_seed=config.seed + 9999)
-            if _additive_curriculum:
-                curriculum_env._additive_travel = _lut
+                if _additive_curriculum:
+                    from env.mdp import compute_additive_travel_lut
+                    _lut = compute_additive_travel_lut(env)     # on the real-TAP env, once
+                    simplified_config = env_config              # additive travel bypasses tcf
+                else:
+                    simplified_config = dataclasses.replace(env_config, traffic_cost_factor=0.0)
+                curriculum_env = InfraEnv(network, NullTAP(), simplified_config,
+                                          rng_seed=config.seed + 9999)
+                if _additive_curriculum:
+                    curriculum_env._additive_travel = _lut
             # Phase-0 imitation target: configurable via training.curriculum_heuristic
             # ({"agent_type": ..., "extra": {...}}, same schema as warmstart). Built on
             # the simplified curriculum env. Falls back to a hardcoded reactive heuristic
@@ -483,7 +593,39 @@ def build_experiment(config: ExperimentConfig):
 
         trainer = PPOTrainer(agent, env, ppo_config, logger,
                              curriculum_env=curriculum_env,
-                             heuristic_agent=heuristic_agent)
+                             heuristic_agent=heuristic_agent,
+                             travel_surrogate=travel_surrogate,
+                             surrogate_schedule=surrogate_schedule)
+    elif config.agent.agent_type == 'exit':
+        from training.exit_trainer import ExItConfig, ExItTrainer
+        ex = config.agent.extra or {}
+        _rh = ex.get('rollout_horizon', 10)
+        exit_config = ExItConfig(
+            n_iterations=int(ex.get('n_iterations', 5)),
+            n_label_episodes=int(ex.get('n_label_episodes', 10)),
+            rollout_horizon=(int(_rh) if _rh is not None else None),
+            n_rollouts=int(ex.get('n_rollouts', 30)),
+            rollout_selection=ex.get('rollout_selection', 'adaptive'),
+            p_threshold=float(ex.get('p_threshold', 0.02)),
+            min_rollouts=int(ex.get('min_rollouts', 20)),
+            max_rollouts=int(ex.get('max_rollouts', 100)),
+            rollout_batch=int(ex.get('rollout_batch', 5)),
+            action_threshold=float(ex.get('action_threshold', 0.5)),
+            bc_epochs=int(ex.get('bc_epochs', 30)),
+            bc_entropy_coef=float(ex.get('bc_entropy_coef', 1e-3)),
+            gate_episodes=int(tc_dict.get('gate_episodes', 16)),
+            n_eval_episodes=int(tc_dict.get('n_eval_episodes', 50)),
+            eval_interval=int(tc_dict.get('eval_interval', 1)),
+            time_budget=float(tc_dict.get('time_budget', 86400.0)),
+            T_tail=_T_tail,
+            seed=config.seed,
+            config_hash=_config_hash,
+            n_workers=_n_workers,
+            snapshot_interval_seconds=float(tc_dict.get('snapshot_interval_seconds', 0.0)),
+            defer_eval=bool(tc_dict.get('defer_eval', False)),
+            tap_backend=config.tap_backend,
+        )
+        trainer = ExItTrainer(agent, env, exit_config, logger)
     elif config.agent.agent_type == 'dcl':
         from training.dcl_trainer import DCLConfig, DCLTrainer
         dx = config.agent.extra or {}
@@ -491,6 +633,10 @@ def build_experiment(config: ExperimentConfig):
             n_rounds=int(dx.get('n_rounds', 3)),
             samples_per_round=int(dx.get('samples_per_round', 2000)),
             collect_steps=int(dx.get('collect_steps', 0)),
+            label_buffer_capacity=int(dx.get('label_buffer_capacity', 0)),
+            label_buffer_policy=dx.get('label_buffer_policy', 'fifo'),
+            buffer_recency_decay=float(dx.get('buffer_recency_decay', 1.0)),
+            decay_only_when_full=bool(dx.get('decay_only_when_full', False)),
             rollout_horizon=dx.get('rollout_horizon', None),
             n_rollouts=int(dx.get('n_rollouts', 30)),
             rollout_selection=dx.get('rollout_selection', 'fixed'),
@@ -514,10 +660,14 @@ def build_experiment(config: ExperimentConfig):
             snapshot_interval_seconds=float(tc_dict.get('snapshot_interval_seconds', 0.0)),
             defer_eval=bool(tc_dict.get('defer_eval', False)),
         )
-        trainer = DCLTrainer(agent, env, dcl_config, logger)
+        trainer = DCLTrainer(agent, env, dcl_config, logger,
+                             travel_surrogate=travel_surrogate,
+                             surrogate_schedule=surrogate_schedule)
     else:
         trainer = Trainer(agent, env, training_config, logger, seed=config.seed,
                           tap_backend=config.tap_backend)
+        trainer.travel_surrogate = travel_surrogate
+        trainer.surrogate_schedule = surrogate_schedule
 
     return env, agent, trainer
 
@@ -562,7 +712,8 @@ _DCL_EXTRA_KEYS = {
     'use_global_context', 'hidden_dims', 'policy_lr', 'policy_epochs',
     'policy_batch_size', 'clf_kwargs', 'class_weight', 'heuristic_policy',
     # approximate-policy-iteration loop
-    'n_rounds', 'samples_per_round', 'collect_steps',
+    'n_rounds', 'samples_per_round', 'collect_steps', 'label_buffer_capacity',
+    'label_buffer_policy', 'buffer_recency_decay', 'decay_only_when_full', 'cpi_alpha',
     # rollout-improvement oracle
     'rollout_horizon', 'n_rollouts', 'rollout_selection', 'sh_budget_per_arm',
     'p_threshold', 'min_rollouts', 'max_rollouts', 'rollout_batch',
@@ -578,6 +729,10 @@ _VALUEDENSITY_EXTRA_KEYS = {'max_concurrent', 'risk_weight', 'degrad_weight', 't
 _WORSTFIRST_EXTRA_KEYS = {'max_concurrent', 'threshold', 'use_length'}
 _CLAIRVOYANT_EXTRA_KEYS = {'use_dp', 'warm_start', 'max_sweeps', 'time_budget_s',
                           'n_grid', 'nf_max'}
+_EXIT_EXTRA_KEYS = {'ppo', 'n_iterations', 'n_label_episodes', 'rollout_horizon',
+                    'n_rollouts', 'rollout_selection', 'p_threshold', 'min_rollouts',
+                    'max_rollouts', 'rollout_batch', 'action_threshold',
+                    'bc_epochs', 'bc_entropy_coef'}
 _EXPLORE_FLIP_EXTRA_KEYS = {'base', 'p_base', 'p_high', 'd_ref', 'act_bias', 'renovate_bias'}
 _FLIP_SEED_SALT = 0x666C6970  # 'flip' — keep the flip rng stream independent
 _MIXTURE_EXTRA_KEYS = {'policies'}
@@ -740,15 +895,51 @@ def _build_agent(agent_config: AgentConfig, env: InfraEnv, seed: int, n_workers:
 
     if at in ('adp', 'dqn', 'actor_critic'):
         finite_horizon = extra.get('finite_horizon', True)
-        vf = _build_value_fn(agent_config.value_fn, finite_horizon=finite_horizon)
+        if agent_config.value_fn == 'decomposed' and at != 'adp':
+            # The component targets (mc_return_travel) exist only on the ADP
+            # (post-decision MC) path; DQN's TD target has no travel split.
+            raise ValueError("value_fn='decomposed' is only supported for agent_type='adp'")
+        vf = _build_value_fn(agent_config.value_fn, finite_horizon=finite_horizon,
+                             env=env, extra=extra)
+        # Symlog value-target transform (mirrors the surrogate's measured win on
+        # heavy-tailed euro targets): fit sign·log1p(|y|), invert on predict.
+        # Composes with the advantage baseline (transform applied AFTER the
+        # baseline subtraction, inverted before it is added back).
+        _vtt = extra.get('value_target_transform', 'identity')
+        if _vtt != 'identity':
+            vf.set_target_transform(_vtt)
         # (c) Advantage target: subtract a per-epoch baseline b(t) from the ADP
         # cost-to-go target so the value fn resolves the act-vs-wait signal
         # instead of the dominant time trend. predict adds b(t) back, so the
         # action-generator Q reconstruction stays a valid cost estimate (XGB+NN).
-        if extra.get('advantage_baseline', False):
-            vf.set_baseline_enabled(True)
-        ag = _build_action_gen(agent_config.action_gen,
-                               log_q_breakdown=extra.get('log_q_breakdown', False))
+        _ab = extra.get('advantage_baseline', False)
+        if _ab:
+            if _ab is True or _ab == 'epoch':
+                vf.set_baseline_enabled(True)
+            elif _ab == 'heuristic_state':
+                # (c) variant: frozen b_h(s) fit on the first (post-warmstart ⇒
+                # heuristic) batch; V' learns the advantage over the heuristic
+                # policy per state instead of over the epoch mean.
+                vf.set_baseline_mode('heuristic_state')
+            else:
+                raise ValueError(
+                    "advantage_baseline must be true/'epoch'/'heuristic_state', "
+                    f"got {_ab!r}")
+        # Optional b_h capacity override (heuristic_state mode; round-4 weak-b_h
+        # arm: e.g. {"max_depth": 3, "n_estimators": 100}).
+        _hb = extra.get('hbase_xgb')
+        if _hb:
+            vf.set_state_baseline_params(_hb)
+        if agent_config.action_gen == 'portfolio':
+            # Learned heuristic selection: candidates = the portfolio members'
+            # proposed joint actions, ranked by Q = C + V'. Needs env + seed to
+            # build the member policies, so it cannot go through _build_action_gen.
+            ag = _build_portfolio_gen(
+                extra, env, seed,
+                log_q_breakdown=extra.get('log_q_breakdown', False))
+        else:
+            ag = _build_action_gen(agent_config.action_gen,
+                                   log_q_breakdown=extra.get('log_q_breakdown', False))
 
         from training.trainer import TrainingConfig  # reuse default
 
@@ -763,7 +954,9 @@ def _build_agent(agent_config: AgentConfig, env: InfraEnv, seed: int, n_workers:
 
         if at == 'dqn':
             from agents.dqn import DQNAgent
-            return DQNAgent(vf, ag, env, TrainingConfig(), finite_horizon=finite_horizon)
+            return DQNAgent(vf, ag, env, TrainingConfig(), finite_horizon=finite_horizon,
+                            init_action_mode=extra.get('init_action', 'empty'),
+                            td_n=int(extra.get('td_n', 1)))
 
         # actor_critic — build an ADPAgent as the value-based critic
         from agents.dqn import ADPAgent
@@ -777,6 +970,45 @@ def _build_agent(agent_config: AgentConfig, env: InfraEnv, seed: int, n_workers:
         return ActorCriticAgent(adp, pnet,
                                 patience=extra.get('patience', 20))
 
+    if at == 'pretrained':
+        # Frozen pretrained policy: rebuild the agent from another config's
+        # `agent` block (same architecture/params) on THIS env, then load its
+        # trained artifacts. Non-learning by construction (the wrapped agent is
+        # used act-only: DCL round-0 base, MC-rollout base, eval subject).
+        #   extra: {'config': 'configs/foo.json',        # source experiment config
+        #           'load_path': 'pretrained/foo/agent'}  # save() dir
+        _check_extra_keys(at, extra, {'config', 'load_path'})
+        src = ExperimentConfig.from_file(extra['config'])
+        inner = _build_agent(src.agent, env, seed, n_workers=1)
+        inner.load(extra['load_path'])
+        return inner
+
+    if at == 'exit':
+        # Expert iteration (round-5 arm A): the agent IS a pretrained PPOAgent
+        # (the apprentice + deployed policy); the ExIt loop lives in
+        # training/exit_trainer.py (wired in build_experiment).
+        _check_extra_keys(at, extra, _EXIT_EXTRA_KEYS)
+        ppo_spec = extra.get('ppo')
+        if not ppo_spec:
+            raise ValueError("agent_type='exit' requires extra.ppo = "
+                             "{'config': ..., 'load_path': ...} (the pretrained actor seed).")
+        return _build_agent(
+            AgentConfig(agent_type='pretrained', extra=dict(ppo_spec)), env, seed)
+
+    if at == 'qmc':
+        # MC fitted-Q on state-action pairs; steepest-descent search scored by Q
+        # directly (no env cost calls). Full-MC targets only — reject bootstrap
+        # at run time via QMCAgent.predict.
+        from agents.dqn import QMCAgent
+        return QMCAgent(
+            env=env,
+            xgb_params=extra.get('xgb_params'),
+            finite_horizon=extra.get('finite_horizon', True),
+            target_transform=extra.get('value_target_transform', 'identity'),
+            init_action_mode=extra.get('init_action', 'empty'),
+            max_sweeps=int(extra.get('max_sweeps', 4)),
+        )
+
     if at == 'ppo':
         from agents.ppo import PPOAgent
         finite_horizon = extra.get('finite_horizon', True)
@@ -788,6 +1020,7 @@ def _build_agent(agent_config: AgentConfig, env: InfraEnv, seed: int, n_workers:
             n_assets=env.config.n_assets,
             hidden_dims=extra.get('hidden_dims', [256, 256]),
             finite_horizon=finite_horizon,
+            actor_arch=extra.get('actor_arch', 'flat'),
             **ppo_kwargs,
         )
 
@@ -851,7 +1084,9 @@ def _build_agent(agent_config: AgentConfig, env: InfraEnv, seed: int, n_workers:
                                   {'agent_type': 'reactive', 'extra': {'threshold': 0.8}})
         heuristic = _build_agent(AgentConfig.from_dict(heuristic_cfg), env, seed)
         return DCLAgent(policy=decomposition, base_heuristic=heuristic,
-                        env=env, action_search=action_search)
+                        env=env, action_search=action_search,
+                        cpi_alpha=float(extra.get('cpi_alpha', 0.0)),
+                        cpi_seed=seed)
 
     if at == 'clairvoyant':
         # Perfect-information (wait-and-see) baseline. Solves a per-seed
@@ -896,6 +1131,16 @@ def _build_agent(agent_config: AgentConfig, env: InfraEnv, seed: int, n_workers:
             renovate_bias=float(extra.get('renovate_bias', 0.7)),
         )
 
+    if at == 'ga':
+        # Adaptive GA planner (agents/ga/DESIGN.md): receding-horizon SAA with
+        # PLBE-accelerated evaluation. Non-learner, clairvoyant-style lifecycle
+        # (no env held; the eval harness supplies it per episode). Extra keys
+        # are the GAConfig dataclass fields — the dataclass is the single
+        # source of truth, so the validator imports it lazily here.
+        from agents.ga import GAConfig, GAPlannerAgent
+        _check_extra_keys(at, extra, GAConfig.extra_keys())
+        return GAPlannerAgent(config=GAConfig.from_extra(extra), seed=seed)
+
     if at == 'mixture':
         # Per-episode weighted mixture of behavior policies (warmstart diversification).
         # Flips are now per-policy: to add acting-bias exploration to a mode, make that
@@ -914,16 +1159,71 @@ def _build_agent(agent_config: AgentConfig, env: InfraEnv, seed: int, n_workers:
     raise ValueError(f"Unknown agent_type: {at!r}")
 
 
-def _build_value_fn(name: str, finite_horizon: bool = True):
+def _build_portfolio_gen(extra: dict, env: InfraEnv, seed: int,
+                         log_q_breakdown: bool = False):
+    """Build a PortfolioGenerator from `agent.extra.portfolio` (adp/dqn only).
+
+    `portfolio` is a non-empty list of {agent_type, extra} policy specs (same
+    schema as training.warmstart / a mixture entry — any _build_agent type
+    works, including 'pretrained'). Optional
+    `portfolio_include_do_nothing` (default true) adds the all-zeros action as
+    an always-available candidate.
+    """
+    from agents.action_gen import PortfolioGenerator
+    specs = extra.get('portfolio')
+    if not specs:
+        raise ValueError(
+            "action_gen='portfolio' requires a non-empty 'portfolio' list of "
+            "{agent_type, extra} policy specs in agent.extra.")
+    policies = [_build_agent(AgentConfig.from_dict(s), env, seed) for s in specs]
+    names = [s.get('agent_type', type(p).__name__)
+             for s, p in zip(specs, policies)]
+    return PortfolioGenerator(
+        policies, names=names,
+        include_do_nothing=bool(extra.get('portfolio_include_do_nothing', True)),
+        log_q_breakdown=log_q_breakdown)
+
+
+def _build_value_fn(name: str, finite_horizon: bool = True, env: InfraEnv | None = None,
+                    extra: dict | None = None):
+    """`env` is needed by graph-structured VFs ('gnn'); `extra` carries the
+    round-5 VF knobs (monotone_vf, vf_warm_refit) read here so every consumer
+    of a value_fn name (adp/dqn/actor_critic, DCL value head) shares them."""
+    extra = extra or {}
     if name == 'xgboost':
         from agents.fn.value_fn import XGBoostValueFn
-        return XGBoostValueFn(finite_horizon=finite_horizon)
+        warm = extra.get('vf_warm_refit') or {}
+        return XGBoostValueFn(
+            finite_horizon=finite_horizon,
+            monotone=bool(extra.get('monotone_vf', False)),
+            refit_mode='warm' if warm else 'scratch',
+            trees_per_refit=int(warm.get('trees_per_refit', 200)),
+            max_trees=int(warm.get('max_trees', 2000)),
+            thinning=extra.get('vf_thinning'),
+        )
+    if extra.get('monotone_vf') or extra.get('vf_warm_refit') or extra.get('vf_thinning'):
+        raise ValueError(
+            f"monotone_vf / vf_warm_refit / vf_thinning are only supported for "
+            f"value_fn='xgboost', got value_fn={name!r}")
     if name == 'neural':
         from agents.fn.value_fn import NeuralValueFn
         return NeuralValueFn(finite_horizon=finite_horizon)
     if name == 'ranking':
         from agents.fn.ranking import RankingValueFn
         return RankingValueFn(finite_horizon=finite_horizon)
+    if name == 'decomposed':
+        from agents.fn.value_fn import DecomposedValueFn
+        return DecomposedValueFn(finite_horizon=finite_horizon)
+    if name == 'separable':
+        from agents.fn.value_fn import SeparableValueFn
+        return SeparableValueFn(finite_horizon=finite_horizon,
+                                alpha=float(extra.get('separable_alpha', 1e-3)))
+    if name == 'gnn':
+        if env is None:
+            raise ValueError("value_fn='gnn' needs the env (network graph).")
+        from agents.fn.gnn_value_fn import GNNValueFn
+        gk = extra.get('gnn_kwargs') or {}
+        return GNNValueFn(env.network, finite_horizon=finite_horizon, **gk)
     raise ValueError(f"Unknown value_fn: {name!r}")
 
 

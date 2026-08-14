@@ -153,6 +153,17 @@ def _run_one(config_path: str, args, auto_resume: bool = False) -> None:
             checkpoint_dir = found
             print(f"Resuming from checkpoint: {checkpoint_dir}")
 
+    if checkpoint_dir is None:
+        # Config-driven continuation (training.resume_from): resume from an
+        # EXPLICIT checkpoint dir, bypassing the hash match and the 'complete'
+        # flag — the source run finished ITS time budget; the continuation
+        # config carries a larger one. Checked AFTER auto-detect so an
+        # interrupted continuation prefers its own (new-hash) checkpoints.
+        _rf = (raw.get('training') or {}).get('resume_from')
+        if _rf:
+            checkpoint_dir = _rf if os.path.isabs(_rf) else str(_project_root / _rf)
+            print(f"Continuation: resuming from {checkpoint_dir} (training.resume_from)")
+
     print(f"Starting experiment: {config.run_name}")
     print(config.to_json())
 

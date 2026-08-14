@@ -57,6 +57,7 @@ class RunLogger:
         self.run_dir.mkdir(parents=True, exist_ok=True)
         self._log_path = self.run_dir / 'training_log.csv'
         self._header_written = False
+        self._log_fieldnames: list[str] = []   # grows as new metric keys appear
         self._eval_header_written = False
         self._metrics_header_written = False
 
@@ -65,10 +66,33 @@ class RunLogger:
             json.dump(config, f, indent=2, default=str)
 
     def log_step(self, episode: int, metrics: dict) -> None:
-        """Append a row to training_log.csv."""
+        """Append a row to training_log.csv.
+
+        Schema-safe: rows may carry keys the earlier rows lacked (e.g. DCL's
+        clf_oos_* metrics only exist from round 1, a VFA's fit metrics only
+        after its first fit). New keys extend the header by REWRITING the file
+        (it is small — one row per round/eval); previously the header froze on
+        the first row's keys and later rows were written positionally
+        misaligned (exp0_surr run-3 post-mortem). Missing keys write as ''.
+        """
         row = {'episode': episode, **{k: v for k, v in metrics.items() if k != 'episodes'}}
+        new_keys = [k for k in row if k not in self._log_fieldnames]
+        if new_keys and self._header_written:
+            # Extend the schema: rewrite existing rows under the wider header.
+            self._log_fieldnames.extend(new_keys)
+            with open(self._log_path, newline='') as f:
+                old_rows = list(csv.DictReader(f))
+            with open(self._log_path, 'w', newline='') as f:
+                writer = csv.DictWriter(f, fieldnames=self._log_fieldnames, restval='')
+                writer.writeheader()
+                for r in old_rows:
+                    r.pop(None, None)          # defensively drop overflow columns
+                    writer.writerow(r)
+        elif new_keys:
+            self._log_fieldnames.extend(new_keys)
+
         with open(self._log_path, 'a', newline='') as f:
-            writer = csv.DictWriter(f, fieldnames=list(row.keys()))
+            writer = csv.DictWriter(f, fieldnames=self._log_fieldnames, restval='')
             if not self._header_written:
                 writer.writeheader()
                 self._header_written = True

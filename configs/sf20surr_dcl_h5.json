@@ -1,0 +1,41 @@
+{
+  "network": "sioux_falls",
+  "tap_backend": "fast",
+  "seed": 42,
+  "run_name": "exp0_surr/sf20surr_dcl_h5",
+  "instance": "instances/instance_sf20.json",
+  "training": {
+    "eval_interval": 1,
+    "n_eval_episodes": 50,
+    "time_budget": 86400,
+    "n_workers": 16,
+    "defer_eval": true,
+    "snapshot_interval_seconds": 3600
+  },
+  "agent": {
+    "agent_type": "dcl",
+    "extra": {
+      "class_weight": "balanced_sqrt",
+      "action_search": "sequential",
+      "policy_type": "xgboost",
+      "n_rounds": 100,
+      "samples_per_round": 5000,
+      "collect_steps": 0,
+      "rollout_horizon": 5,
+      "n_rollouts": 40,
+      "rollout_selection": "fixed",
+      "action_threshold": 0.5,
+      "initial_action": "policy",
+      "use_global_context": true,
+      "heuristic_policy": {
+        "agent_type": "valuedensity",
+        "extra": {
+          "max_concurrent": 2,
+          "risk_weight": 0.7821108030731895,
+          "degrad_weight": 1.6328084276098718,
+          "threshold": 0.7158196036788849
+        }
+      }
+    }
+  }
+}

@@ -10,6 +10,7 @@ import numpy as np
 from agents.base import Agent
 from env.mdp import State, InfraEnv
 from env.noise import keyed_philox
+from env.travel_model import closure_config
 
 
 def rollout_noise(
@@ -119,10 +120,19 @@ class MonteCarloRolloutAgent(Agent):
         rollout_batch: int = 5,
         value_fn=None,
         sh_budget_per_arm: int | None = None,
+        travel_model=None,
     ):
         self.rollout_policy = rollout_policy
         self.env = env
         self.n_rollouts = n_rollouts
+        # Optional TravelCostModel for the c_travel term of every Q estimate
+        # (immediate costs at the root AND inside rollouts) — the surrogate-
+        # rollout oracle of report §3.4 mechanism 1. The env itself stays exact;
+        # this only changes what the *candidate evaluation* sees. Because all
+        # candidates at a decision share both the CRN noise and the same model,
+        # state-common surrogate bias cancels in the paired comparisons.
+        # None ⇒ env's own travel path (default, bit-identical to before).
+        self.travel_model = travel_model
         # Optional value function for truncated-rollout TAIL BOOTSTRAP. When set
         # (DCL's opt-in rollout_horizon=K path), each single rollout adds
         # gamma^(K+1) * V(s_trunc) at the truncation epoch instead of stopping at
@@ -242,7 +252,8 @@ class MonteCarloRolloutAgent(Agent):
         """
         cfg = self.env.config
         s_post = self.env.post_decision_state(state, action)
-        immediate_cost = self.env.immediate_cost(state, action, s_post)
+        immediate_cost = self.env.immediate_cost(state, action, s_post,
+                                                 travel_model=self.travel_model)
 
         # Max remaining steps for rollout
         t_next = state.t + 1
@@ -335,7 +346,8 @@ class MonteCarloRolloutAgent(Agent):
         entry = cache.get(key)
         if entry is None:
             s_post = self.env.post_decision_state(state, action)
-            immediate_cost = self.env.immediate_cost(state, action, s_post)
+            immediate_cost = self.env.immediate_cost(state, action, s_post,
+                                                     travel_model=self.travel_model)
             t_next = state.t + 1
             if self.rollout_horizon is not None:
                 max_steps = self.rollout_horizon
@@ -497,6 +509,19 @@ class MonteCarloRolloutAgent(Agent):
         total = 0.0
         t = t_start
 
+        # With a travel model, travel costs are evaluated in ONE batched call
+        # after the dynamics loop (costs are pure observers — the trajectory
+        # never depends on them). This replaces max_steps single-row surrogate
+        # predicts (~0.5 ms fixed overhead each) with one batch predict — the
+        # step-3 "batched rollout" unlock from the exp0_surr post-mortem, where
+        # per-row overhead capped the DCL oracle speedup at 1.3x. The summation
+        # below reproduces the per-step order exactly (cost_k = (maint+risk)_k
+        # + travel_k, accumulated in step order), and batch predictions equal
+        # single-row predictions bit-for-bit, so Q values are unchanged.
+        _batched = self.travel_model is not None
+        if _batched:
+            _mr, _kappas, _discounts = [], [], []
+
         for k in range(max_steps):
             # Get heuristic action; mask infeasible choices to ACTION_NONE
             raw_action = self.rollout_policy.act(current)
@@ -509,15 +534,25 @@ class MonteCarloRolloutAgent(Agent):
 
             # Post-decision state
             s_post_step = self.env.post_decision_state(current, action)
-            cost = self.env.immediate_cost(current, action, s_post_step)
-
-            total += discount * cost
+            if _batched:
+                c_maint, c_risk = self.env.maint_risk_cost(current, action)
+                _mr.append(c_maint + c_risk)
+                _kappas.append(closure_config(s_post_step))
+                _discounts.append(discount)
+            else:
+                cost = self.env.immediate_cost(current, action, s_post_step)
+                total += discount * cost
             discount *= cfg.gamma
 
             # Stochastic transition to next state using this rollout's CRN noise
             current, t = self.env.stochastic_transition(
                 s_post_step, t, (u_bank[k], eps_bank[k])
             )
+
+        if _batched and _kappas:
+            travel = self.travel_model.cost_from_config_batch(np.stack(_kappas))
+            for d, mr, tv in zip(_discounts, _mr, travel):
+                total += d * (mr + tv)
 
         # Optional VFA tail bootstrap (DCL's truncated-rollout path). `discount`
         # here equals gamma^(max_steps+1), the correct weight for the cost-to-go

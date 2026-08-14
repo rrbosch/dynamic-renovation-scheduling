@@ -12,7 +12,8 @@ class ActionGenerator(ABC):
     @abstractmethod
     def generate(self, state: State, value_fn: ValueFn, env: InfraEnv,
                  rng: np.random.Generator | None = None,
-                 init_action: np.ndarray | None = None) -> np.ndarray:
+                 init_action: np.ndarray | None = None,
+                 travel_model=None) -> np.ndarray:
         """Returns action array shape (N,).
 
         `init_action` (optional, shape (N,)) is the action the search starts from.
@@ -20,6 +21,12 @@ class ActionGenerator(ABC):
         action ('policy' init) seeds a greedy search that can otherwise stall in a
         do-nothing local optimum. The seed is assumed feasible (it is the warmstart
         heuristic's own action); the search only ever moves to feasible candidates.
+
+        `travel_model` (optional TravelCostModel): compute the c_travel term of
+        every candidate's Q with this model instead of `env.travel_cost` —
+        surrogate-in-search + exact-commit (report §3.1 I1). Batched: ONE
+        `travel_cost_batch` call per sweep, mirroring the batched
+        `value_fn.predict`. None ⇒ env's own travel path (default, unchanged).
         """
 
 
@@ -63,7 +70,8 @@ class LocalSearchGenerator(ActionGenerator):
 
     def generate(self, state: State, value_fn: ValueFn, env: InfraEnv,
                  rng: np.random.Generator | None = None,
-                 init_action: np.ndarray | None = None) -> np.ndarray:
+                 init_action: np.ndarray | None = None,
+                 travel_model=None) -> np.ndarray:
         cfg = env.config
         feas = env.feasible_actions(state)  # (N, 4) bool — computed once
         n = cfg.n_assets
@@ -74,12 +82,12 @@ class LocalSearchGenerator(ActionGenerator):
                 else np.asarray(init_action, dtype=int))
 
         best_action = init.copy()
-        best_q = self._batch_q(state, [init], value_fn, env)[0]
+        best_q = self._batch_q(state, [init], value_fn, env, travel_model)[0]
 
         for _ in range(self.n_restarts):
             current_action = init.copy()
             current_q = best_q if self.n_restarts == 1 else \
-                self._batch_q(state, [current_action], value_fn, env)[0]
+                self._batch_q(state, [current_action], value_fn, env, travel_model)[0]
 
             improved = True
             while improved:
@@ -96,7 +104,7 @@ class LocalSearchGenerator(ActionGenerator):
                         candidates.append(cand)
                 if not candidates:
                     break
-                q_vals = self._batch_q(state, candidates, value_fn, env)
+                q_vals = self._batch_q(state, candidates, value_fn, env, travel_model)
                 j = int(np.argmin(q_vals))
                 if q_vals[j] < current_q:
                     current_q = float(q_vals[j])
@@ -114,23 +122,33 @@ class LocalSearchGenerator(ActionGenerator):
         return best_action
 
     def _batch_q(self, state: State, actions: list[np.ndarray],
-                 value_fn: ValueFn, env: InfraEnv) -> np.ndarray:
+                 value_fn: ValueFn, env: InfraEnv,
+                 travel_model=None) -> np.ndarray:
         """Vectorised Q(s,a) = C(s,a) + V'(s_post_a) over a list of actions.
 
         All post-decision states are predicted in ONE `value_fn.predict` call
-        (the throughput-critical batching). c_maint/c_risk/c_travel are still
-        computed per candidate (travel_cost hits the bounded TAP cache, so
-        repeated post-states are cheap).
+        (the throughput-critical batching). With a `travel_model`, c_travel is
+        ALSO batched — one `travel_cost_batch` call for all candidates (the
+        surrogate-in-search fast path). Without one, c_travel is computed per
+        candidate via env.travel_cost (hits the bounded TAP cache, so repeated
+        post-states are cheap) — unchanged legacy behaviour.
         """
         self._n_candidates += len(actions)
         post_states = [env.post_decision_state(state, a, check=False)
                        for a in actions]
         v_preds = value_fn.predict(post_states)
-        costs = np.fromiter(
-            (env.immediate_cost(state, a, sp)
-             for a, sp in zip(actions, post_states)),
-            dtype=np.float64, count=len(actions),
-        )
+        if travel_model is not None:
+            mr = np.fromiter(
+                (sum(env.maint_risk_cost(state, a)) for a in actions),
+                dtype=np.float64, count=len(actions),
+            )
+            costs = mr + travel_model.travel_cost_batch(post_states)
+        else:
+            costs = np.fromiter(
+                (env.immediate_cost(state, a, sp)
+                 for a, sp in zip(actions, post_states)),
+                dtype=np.float64, count=len(actions),
+            )
         return costs + v_preds
 
 
@@ -150,7 +168,8 @@ class SequentialGenerator(ActionGenerator):
 
     def generate(self, state: State, value_fn: ValueFn, env: InfraEnv,
                  rng: np.random.Generator | None = None,
-                 init_action: np.ndarray | None = None) -> np.ndarray:
+                 init_action: np.ndarray | None = None,
+                 travel_model=None) -> np.ndarray:
         rng = rng or np.random.default_rng()
         cfg = env.config
         n = cfg.n_assets
@@ -178,7 +197,12 @@ class SequentialGenerator(ActionGenerator):
             # Batch predict
             post_states = [c[2] for c in candidates]
             v_preds = value_fn.predict(post_states)
-            costs = [env.immediate_cost(state, c[1], c[2]) for c in candidates]
+            if travel_model is not None:
+                travel = travel_model.travel_cost_batch(post_states)
+                costs = [sum(env.maint_risk_cost(state, c[1])) + tv
+                         for c, tv in zip(candidates, travel)]
+            else:
+                costs = [env.immediate_cost(state, c[1], c[2]) for c in candidates]
             q_vals = [c + v for c, v in zip(costs, v_preds)]
             best_idx = int(np.argmin(q_vals))
             action[i] = candidates[best_idx][0]
@@ -188,6 +212,133 @@ class SequentialGenerator(ActionGenerator):
             self.last_metrics.update(
                 _q_breakdown_metrics(state, action, value_fn, env))
         return action
+
+
+# ---------------------------------------------------------------------------
+# Heuristic-portfolio generator
+# ---------------------------------------------------------------------------
+
+class PortfolioGenerator(ActionGenerator):
+    """
+    Learned selection over a portfolio of heuristic policies (hyper-heuristic).
+
+    At every decision epoch each portfolio member proposes its full joint
+    action a_k = pi_k(s); the candidate set is {a_k} (plus do-nothing and,
+    when supplied, the `init_action` seed), and the generator commits
+    argmin_k Q(s, a_k) = C(s, a_k) + V'(s_post_k). The paired ADP/DQN agent
+    therefore *learns which heuristic to follow in which state* through its
+    ordinary value-function updates — trainer, buffer, warmstart and
+    checkpointing are all reused unchanged.
+
+    Compared to LocalSearchGenerator this shrinks the effective action space
+    from 4^N single-flip neighbourhoods to K expert proposals, so V' only has
+    to rank a handful of qualitatively distinct post-states per decision
+    (one batched `value_fn.predict`, a handful of TAP calls). Portfolio
+    members must be stateless per-step policies (`act(state)` pure), which
+    all `agents.heuristics` classes are.
+
+    Proposals are sanitized per asset against `env.feasible_actions` (an
+    infeasible per-asset entry falls back to 0 = do nothing) so members tuned
+    on other regimes can never crash the strict feasibility check. Candidate
+    order (policies, then do-nothing, then init seed) fixes deterministic
+    argmin tie-breaking; duplicates are evaluated once, attributed to the
+    first proposer.
+
+    References
+    ----------
+    - Chang, H.S., Givan, R., Chong, E.K.P. (2004). "Parallel Rollout for
+      Online Solution of Partially Observable Markov Decision Processes."
+      Discrete Event Dynamic Systems 14(3):309-341. One-step lookahead over
+      the max (here: min-cost) of multiple base policies' value estimates;
+      with exact base-policy values the combined policy dominates every
+      member — the policy-improvement property this generator approximates
+      with the learned V'.
+    - Burke, E.K., Gendreau, M., Hyde, M., Kendall, G., Ochoa, G., Özcan, E.,
+      Qu, R. (2013). "Hyper-heuristics: a survey of the state of the art."
+      Journal of the Operational Research Society 64(12):1695-1724. This is a
+      selection hyper-heuristic: a high-level learned policy choosing among
+      low-level heuristics per decision point.
+    - Rice, J.R. (1976). "The Algorithm Selection Problem." Advances in
+      Computers 15:65-118. The classical per-instance algorithm-selection
+      framing, here applied per state rather than per instance.
+    """
+
+    def __init__(self, policies: list, names: list[str] | None = None,
+                 include_do_nothing: bool = True, log_q_breakdown: bool = False):
+        if not policies:
+            raise ValueError("PortfolioGenerator requires at least one policy.")
+        self.policies = list(policies)
+        self.names = list(names) if names is not None else \
+            [type(p).__name__ for p in self.policies]
+        self.include_do_nothing = include_do_nothing
+        self.log_q_breakdown = log_q_breakdown
+        self.last_metrics: dict = {}
+
+    def generate(self, state: State, value_fn: ValueFn, env: InfraEnv,
+                 rng: np.random.Generator | None = None,
+                 init_action: np.ndarray | None = None,
+                 travel_model=None) -> np.ndarray:
+        cfg = env.config
+        n = cfg.n_assets
+        feas = env.feasible_actions(state)  # (N, 4) bool — computed once
+        idx = np.arange(n)
+
+        # Candidate sources: portfolio members first (so a member proposing
+        # do-nothing keeps its own attribution), then the do-nothing action
+        # (source K), then the optional init seed (source K+1).
+        candidates: list[np.ndarray] = []
+        sources: list[int] = []
+        seen: set[bytes] = set()
+
+        def _add(a: np.ndarray, source: int) -> None:
+            key = a.tobytes()
+            if key not in seen:
+                seen.add(key)
+                candidates.append(a)
+                sources.append(source)
+
+        for k, policy in enumerate(self.policies):
+            a = np.asarray(policy.act(state), dtype=int).copy()
+            a[~feas[idx, a]] = 0  # per-asset infeasible proposal → do nothing
+            _add(a, k)
+        if self.include_do_nothing:
+            _add(np.zeros(n, dtype=int), len(self.policies))
+        if init_action is not None:
+            a = np.asarray(init_action, dtype=int).copy()
+            a[~feas[idx, a]] = 0
+            _add(a, len(self.policies) + 1)
+
+        # Q(s,a) = C(s,a) + V'(s_post), batched exactly like LocalSearch: ONE
+        # value_fn.predict (and, with a travel_model, ONE travel_cost_batch).
+        post_states = [env.post_decision_state(state, a, check=False)
+                       for a in candidates]
+        v_preds = value_fn.predict(post_states)
+        if travel_model is not None:
+            mr = np.fromiter(
+                (sum(env.maint_risk_cost(state, a)) for a in candidates),
+                dtype=np.float64, count=len(candidates),
+            )
+            costs = mr + travel_model.travel_cost_batch(post_states)
+        else:
+            costs = np.fromiter(
+                (env.immediate_cost(state, a, sp)
+                 for a, sp in zip(candidates, post_states)),
+                dtype=np.float64, count=len(candidates),
+            )
+        q_vals = costs + v_preds
+        j = int(np.argmin(q_vals))
+        best_action = candidates[j]
+
+        self.last_metrics = {
+            'n_candidates': len(candidates),
+            # which source won: 0..K-1 = portfolio member, K = do-nothing,
+            # K+1 = the init_action seed
+            'portfolio_choice': sources[j],
+        }
+        if self.log_q_breakdown:
+            self.last_metrics.update(
+                _q_breakdown_metrics(state, best_action, value_fn, env))
+        return best_action
 
 
 # ---------------------------------------------------------------------------

@@ -26,7 +26,7 @@
 
 #SBATCH --job-name=rl_exp
 #SBATCH --cpus-per-task=16
-#SBATCH --time=28:00:00
+#SBATCH --time=48:00:00
 # 16 cores = the Snellius minimum shareable slot (1/8 node; a node holds up to 8 jobs), so this is
 # the smallest billed unit anyway — match n_workers=16 to use it fully. No --mem-per-cpu: the default
 # (1792 MiB/core → ~28 GiB) keeps billing at 16 cores; an explicit 2G tipped it into the 32-core tier.

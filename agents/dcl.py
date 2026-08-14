@@ -84,7 +84,7 @@ class _XGBEstimator:
         self._constant = None      # set when a round's labels are a single class
         self._fitted = False
 
-    def fit(self, X: np.ndarray, y: np.ndarray) -> None:
+    def fit(self, X: np.ndarray, y: np.ndarray, sample_weight=None) -> None:
         import xgboost as xgb
         y = np.asarray(y, dtype=int)
         # xgboost >= 2 dropped the internal label encoder: XGBClassifier needs
@@ -100,11 +100,16 @@ class _XGBEstimator:
         enc = np.searchsorted(self._classes, y)
         self._clf = xgb.XGBClassifier(**self.params)
         X = np.asarray(X, dtype=np.float32)
+        # Combine class balancing with optional per-row weights (recency decay
+        # for the mini-batch label buffer) multiplicatively; renorm Σw = n so
+        # the effective sample size (and LR) stays stable.
+        w = None
         if self.class_weight:
-            # Inverse-frequency row weights over the present (dense) classes;
-            # renorm so Σw = n keeps the effective sample size (and LR) stable.
             counts = np.bincount(enc, minlength=self._classes.size)
             w = _class_weights(counts, self.class_weight)[enc]
+        if sample_weight is not None:
+            w = sample_weight if w is None else w * np.asarray(sample_weight, dtype=float)
+        if w is not None:
             w = w / w.sum() * len(w)
             self._clf.fit(X, enc, sample_weight=w)
         else:
@@ -116,7 +121,20 @@ class _XGBEstimator:
             return np.zeros(len(X), dtype=int)
         if self._constant is not None:
             return np.full(len(X), self._constant, dtype=int)
-        enc = self._clf.predict(np.asarray(X, dtype=np.float32)).astype(int)
+        X = np.asarray(X, dtype=np.float32)
+        # Fast path: Booster.inplace_predict skips the sklearn wrapper's
+        # DMatrix construction + config churn — the dominant cost of the
+        # single-row predicts this classifier serves as a DCL rollout policy
+        # (the round>=1 oracle bottleneck found in exp0_surr run 2). argmax of
+        # the class probabilities == sklearn's predict.
+        try:
+            proba = self._clf.get_booster().inplace_predict(X, validate_features=False)
+            if proba.ndim == 2:                       # multi:softprob → (n, K)
+                enc = np.argmax(proba, axis=1)
+            else:                                     # binary:logistic → (n,)
+                enc = (proba > 0.5).astype(int)
+        except Exception:                             # defensive: sklearn fallback
+            enc = self._clf.predict(X).astype(int)
         return self._classes[enc].astype(int)       # map dense index → orig label
 
     def set_predict_threads(self, n: int) -> None:
@@ -126,6 +144,9 @@ class _XGBEstimator:
         if self._clf is not None:
             try:
                 self._clf.set_params(n_jobs=n)
+                # inplace_predict reads the BOOSTER's nthread, not the sklearn
+                # wrapper's n_jobs — set both.
+                self._clf.get_booster().set_param('nthread', n)
             except Exception:
                 pass
 
@@ -175,11 +196,13 @@ class _MLPEstimator:
         layers.append(nn.Linear(d, self.n_classes))
         self._model = nn.Sequential(*layers).float()
 
-    def fit(self, X: np.ndarray, y: np.ndarray) -> None:
+    def fit(self, X: np.ndarray, y: np.ndarray, sample_weight=None) -> None:
         import torch
         import torch.nn.functional as F
         X = np.asarray(X, dtype=np.float32)
         y = np.asarray(y, dtype=np.int64)
+        _row_w = (torch.tensor(np.asarray(sample_weight, dtype=np.float32))
+                  if sample_weight is not None else None)
         # Faithful DCL retrains the classifier FROM SCRATCH each round: re-init the
         # weights and recompute input normalization on this round's fresh dataset
         # (mirrors _XGBEstimator, which builds a new XGBClassifier each fit).
@@ -203,7 +226,13 @@ class _MLPEstimator:
             for b in range(0, n, self.batch_size):
                 idx = perm[b:b + self.batch_size]
                 logits = self._model(Xn[idx])
-                loss = F.cross_entropy(logits, Y[idx], weight=weight)
+                if _row_w is not None:
+                    per = F.cross_entropy(logits, Y[idx], weight=weight,
+                                          reduction='none')
+                    bw = _row_w[idx]
+                    loss = (per * bw).sum() / (bw.sum() + 1e-12)
+                else:
+                    loss = F.cross_entropy(logits, Y[idx], weight=weight)
                 opt.zero_grad()
                 loss.backward()
                 opt.step()
@@ -282,11 +311,26 @@ class _BaseDecomposition:
         if self.est is not None and hasattr(self.est, 'set_predict_threads'):
             self.est.set_predict_threads(n)
 
+    # -- CPI support (previous-round policy snapshot) ----------------------
+    def snapshot_prev(self) -> None:
+        """Deep-copy the current estimator as the PREVIOUS round's policy, for
+        CPI-style mixture acting (DCLAgent.cpi_alpha). Call BEFORE refitting."""
+        import copy as _copy
+        if getattr(self.est, '_fitted', False):
+            self.prev_est = _copy.deepcopy(self.est)
+
+    def _pick_est(self, use_prev: bool):
+        if use_prev and getattr(self, 'prev_est', None) is not None:
+            return self.prev_est
+        return self.est
+
     # -- oracle ------------------------------------------------------------
-    def make_oracle(self, base_policy, dcl_cfg, seed: int, value_fn=None):
+    def make_oracle(self, base_policy, dcl_cfg, seed: int, value_fn=None,
+                    travel_model=None):
         raise NotImplementedError
 
-    def _oracle_kwargs(self, base_policy, dcl_cfg, seed, value_fn):
+    def _oracle_kwargs(self, base_policy, dcl_cfg, seed, value_fn,
+                       travel_model=None):
         sel = 'adaptive' if dcl_cfg.rollout_selection == 'wilcoxon' else dcl_cfg.rollout_selection
         return dict(
             rollout_policy=base_policy, env=self.env,
@@ -296,6 +340,9 @@ class _BaseDecomposition:
             p_threshold=dcl_cfg.p_threshold, min_rollouts=dcl_cfg.min_rollouts,
             max_rollouts=dcl_cfg.max_rollouts, rollout_batch=dcl_cfg.rollout_batch,
             value_fn=value_fn, sh_budget_per_arm=dcl_cfg.sh_budget_per_arm,
+            # Surrogate-rollout oracle (report §3.4 mechanism 1): the oracle's
+            # Q estimates use this travel model; the collection env stays exact.
+            travel_model=travel_model,
         )
 
     # -- dataset / training -----------------------------------------------
@@ -303,13 +350,60 @@ class _BaseDecomposition:
         """Yield (feature_row, target_class) tuples for one labelled state."""
         raise NotImplementedError
 
-    def fit(self, states: list[State], labels: np.ndarray) -> None:
-        X, y = [], []
-        for s, lab in zip(states, labels):
+    @staticmethod
+    def _clf_metrics(y_true: np.ndarray, y_pred: np.ndarray) -> tuple[float, float]:
+        """(accuracy, balanced accuracy = mean per-class recall). Balanced is
+        the one that matters here: labels are dominated by do-nothing, so a
+        majority-class classifier scores high plain accuracy while ignoring
+        the rare renovate/repair actions that carry all the cost signal."""
+        acc = float(np.mean(y_pred == y_true))
+        recalls = [float(np.mean(y_pred[y_true == c] == c))
+                   for c in np.unique(y_true)]
+        return acc, float(np.mean(recalls))
+
+    def _build_xy(self, states: list[State], labels: np.ndarray,
+                  state_weights=None):
+        X, y, w = [], [], []
+        for si, (s, lab) in enumerate(zip(states, labels)):
             for feat, tgt in self.build_rows(s, lab):
                 X.append(feat)
                 y.append(tgt)
-        self.est.fit(np.asarray(X, dtype=np.float32), np.asarray(y, dtype=int))
+                if state_weights is not None:
+                    w.append(state_weights[si])
+        return (np.asarray(X, dtype=np.float32), np.asarray(y, dtype=int),
+                np.asarray(w, dtype=np.float64) if state_weights is not None else None)
+
+    def score(self, states: list[State], labels: np.ndarray) -> dict:
+        """Accuracy of the CURRENT classifier on (states, labels) without
+        fitting — used by the mini-batch-round trainer to keep the OOS metric
+        on the round's FRESH rows while fitting on the whole FIFO buffer.
+        Returns {} when the estimator has never been fitted (round 0)."""
+        if not getattr(self.est, '_fitted', False):
+            return {}
+        X, y, _ = self._build_xy(states, labels)
+        acc, bal = self._clf_metrics(y, self.est.predict(X))
+        return {'clf_oos_acc': acc, 'clf_oos_balanced_acc': bal}
+
+    def fit(self, states: list[State], labels: np.ndarray,
+            state_weights=None) -> None:
+        X, y, w = self._build_xy(states, labels, state_weights)
+
+        # Classifier accuracy diagnostics (logged per round by DCLTrainer):
+        # BEFORE refitting, score the PREVIOUS round's classifier on this
+        # round's fresh on-policy rows — out-of-sample generalization by
+        # construction (round 0 has no previous classifier). After refitting,
+        # score the new classifier on the same rows (in-sample fit quality).
+        m: dict = {'clf_rows': int(len(y)),
+                   'clf_frac_nonzero_label': float(np.mean(y != 0))}
+        if getattr(self.est, '_fitted', False):
+            acc, bal = self._clf_metrics(y, self.est.predict(X))
+            m['clf_oos_acc'], m['clf_oos_balanced_acc'] = acc, bal
+
+        self.est.fit(X, y, sample_weight=w)
+
+        acc, bal = self._clf_metrics(y, self.est.predict(X))
+        m['clf_train_acc'], m['clf_train_balanced_acc'] = acc, bal
+        self.last_fit_metrics = m
 
     # -- deployment --------------------------------------------------------
     def act(self, state: State) -> np.ndarray:
@@ -318,10 +412,16 @@ class _BaseDecomposition:
     def save(self, path: str) -> None:
         if self.est is not None:
             self.est.save(path)
+        if getattr(self, 'prev_est', None) is not None:
+            self.prev_est.save(path + '.prev')
 
     def load(self, path: str) -> None:
         if self.est is not None and os.path.exists(path):
             self.est.load(path)
+        if os.path.exists(path + '.prev'):
+            import copy as _copy
+            self.prev_est = _copy.deepcopy(self.est)
+            self.prev_est.load(path + '.prev')
 
 
 class SequentialDecomposition(_BaseDecomposition):
@@ -355,10 +455,11 @@ class SequentialDecomposition(_BaseDecomposition):
             float(np.sum(pref == InfraEnv.ACTION_RESTRICT)) / N,
         ], dtype=np.float32)
 
-    def make_oracle(self, base_policy, dcl_cfg, seed, value_fn=None):
+    def make_oracle(self, base_policy, dcl_cfg, seed, value_fn=None,
+                    travel_model=None):
         from agents.rollout import SequentialMCRolloutAgent
         return SequentialMCRolloutAgent(**self._oracle_kwargs(
-            base_policy, dcl_cfg, seed, value_fn))
+            base_policy, dcl_cfg, seed, value_fn, travel_model))
 
     def build_rows(self, state, label):
         N = self.cfg.n_assets
@@ -369,7 +470,8 @@ class SequentialDecomposition(_BaseDecomposition):
             yield np.concatenate([feats[i], self._ctx(action, i)]), int(label[i])
             action[i] = int(label[i])           # commit the label and advance
 
-    def act(self, state):
+    def act(self, state, use_prev: bool = False):
+        est = self._pick_est(use_prev)
         N = self.cfg.n_assets
         feas = self.env.feasible_actions(state)
         action = np.zeros(N, dtype=int)
@@ -377,7 +479,7 @@ class SequentialDecomposition(_BaseDecomposition):
             partial = self.env.post_decision_state(state, action, check=False)
             feats = _asset_features(partial, self.cfg, self.use_global_context)
             row = np.concatenate([feats[i], self._ctx(action, i)])[None, :]
-            a = int(self.est.predict(row)[0])
+            a = int(est.predict(row)[0])
             if not feas[i, a]:
                 a = InfraEnv.ACTION_NONE
             action[i] = a
@@ -398,19 +500,20 @@ class IndependentDecomposition(_BaseDecomposition):
         self.est = _make_estimator(self.estimator_kind, in_dim=F, n_classes=4,
                                    **self._est_kwargs)
 
-    def make_oracle(self, base_policy, dcl_cfg, seed, value_fn=None):
+    def make_oracle(self, base_policy, dcl_cfg, seed, value_fn=None,
+                    travel_model=None):
         from agents.rollout import MonteCarloRolloutAgent
         return MonteCarloRolloutAgent(**self._oracle_kwargs(
-            base_policy, dcl_cfg, seed, value_fn))
+            base_policy, dcl_cfg, seed, value_fn, travel_model))
 
     def build_rows(self, state, label):
         feats = _asset_features(state, self.cfg, self.use_global_context)
         for i in range(self.cfg.n_assets):
             yield feats[i], int(label[i])
 
-    def act(self, state):
+    def act(self, state, use_prev: bool = False):
         feats = _asset_features(state, self.cfg, self.use_global_context)
-        pred = self.est.predict(feats)                      # (N,)
+        pred = self._pick_est(use_prev).predict(feats)      # (N,)
         feas = self.env.feasible_actions(state)             # coordinator
         N = self.cfg.n_assets
         return np.where(feas[np.arange(N), pred], pred, InfraEnv.ACTION_NONE)
@@ -437,10 +540,11 @@ class LocalSearchStopDecomposition(_BaseDecomposition):
         self.est = _make_estimator(self.estimator_kind, in_dim=in_dim,
                                    n_classes=n_classes, **self._est_kwargs)
 
-    def make_oracle(self, base_policy, dcl_cfg, seed, value_fn=None):
+    def make_oracle(self, base_policy, dcl_cfg, seed, value_fn=None,
+                    travel_model=None):
         from agents.rollout import MonteCarloRolloutAgent
         return MonteCarloRolloutAgent(**self._oracle_kwargs(
-            base_policy, dcl_cfg, seed, value_fn))
+            base_policy, dcl_cfg, seed, value_fn, travel_model))
 
     def _feat(self, state, action):
         N = self.cfg.n_assets
@@ -460,12 +564,13 @@ class LocalSearchStopDecomposition(_BaseDecomposition):
             action[i] = a
         yield self._feat(state, action), self.stop_token        # STOP
 
-    def act(self, state):
+    def act(self, state, use_prev: bool = False):
+        est = self._pick_est(use_prev)
         N = self.cfg.n_assets
         feas = self.env.feasible_actions(state)
         action = np.zeros(N, dtype=int)
         for _ in range(N):                                   # at most N edits
-            tok = int(self.est.predict(self._feat(state, action)[None, :])[0])
+            tok = int(est.predict(self._feat(state, action)[None, :])[0])
             if tok == self.stop_token:
                 break
             i, a = divmod(tok, 3)
@@ -513,17 +618,37 @@ class DCLAgent(Agent):
     ``DCLTrainer`` — this agent is a thin wrapper, like PPOAgent."""
 
     def __init__(self, policy: _BaseDecomposition, base_heuristic: Agent,
-                 env: InfraEnv, action_search: str = 'sequential'):
+                 env: InfraEnv, action_search: str = 'sequential',
+                 cpi_alpha: float = 0.0, cpi_seed: int = 0):
         self.policy = policy
         self.base_heuristic = base_heuristic
         self.env = env
         self.action_search = action_search
         self.step_metrics: dict = {}
+        # CPI-style conservative policy iteration (Kakade & Langford 2002):
+        # with cpi_alpha in (0, 1], act by the NEW classifier with probability
+        # alpha and by the PREVIOUS round's policy (previous classifier, or the
+        # base heuristic before round 1) with probability 1 - alpha. Bounds the
+        # per-round policy jump — the measured pathology is successive rounds
+        # disagreeing on ~60% of minority actions, invalidating the oracle's
+        # improvement estimates (the same mismatch PPO's clip guards against).
+        # The mixture coin is a pure function of (cpi_seed, state) via
+        # keyed_philox — deterministic, resume-safe, worker-invariant.
+        self.cpi_alpha = float(cpi_alpha)
+        self.cpi_seed = int(cpi_seed)
 
     def act(self, state: State) -> np.ndarray:
-        if self.policy._fitted:
-            return self.policy.act(state)
-        return self.base_heuristic.act(state)
+        if not self.policy._fitted:
+            return self.base_heuristic.act(state)
+        if self.cpi_alpha > 0.0:
+            from env.noise import keyed_philox
+            coin = keyed_philox("cpi", self.cpi_seed, int(state.t),
+                                state.features().tobytes()).random()
+            if coin >= self.cpi_alpha:               # previous policy
+                if getattr(self.policy, 'prev_est', None) is not None:
+                    return self.policy.act(state, use_prev=True)
+                return self.base_heuristic.act(state)
+        return self.policy.act(state)
 
     # The round loop is driven by DCLTrainer; update() is unused here but kept so
     # the agent is a "learner" by the Agent ABC convention if ever routed through

@@ -78,6 +78,73 @@ class PolicyNetwork:
         return actions.numpy()
 
 
+class PerAssetPolicyNetwork:
+    """Per-asset shared-weights actor — the codebase's OTHER policy
+    architecture (the `_asset_features`/NNPolicy pattern used by actor-critic
+    and the DCL classifiers), wired for PPO.
+
+    Drop-in for PolicyNetwork in PPOAgent (same `.forward(x) -> (B, N, 4)`,
+    `._model`, `._optimizer` surface). The flat (B, 5N[+1]) input is reshaped
+    INSIDE forward into per-asset observations
+        [d_i, h_i, ell_i, r_i, n_fail_i, idx_i, mean_d, mean_n_fail, t_norm]
+    (the 9-feature spec of CLAUDE.md §3) and ONE shared MLP maps each to its 4
+    logits. Consequences vs the flat MLP: parameters are O(hidden²) instead of
+    O(N·hidden) (~asset-count-independent), assets share experience (a pattern
+    learned on one asset transfers to all), and the global state enters only
+    through the pooled context features — an inductive bias, not full joint
+    observability.
+    """
+
+    def __init__(
+        self,
+        input_dim: int,
+        n_assets: int,
+        n_actions: int = 4,
+        hidden_dims: list[int] | None = None,
+        lr: float = 1e-3,
+    ):
+        import torch
+        import torch.nn as nn
+
+        if hidden_dims is None:
+            hidden_dims = [256, 256]
+        self.input_dim = input_dim
+        self.n_assets = n_assets
+        self.n_actions = n_actions
+        self.hidden_dims = hidden_dims
+        self.lr = lr
+        # (5N + 1) input ⇒ trailing normalized-t column; 5N ⇒ stationary.
+        self.finite_horizon = input_dim == 5 * n_assets + 1
+
+        layers = []
+        in_dim = 9                                 # per-asset observation size
+        for h in hidden_dims:
+            layers += [nn.Linear(in_dim, h), nn.ReLU()]
+            in_dim = h
+        layers.append(nn.Linear(in_dim, n_actions))
+        self._model = nn.Sequential(*layers).float()
+        self._optimizer = torch.optim.Adam(self._model.parameters(), lr=lr)
+
+        # Static per-asset index feature (normalized), shaped for broadcast.
+        self._idx = torch.arange(n_assets, dtype=torch.float32).unsqueeze(0) / n_assets
+
+    def forward(self, x: 'torch.Tensor') -> 'torch.Tensor':
+        """x: (batch, 5N[+1]) flat state features → (batch, N, 4) logits."""
+        import torch
+        B = x.shape[0]
+        N = self.n_assets
+        d, h, ell, r, nf = (x[:, i * N:(i + 1) * N] for i in range(5))
+        t = (x[:, 5 * N:5 * N + 1] if self.finite_horizon
+             else torch.zeros(B, 1, dtype=x.dtype, device=x.device))
+        idx = self._idx.expand(B, N)
+        mean_d = d.mean(dim=1, keepdim=True).expand(B, N)
+        mean_nf = nf.mean(dim=1, keepdim=True).expand(B, N)
+        t_col = t.expand(B, N)
+        feats = torch.stack([d, h, ell, r, nf, idx, mean_d, mean_nf, t_col],
+                            dim=-1)                       # (B, N, 9)
+        return self._model(feats.reshape(B * N, 9)).view(B, N, self.n_actions)
+
+
 # ---------------------------------------------------------------------------
 # Feature helpers
 # ---------------------------------------------------------------------------

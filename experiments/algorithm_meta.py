@@ -113,6 +113,12 @@ def compute_algorithm_label(config_dict: dict) -> str:
     elif at == 'dcl':
         pt = extra.get('policy_type', 'xgboost')
         parts.append(f"pol={pt}")
+    elif at == 'ga':
+        parts.append(f"fid={extra.get('search_fidelity', 'exact')}")
+        parts.append(f"B={extra.get('total_budget_s', 600)}")
+        nmin = extra.get('n_min', 10)
+        nmax = extra.get('n_max', 200)
+        parts.append(f"n={nmin}-{nmax}")
     elif at in _DIRECT_HEURISTIC_LABEL_KEYS:
         for k in _DIRECT_HEURISTIC_LABEL_KEYS[at]:
             if k in extra:

@@ -1,8 +1,19 @@
 # EXPERIMENTS.md — Experiment Strategy & Status
 
 Living document tracking the overarching experimental plan and where each piece stands.
-Companion to [CLAUDE.md](CLAUDE.md) (design/spec) and [hpc/experiment_setup.md](hpc/experiment_setup.md)
-(compute budget). When in doubt about *what we are running and why*, this file is authoritative.
+Companion to [.claude/CLAUDE.md](.claude/CLAUDE.md) (design/spec; the root `CLAUDE.md` is a
+pointer + the canonical notation table) and [hpc/experiment_setup.md](hpc/experiment_setup.md)
+(compute budget). This file is authoritative for the *overall plan*; for the **surrogate
+campaign** the authoritative round-by-round log is
+[docs/surrogate_tap_integration.md](docs/surrogate_tap_integration.md) §9–§9g — the section
+below only summarizes it.
+
+> **Division of labour with the paper workspace** (`...\Papers\RL Paper\`): `PAPER_PLAN.md`
+> there owns the *paper-side* roadmap (story, literature, writing, submission — phases
+> P0–P7, gates G1/G2, decision log). **This file owns the *coding/compute* side**: the
+> workstreams in [ROADMAP](#roadmap--codingcompute-workstreams-2026-08-07-) below are the
+> concrete implementation of PAPER_PLAN's "Track A". Status of a workstream changes HERE;
+> its paper consequences are logged THERE.
 
 ---
 
@@ -23,7 +34,38 @@ matters. Each step is small enough to be tractable before committing compute to 
 
 ---
 
-## Experiment 0 on `instance_sf20` — CURRENT SUBJECT (supersedes i10p / sf15)
+## CURRENT — Surrogate campaign on `instance_sf20` (2026-07 →)
+
+> **Authoritative log: [docs/surrogate_tap_integration.md](docs/surrogate_tap_integration.md)
+> §9–§9g** (design: §2–§8). This is the summary.
+
+The 0A/0B grid below completed in early July; its verdict — **no 0B learner beat the tuned
+heuristic** (valuedensity, 4012M held-out; clairvoyant floor 1653M) — motivated the surrogate
+campaign: a multi-fidelity travel model (F1 additive LUT / F2 on-policy XGBoost surrogate /
+F3 exact TAP, `env/travel_model.py`) threaded through the agents, then five rounds of
+single-change ablations on top. All numbers are 50 shared-CRN episodes, paired across arms.
+
+| Round (doc §) | Arms | Evaluated | Headline |
+|---|---|---|---|
+| Runs 1–2 (§9) | exp0_surr | 2026-07-15 | **ppo_surr 3171M — first RL result below the heuristic** (F2-curriculum PPO, −21%); OOM/tracker + checkpoint-atomicity fixes; batched rollout evaluation (2.3×) |
+| Run 3 (§9b) | 17 arms | 2026-07-21 | **ppo_surr 2936M**, replicated 3×; surrogate-DCL round-0 strong + horizon-robust; ADP collapsed across all cells |
+| Run 4 (§9c) | 17–32 | 2026-07-27 | **dcl_h5 3375M — second RL win** (truncated-horizon policy iteration); PPO mechanism isolated: the F2 Phase-1 curriculum is causal |
+| Round 3 (§9d) | 33–49 | 2026-07-31 | Bootstrap horizon is THE value-based lever (ADP n=2 6898M; DQN TD(0) 5377M); QMC catastrophic; CPI hurt |
+| Round 4 (§9e) | 50–65 | 2026-08-03 | **seqroll_ppo 2733M — best policy overall** (rollout-at-eval on frozen ppo_surr, +5.3% paired, CV 0.03); policy iteration around a strong base is NOT monotone (dcl_h5_cont and dcl_ppo0 both degraded); dqn_look 5139M best value-based |
+| Round 5 (§9g) | 66–81 | 2026-08-06 | **adp_portfolio_ppo 2450M — new best overall, deployable** (learned selection over expert proposals); seqroll horizon ladder: **h20 2512M**, beats full-horizon (−8.4%) AND the champion (50/50 paired); ppo_surr seed-robust (2915/2936/2958M); ExIt null but under-trained (~3 h); DAgger stabilizes DCL without advancing it; all five VFA rescue mechanisms failed (thin catastrophic, 151G); dqn_gnn crashed; seqroll_dclh5 second no-show. **Exp-0 screening CLOSED** |
+
+**Scoreboard (identical CRN episodes, 2026-08-06):** portfolio **2450M** > seqroll_h20
+**2512M** (best tail: cvar10 2725M, CV 0.04) > ppo_surr **2936M** > dcl_h5 **3375M** >
+valuedensity heuristic 4012M > best value-based (dqn_look) 5139M. Floor: clairvoyant 1653M.
+Full table + paired stats: §9g "Round-5 results" in the campaign log.
+
+Registry: [hpc/registries/sf20_surrogate.json](hpc/registries/sf20_surrogate.json) (82 arms,
+0–81). Results: `results/exp0_surr/` (rounds 1–3), `results/exp0_surr_round4/`,
+`results/exp0_surr_round5/`.
+
+---
+
+## Experiment 0 on `instance_sf20` — 0A/0B grid (COMPLETED — superseded by the surrogate campaign above)
 
 > The Exp-0 subject is now **`instance_sf20`** (N=20; ~3-yr renovations, ~14-yr lifespans; ~5 renovation
 > cycles/asset in-horizon). It is the **item-1 redesign** of sf15 — sf15's 22.7-yr renovations gave only
@@ -87,9 +129,12 @@ with the full tune), a decisive contrast with sf15 (where per-asset was the runa
 are a **statistical tie** (within ~4%). `gen_sf20_configs.py --only-0b` seeded all 0B blocks from the
 winner **valuedensity** (`--base <h>` to force another top-4 heuristic). All 27 0B configs build-canary OK.
 
-**Still to do:** run 0B (`bash hpc/submit.sh hpc/registries/sf20_0b.json 0-26`) + post-mortem eval; items
-2 & 3 (rollout truncation, ADP exploration) — expected to benefit from the shorter cycles, not yet
-re-measured on sf20.
+**0B — DONE (superseded).** The 27-arm grid ran (results under `results/exp0/sf20_*`);
+**no 0B learner beat the valuedensity heuristic (4012M)**. That verdict launched the surrogate
+campaign (see CURRENT above), whose machinery (F2 curriculum for PPO, truncated-horizon DCL,
+rollout-at-eval) is what eventually produced RL-below-heuristic results. Items 2 & 3 of the
+action plan (rollout truncation, ADP exploration) were absorbed into the campaign's round
+ablations.
 
 ---
 
@@ -188,24 +233,129 @@ truncated-rollout VFA (`rollout_horizon`). Configs:
 
 ---
 
-## Experiment 1 — Wide selection on a larger instance
+<a id="roadmap--codingcompute-workstreams-2026-08-07-"></a>
+## ROADMAP — coding/compute workstreams (2026-08-07 →)
 
-Take the algorithm variants that proved viable in Exp 0 and run them on a **larger instance** — likely
-Sioux Falls with **~30 projects (N≈30)**. This is the first experiment that produces statistical
-results: **5 seeds per config** with rliable aggregation. Config selection and the instance itself are
-**TBD pending Exp 0 results** — generate the N≈30 instance with `experiments/generate_instance.py`,
-then derive `i30p_*` configs from the surviving Exp 0 configs.
+Exp-0 screening is CLOSED (round-5 results, §9g). What remains on the coding side is seven
+workstreams. Ordering: W0 gates everything; W1 and W2 are the critical path; W3–W5 run
+behind them; W6 starts now and finalizes after W1; W7 (GA planner, added 2026-08-10) is
+implemented and awaits its benchmark run.
+
+### W0 — Housekeeping (gates all paper claims)
+- [x] Commit `exp0-sf20-infra` (2026-08-07; ~3 weeks of work: travel_model, rounds 2–5
+  configs, GA baseline, `.claude\`, campaign log incl. §9g results, this roadmap). Hash
+  recorded in the paper workspace `PAPER_PLAN.md` dashboard — it anchors every number
+  evaluated 2026-08-06.
+- [x] Tagged **`exp0-close`** (2026-08-07) for the reproducibility statement.
+- [ ] Optional: script to scan `results/` and auto-fill run status here (old open item).
+
+### W1 — Exp 1: multi-seed confirmation on sf20 (paper §5 main results; PAPER_PLAN P4/G2)
+Champion set from §9g finding 7: **portfolio, seqroll_h20, ppo_surr, dcl_h5, valuedensity,
+clairvoyant** (+ dqn_look as value-based representative). 5 seeds × 50 shared-CRN episodes,
+rliable-style stratified-bootstrap CIs + paired Wilcoxon.
+- [ ] **Design decision (before any dispatch): what varies with "seed" per method.**
+  Learned methods (ppo_surr, dcl_h5, dqn_look): training seed (s42 exists; +4). Portfolio:
+  retrain the XGBoost VFA per seed; decide whether the PPO member stays the s42 actor
+  (isolates VFA variance) or matches the seed (measures full-pipeline variance) — leaning
+  full-pipeline (reviewers read "seed" as end-to-end). seqroll_h20: wrap each seed's PPO
+  actor (needs the 5 ppo_surr actors first → **train ppo_surr seeds before seqroll cells**).
+  Heuristic + clairvoyant: deterministic given CRN — 1 run each, reused across comparisons.
+- [ ] **Logging check BEFORE dispatch** (figure pipeline W6 needs): per-episode cost
+  decomposition (travel/maint/risk), per-asset per-epoch actions (`eval_episodes.csv`
+  already carries both — verify for snapshot-eval'd methods too), wall-clock per phase,
+  surrogate diagnostics (ranking accuracy vs labels) where enabled.
+- [ ] Config generator `configs/gen_sf20_exp1.py` + registry `hpc/registries/sf20_exp1.json`
+  (~5 seeds × 4 trained methods + 3 seqroll wraps + 2 single runs ≈ **25–30 arms**).
+  Naming: `exp1/sf20e1_<method>_s<seed>`.
+- [ ] Budget: 24 h/training arm (unchanged); seqroll_h20 completes 50 eps within 24 h
+  (round-5 evidence). Post-mortem eval stays `evaluate_checkpoints.py --only-final`.
+- [ ] Analysis script: `experiments/analyze_exp1.py` — IQM + stratified bootstrap over
+  seeds × episodes, paired tests, tuning-fairness table (0A budgets vs learner budgets —
+  reviewers will ask), runtime/hardware table.
+
+**Exit:** every paper §5 number has a 5-seed artifact; G2 (champion freeze) closes in
+PAPER_PLAN.
+
+### W2 — Bug fixes & re-runs (before Exp-1 freeze; PAPER_PLAN "next steps" item 2)
+- [ ] **dqn_gnn crash**: died ~57 min in; one checkpoint (ep 924) with 0-byte
+  `agent/theta_prev.pkl`, no snapshots. Get the Snellius job log; suspect crash mid-
+  checkpoint-write (torch state under the atomic-write path) or GAT memory blow-up.
+  Fix + re-dispatch — it is the only architecture that sees topology (§9f-Q gap 1).
+- [ ] **exit_ppo early termination**: 6 snapshots, last at t=10837s (~3 h of 24 h);
+  statistically null vs its seed (p=0.68) but under-trained. Diagnose (walltime kill?
+  crash in the gate loop? plateau stop misfiring?), fix, re-run before declaring §9f-A dead.
+- [ ] **seqroll_dclh5 second no-show**: no run dir in the round-5 tarball. Check the
+  dispatch array actually included it and the `pretrained/sf20surr_dcl_h5` upload landed.
+- [ ] **0B rollout-planner verification** (blocks any paper mention): on-disk 0B artifacts
+  show `seq_rollout_empty` 2617M (49 eps) / `rollout_policy` 2618M (32 eps) etc. — below the
+  recorded "no 0B learner beat the heuristic" verdict's implication. Reconcile: eval-only
+  planners with large decision budgets, truncated episode sets (SLURM kills), possibly
+  pre-bidirectional-model code. Verify or re-run under current code before quoting either
+  the numbers or the old verdict.
+
+### W3 — Method extensions (behind W1/W2; only if the paper needs them)
+- [ ] **Regret-weighted DCL labels (AggreVaTe-style)**: the rollout oracle already computes
+  cost estimates for every candidate action and discards all but the argmin. Loss-side
+  change in `training/dcl_trainer.py` + `agents/dcl.py`: weight each state's sample by the
+  cost gap between best and second-best action (or train per-state ranking over
+  candidates). Directly targets §9c finding "label accuracy ≠ policy quality".
+- [ ] Pessimistic ensemble VFA / distributional head (§9f-Q gaps 3–4) — backlog, only as
+  rebuttal ammunition.
+
+### W4 — Instance ladder: Anaheim → Amsterdam (PAPER_PLAN decision #4, gate G1)
+- [ ] `env/network.py::load_anaheim` from TNTP data (same pattern as `load_sioux_falls`;
+  Anaheim = 416 nodes / 914 links — the middle rung: "hybrid network complexity").
+- [ ] **Re-benchmark TAP solve times** (`experiments/benchmark_tap.py`) on all three
+  networks — the remembered ladder is ~0.1 s (SF) / ~0.25 s (Anaheim) / ~2 s (Amsterdam),
+  quoted as approximate in the interim note; replace with measured numbers.
+- [ ] Anaheim instance design (`build_synergy_instance.py` generalizes: synergy matrix is
+  network-agnostic); N and concurrency target to be decided with the G1 outcome.
+- [ ] `load_amsterdam`: implement ONLY if G1 says Amsterdam is in (data engineering with
+  unknown lead time — do not start on spec).
+
+### W5 — Non-anticipative (SDP) lower bound (action-plan item 8; paper F7 defence)
+- [ ] Per-asset SDP relaxation ignoring congestion coupling (valid LB since travel ≥ 0);
+  compare against clairvoyant 1653M and the champion 2450M. If it lands near the champion,
+  the paper's reading flips from "48% gap" to "near-optimal" — cheap, high leverage on the
+  narrative. Sketch: per-asset finite-horizon DP over (d, h, ℓ, r, n) with exact costs
+  minus travel, plus the additive single-closure travel LUT as an optional tightening.
+
+### W6 — Results→paper pipeline (PAPER_PLAN P5; scaffold NOW against Exp-0 data)
+- [ ] Scripts live here (`vis/paper_figures.py` or `experiments/paper_artifacts.py` — one
+  entry point, subcommands per figure); outputs to the paper workspace
+  `manuscript\figures\*.pdf` + `manuscript\tables\*.tex` (`\input{}`-ready fragments).
+- [ ] Seed from the interim note's `short paper\make_scoreboard.py` (already recomputes
+  per-episode stats from run dirs and validated against the 2936M anchor).
+- [ ] Target set (frozen at PAPER_PLAN P1): F1 network map w/ modeled links · F2
+  degradation/duration sample paths · F3 main benchmark (IQM + CIs vs floor) · F4 cost
+  decomposition per policy · F5 fidelity-ladder ablation · F6 action heatmap over horizon.
+- [ ] Figure↔script↔run-dir mapping table is maintained in PAPER_PLAN P5 (not here).
+
+**Exit:** `python experiments/paper_artifacts.py all` rebuilds every figure/table from raw
+eval outputs; zero hand-typed numbers in the manuscript.
+
+### W7 — Adaptive GA planner (PLBE-based benchmark; NEW 2026-08-10)
+New planning agent `agents/ga/` (`agent_type: "ga"`): receding-horizon SAA — open-loop
+plan (one gene per asset per epoch) optimized by a seeded adaptive GA against n CRN
+scenarios (n grows 10→200), re-optimized each epoch with budget ∝ remaining horizon —
+with **Progressive Lower Bound Evaluation** adapted from the team's own GA paper
+(arXiv:2602.15554): global closure-pattern cache of exact TAP solves, optimistic
+F1/subset-max bounds, progressive exactification, pruning against the survival cutoff.
+Design + full rationale: [agents/ga/DESIGN.md](agents/ga/DESIGN.md); config schema:
+`configs_reference.md` §`ga`; example arm: [configs/sf20_ga.json](configs/sf20_ga.json).
+- [x] Implementation + registry/label wiring; 15 new tests (`tests/test_ga.py`), full
+  suite green (218 passed). Laptop shakedown on `instance_sf20` (90 s budget, pop 10,
+  n≤20, reopt_every=10): episode-0 realized **3568M** (vs valuedensity 4012M mean,
+  clairvoyant 1653M floor) with 8.5k cached patterns, PLBE actively pruning.
+- [ ] Knob shakedown before a Snellius arm: `total_budget_s` (600?), `pop_size`,
+  `reopt_every`, `n_max`, seed-only ablation (`init_generations: 0`), F1-fidelity arm.
+- [ ] 50-ep shared-CRN eval on Snellius (non-learner pattern, `n_workers: 16`,
+  resumable) → compare against the §9g scoreboard; paper consequences (candidate
+  benchmark method / decision #5 champion set) log in PAPER_PLAN.md — **user's call**.
 
 ---
 
-## Experiment 2 — Scale-up case study
-
-Only the **best** algorithms from Exp 1, on a large case-study network. **Details TBD.** (Amsterdam
-network interface exists but `load_amsterdam` is an unimplemented stub.)
-
----
-
-## Current Status
+## Status — Exp 0 on `instance_10p` (ARCHIVED — historical; see CURRENT at the top)
 
 Source of truth for the queue: [hpc/registry.json](hpc/registry.json) — **37 entries** (1 replication
 each). Conventions: [hpc/registry_conventions.md](hpc/registry_conventions.md). Status column is
@@ -425,7 +575,8 @@ deployment** (classifier argmax) vs rollout's per-step search.
   decision-epochs), not from the injection. Fix before submitting array 0-28: cut `n_eval_episodes`
   (e.g. 50→10) and/or `n_rollouts` for the rollout configs, or give them a longer walltime. ADP/PPO
   configs are unaffected.
-- **Exp 1 instance & config selection TBD** — pending Exp 0 results; generate the N≈30 instance and
-  derive `i30p_*` configs from the Exp 0 survivors.
-- **Exp 2 case study undefined** — `load_amsterdam` is a stub; decide the large network.
-- This status table is hand-maintained. Consider a script to scan `results/` and auto-fill status.
+- ~~Exp 1 instance & config selection TBD~~ — superseded: Exp 1 = multi-seed confirmation
+  **on sf20** with the round-5 champion set; see [W1](#roadmap--codingcompute-workstreams-2026-08-07-).
+- ~~Exp 2 case study undefined~~ — superseded by the instance ladder (Anaheim → Amsterdam),
+  gated on the paper-side G1 decision; see W4.
+- This status table is hand-maintained. Auto-fill script → W0.

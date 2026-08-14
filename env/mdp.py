@@ -9,6 +9,7 @@ from env.network import NetworkData
 from env.degradation import gamma_step, wiener_step
 from env.noise import keyed_philox
 from env.tap import TAPSolver
+from env.travel_model import closure_config
 
 
 # ---------------------------------------------------------------------------
@@ -120,6 +121,18 @@ class InfraEnv:
         # giving the curriculum a cheap, non-zero, per-project travel signal. None ⇒ normal
         # TAP-based travel (no hot-path cost for real envs).
         self._additive_travel: Optional[tuple[np.ndarray, np.ndarray]] = None
+        # Optional pluggable travel-cost model (env/travel_model.py; report
+        # docs/surrogate_tap_integration.md §4). When set, ALL travel-cost
+        # computation (step costs + travel_cost helper) delegates to it and no
+        # TAP is solved by the env itself. Takes precedence over the legacy
+        # _additive_travel mode. None ⇒ exact TAP path, bit-identical to before.
+        self._travel_model = None            # Optional[TravelCostModel]
+        # Optional label sink: called as sink(kappa, extra_veh_hours, phase) for
+        # every EXACT travel solve the env performs (step + travel_cost). Used
+        # to harvest on-policy surrogate labels (make_label_sink filters out
+        # evaluation phases — report §4 rule 1). None ⇒ zero hot-path cost.
+        self._travel_label_sink = None
+        self._phase: Optional[str] = None    # phase tag of the current episode
 
     # ------------------------------------------------------------------
     # Episode randomness keying
@@ -143,6 +156,7 @@ class InfraEnv:
         self._noise_gen = keyed_philox("transition", phase, seed, int(episode_idx))
         self._reset_gen = keyed_philox("reset", phase, seed, int(episode_idx))
         self._episode_ready = True
+        self._phase = phase
 
     # ------------------------------------------------------------------
     # Reset
@@ -206,11 +220,15 @@ class InfraEnv:
         # 2. Apply action effects on state (for s_post)
         state_post = self.post_decision_state(state, action, check=False)
 
-        # 3. Effective capacities based on state AFTER action
-        caps = self._effective_capacities(state_post)
-
-        # 4. TAP
-        flows = self.tap_fn.solve(caps)
+        # 3+4. Effective capacities + TAP — only when travel cost comes from the
+        # exact TAP path. A pluggable travel model (or the additive curriculum
+        # mode) computes c_travel itself in _compute_cost; solving TAP here
+        # would be wasted work (and, for surrogate envs, defeat the purpose).
+        if self._travel_model is None and self._additive_travel is None:
+            caps = self._effective_capacities(state_post)
+            flows = self.tap_fn.solve(caps)
+        else:
+            caps = flows = None
 
         # 5. Cost (use post-action capacities already computed above)
         total, c_travel, c_maint, c_risk = self._compute_cost(state, action, flows, caps,
@@ -278,6 +296,9 @@ class InfraEnv:
         directions). Assets under renovation get eta_ren * c_e, assets under
         restriction get eta_load * c_e, others unchanged. Renovation takes
         precedence over restriction.
+
+        Must stay in sync with travel_model.capacities_from_config (the
+        κ-based twin used by the pluggable travel models).
         """
         cfg = self.config
         net = self.network
@@ -320,7 +341,10 @@ class InfraEnv:
         """
         Compute c_travel for a given post-decision state by calling TAP.
         Used by action generators to include traffic cost in Q(s, a).
+        Delegates to the pluggable travel model when one is set.
         """
+        if self._travel_model is not None:
+            return self._travel_model.travel_cost(s_post)
         if self._additive_travel is not None:
             return self._additive_c_travel(s_post)
         cfg = self.config
@@ -331,7 +355,22 @@ class InfraEnv:
             1.0 + net.bpr_beta * (flows / np.maximum(caps, 1e-9)) ** net.bpr_nu
         )
         extra_veh_hours = (float(np.sum(flows * tt)) - self._c_travel_baseline) / 60.0
+        if self._travel_label_sink is not None:
+            self._travel_label_sink(closure_config(s_post), extra_veh_hours, self._phase)
         return cfg.traffic_cost_factor * cfg.vot * extra_veh_hours * cfg.dt * 365
+
+    def set_travel_model(self, model) -> None:
+        """Plug in a TravelCostModel (env/travel_model.py) — F1 additive, F2
+        surrogate, or F3 exact. All env travel-cost computation delegates to it
+        (step costs included; env.step then skips its own TAP solve). Pass None
+        to restore the built-in exact TAP path."""
+        self._travel_model = model
+
+    def set_travel_label_sink(self, sink) -> None:
+        """Attach sink(kappa, extra_veh_hours, phase), called for every exact
+        travel solve the env performs — see travel_model.make_label_sink.
+        Pass None to detach."""
+        self._travel_label_sink = sink
 
     def stochastic_transition(
         self, s_post: State, t: int, noise: tuple[np.ndarray, np.ndarray]
@@ -370,13 +409,10 @@ class InfraEnv:
         next_state.t = t
         return next_state, t + 1
 
-    def immediate_cost(self, state: State, action: np.ndarray, s_post: State) -> float:
-        """
-        C(s, a) = c_maint + c_risk + c_travel.
-        s_post must already be computed (post_decision_state(state, action)).
-        Callers pass s_post explicitly to avoid recomputing it when it is
-        already needed for value function prediction.
-        """
+    def maint_risk_cost(self, state: State, action: np.ndarray) -> tuple[float, float]:
+        """(c_maint, c_risk) — the two cheap, travel-free cost components.
+        Single source of the formulas for immediate_cost and the travel-model
+        search paths (which batch c_travel separately)."""
         cfg = self.config
         c_maint = float(
             np.sum(cfg.c_ren * (action == self.ACTION_RENOVATE)) +
@@ -386,26 +422,39 @@ class InfraEnv:
         c_risk = float(np.sum(
             cfg.risk_base * state.n_fail * cfg.asset_lengths_m * cfg.dt * failed
         ))
-        return c_maint + c_risk + self.travel_cost(s_post)
+        return c_maint, c_risk
+
+    def immediate_cost(self, state: State, action: np.ndarray, s_post: State,
+                       travel_model=None) -> float:
+        """
+        C(s, a) = c_maint + c_risk + c_travel.
+        s_post must already be computed (post_decision_state(state, action)).
+        Callers pass s_post explicitly to avoid recomputing it when it is
+        already needed for value function prediction.
+
+        `travel_model` (optional TravelCostModel) overrides the travel term for
+        THIS call only — used by rollout oracles to evaluate candidates at a
+        cheaper fidelity while the env itself stays exact (surrogate report
+        §3.4). None ⇒ the env's own travel path (default, unchanged).
+        """
+        c_maint, c_risk = self.maint_risk_cost(state, action)
+        c_travel = (travel_model.travel_cost(s_post) if travel_model is not None
+                    else self.travel_cost(s_post))
+        return c_maint + c_risk + c_travel
 
     def immediate_cost_components(
-        self, state: State, action: np.ndarray, s_post: State
+        self, state: State, action: np.ndarray, s_post: State,
+        travel_model=None,
     ) -> tuple[float, float, float]:
         """Same as immediate_cost but returns (c_maint, c_risk, c_travel) separately.
 
         Used by opt-in diagnostic logging (action generators) to decompose
         Q(s,a) = c_maint + c_risk + c_travel + V'(s_post). Not on the hot path.
         """
-        cfg = self.config
-        c_maint = float(
-            np.sum(cfg.c_ren * (action == self.ACTION_RENOVATE)) +
-            np.sum(cfg.c_rep * (action == self.ACTION_REPAIR))
-        )
-        failed = (state.d >= cfg.d_fail) & (state.h == 0)
-        c_risk = float(np.sum(
-            cfg.risk_base * state.n_fail * cfg.asset_lengths_m * cfg.dt * failed
-        ))
-        return c_maint, c_risk, self.travel_cost(s_post)
+        c_maint, c_risk = self.maint_risk_cost(state, action)
+        c_travel = (travel_model.travel_cost(s_post) if travel_model is not None
+                    else self.travel_cost(s_post))
+        return c_maint, c_risk, c_travel
 
     # ------------------------------------------------------------------
     # Cost
@@ -418,7 +467,10 @@ class InfraEnv:
         cfg = self.config
         net = self.network
 
-        if self._additive_travel is not None and s_post is not None:
+        if self._travel_model is not None and s_post is not None:
+            # Pluggable travel-cost model (F1/F2/F3 — env/travel_model.py).
+            c_travel = self._travel_model.travel_cost(s_post)
+        elif self._additive_travel is not None and s_post is not None:
             # Naive-additive curriculum travel (item 4): no TAP, no synergy.
             c_travel = self._additive_c_travel(s_post)
         else:
@@ -428,6 +480,8 @@ class InfraEnv:
             )
             extra_veh_hours = (float(np.sum(flows * tt)) - self._c_travel_baseline) / 60.0
             c_travel = cfg.traffic_cost_factor * cfg.vot * extra_veh_hours * cfg.dt * 365
+            if self._travel_label_sink is not None and s_post is not None:
+                self._travel_label_sink(closure_config(s_post), extra_veh_hours, self._phase)
 
         # Construction costs (c_ren = 50_000 * length, c_rep = 25_000 * length)
         c_maint = float(
@@ -494,8 +548,9 @@ def compute_additive_travel_lut(env: 'InfraEnv') -> tuple[np.ndarray, np.ndarray
     (η_load). Values are in € (tcf/vot/dt-scaled, exactly as env.travel_cost returns), so the additive
     curriculum travel is just their sum over active assets — no synergy. Must be called on a
     **real-TAP** env (before any additive mode is enabled); ~2N TAP solves, once."""
-    if env._additive_travel is not None:
-        raise ValueError("compute_additive_travel_lut must run on a real-TAP env (additive mode off).")
+    if env._additive_travel is not None or env._travel_model is not None:
+        raise ValueError("compute_additive_travel_lut must run on a real-TAP env "
+                         "(additive mode off, no travel model plugged in).")
     n = env.config.n_assets
     z = np.zeros(n)
     ct_ren = np.zeros(n)

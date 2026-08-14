@@ -98,6 +98,14 @@ def main():
                      'mean_travel', 'mean_maint', 'mean_risk'])
         for elapsed, episode, snap_dir in snaps:
             agent.load(str(snap_dir / 'agent'))
+            # Surrogate arms: the snapshot's fitted surrogate is part of the
+            # deployed policy (F2 search) — load it so the evaluated policy
+            # matches the trained one. Older surrogate-run snapshots without
+            # the file fall back to the fresh (fallback-serving) surrogate.
+            _ts = getattr(trainer, 'travel_surrogate', None)
+            _sur_path = snap_dir / 'travel_surrogate.pkl'
+            if _ts is not None and _sur_path.exists():
+                _ts.load(str(_sur_path))
             res = trainer.evaluate(n_episodes=args.n_episodes)
             rows = _episode_costs(res['episodes'], gamma)
             totals = [r[0] for r in rows]

@@ -16,6 +16,69 @@ if TYPE_CHECKING:
     from agents.base import Agent
 
 
+# ---------------------------------------------------------------------------
+# Module-level episode collection (shared by the sequential path and spawn
+# workers; module-level so it pickles)
+# ---------------------------------------------------------------------------
+
+def _collect_ppo_rollout(agent: PPOAgent, env: InfraEnv, phase: str,
+                         episode_idx: int, base_seed: int | None) -> RolloutBuffer:
+    """One on-policy episode -> RolloutBuffer with GAE computed."""
+    env.begin_episode(phase, episode_idx, base_seed)
+    state = env.reset()
+    buf = RolloutBuffer()
+    done = False
+
+    while not done:
+        action, log_prob, value = agent.act_with_info(state)
+        mask = env.feasible_actions(state)            # (N, 4) bool
+        next_state, cost, done = env.step(state, action)
+        buf.append(
+            state_feat=agent._state_to_tensor(state).squeeze(0).numpy(),
+            action=action,
+            mask=mask,
+            reward=-cost,                             # PPO maximises reward
+            log_prob=log_prob,
+            value=value,
+        )
+        state = next_state
+
+    buf.compute_gae(0.0, env.config.gamma, agent.gae_lambda)
+    return buf
+
+
+def _run_ppo_episode(args):
+    """Spawn-worker entry: reconstruct the collection env (real or curriculum),
+    rebind the surrogate snapshot, collect one episode. Returns
+    (RolloutBuffer, surrogate_delta_or_None)."""
+    (agent, env_config, network, tap_backend, curriculum, additive_lut,
+     travel_surrogate, phase, episode_idx, base_seed) = args
+    from env.mdp import InfraEnv
+    if curriculum:
+        from env.tap import NullTAP
+        env = InfraEnv(network, NullTAP(), env_config, rng_seed=base_seed)
+        if travel_surrogate is not None:
+            # F2 curriculum: the surrogate snapshot IS the travel model. No
+            # exact solver in phase-1 workers (no sink; the promote z-rule is
+            # inactive here — demand counts still return via the delta).
+            env.set_travel_model(travel_surrogate)
+        elif additive_lut is not None:
+            env._additive_travel = additive_lut       # legacy F1 curriculum
+    else:
+        from env.tap import make_tap
+        env = InfraEnv(network, make_tap(network, backend=tap_backend),
+                       env_config, rng_seed=base_seed)
+        if travel_surrogate is not None:
+            # Real env: harvest its exact solves into the worker's delta.
+            from env.travel_model import ExactTravel, make_label_sink
+            travel_surrogate.attach_exact(ExactTravel.from_env(env))
+            env.set_travel_label_sink(make_label_sink(travel_surrogate))
+    buf = _collect_ppo_rollout(agent, env, phase, episode_idx, base_seed)
+    delta = (travel_surrogate.collect_worker_delta()
+             if travel_surrogate is not None else None)
+    return buf, delta
+
+
 @dataclass(frozen=True)
 class PPOConfig:
     n_episodes: int = 1000
@@ -23,6 +86,16 @@ class PPOConfig:
     n_eval_episodes: int = 10
     time_budget: float = 3600.0
     T_tail: float = 10.0          # eval tail horizon in years (epochs = T_tail/dt); matches Trainer
+    # Episodes collected per PPO update (Phases 1 & 2). With update_interval
+    # k > 1 the k episodes are collected under FROZEN policy weights and merged
+    # into ONE update_ppo batch (RolloutBuffer.merge) — standard PPO batching.
+    # This is also the parallel collection batch: with n_workers > 1 the k
+    # episodes run in spawn workers (mirrors Trainer._train_parallel; episode
+    # noise stays keyed on (phase, seed, global_ep) → parallelism-invariant).
+    # NOTE: like ADP's update_interval, this is a LEARNING hyperparameter
+    # (fewer, larger updates), not just a performance knob.
+    update_interval: int = 1
+    n_workers: int = 1
     # Phase 0
     curriculum_phase0_episodes: int = 0      # 0 = skip Phase 0
     # Phase-0 warm-start mode: "bc" = behavioral-cloning actor (cross-entropy to the heuristic
@@ -30,6 +103,13 @@ class PPOConfig:
     # PPO update on heuristic trajectories (the older, weaker imitation). Runs on the curriculum
     # env either way (additive-travel after item 4, so the critic term sees a real cost signal).
     curriculum_phase0_mode: str = "bc"
+    # Phase-0 collection env: False (legacy) = the simplified curriculum env;
+    # True = the REAL (exact-TAP) env — the surrogate-curriculum design
+    # (report §3.3): Phase-0 heuristic episodes at F3 seed the surrogate's
+    # on-policy label store via the env's label sink. BC itself barely cares
+    # about the env fidelity (the heuristic's actions depend on the state, not
+    # on travel costs) — the labels are the point.
+    curriculum_phase0_on_real_env: bool = False
     # Phase 1 (dynamic exit)
     curriculum_phase1_plateau_window: int = 5    # # eval checkpoints to look back
     curriculum_phase1_plateau_tol: float = 0.01  # relative improvement < tol → plateau
@@ -51,6 +131,8 @@ class PPOTrainer:
         logger: 'RunLogger',
         curriculum_env: InfraEnv | None = None,
         heuristic_agent: 'Agent | None' = None,
+        travel_surrogate=None,
+        surrogate_schedule=None,
     ):
         self.agent = agent
         self.env = env
@@ -58,6 +140,13 @@ class PPOTrainer:
         self.heuristic_agent = heuristic_agent
         self.config = config
         self.logger = logger
+        # On-policy travel surrogate (report §3.3/§4.0; wired by build_experiment
+        # when training.travel_surrogate is enabled): `travel_surrogate` is the
+        # SurrogateTravel plugged into the Phase-1 curriculum env; the schedule
+        # runs the demand-driven x/y labeling + gated refit per Phase-1 episode.
+        # Both None by default — no behaviour change.
+        self.travel_surrogate = travel_surrogate
+        self.surrogate_schedule = surrogate_schedule
 
     # ------------------------------------------------------------------
     # Main training loop
@@ -85,8 +174,12 @@ class PPOTrainer:
         phase0_baseline_cost = None
         if cfg.curriculum_phase0_episodes > 0 and self.heuristic_agent is not None \
                 and self.curriculum_env is not None:
+            # Phase-0 collection env: real (exact-TAP) env when configured — its
+            # exact solves seed the surrogate label store (report §3.3).
+            phase0_env = self.env if cfg.curriculum_phase0_on_real_env else self.curriculum_env
             print(f"[Curriculum] Phase 0: {cfg.curriculum_phase0_episodes} episodes "
-                  f"(heuristic imitation, NullTAP)")
+                  f"(heuristic imitation, "
+                  f"{'real env' if cfg.curriculum_phase0_on_real_env else 'simplified env'})")
             phase0_baseline_cost = self._evaluate_heuristic(
                 self.curriculum_env, cfg.n_eval_episodes)
             print(f"[Curriculum] Phase 0 heuristic baseline cost: "
@@ -95,7 +188,7 @@ class PPOTrainer:
             for ep in range(cfg.curriculum_phase0_episodes):
                 if _budget_exceeded() or _curriculum_deadline_passed():
                     break
-                rollout = self._collect_phase0_rollout(self.curriculum_env, episode_idx=global_ep)
+                rollout = self._collect_phase0_rollout(phase0_env, episode_idx=global_ep)
                 stats = (self.agent.update_bc(rollout) if cfg.curriculum_phase0_mode == "bc"
                          else self.agent.update_ppo(rollout))
                 global_ep += 1
@@ -118,9 +211,18 @@ class PPOTrainer:
 
             print("[Curriculum] Phase 0 done.")
 
-        # ── Phase 1: PPO acts on NullTAP env; dynamic exit ───────────────────
+        # Phase 0 → 1 boundary: first surrogate fit from the Phase-0 label
+        # harvest, so Phase 1 starts on F2 instead of the fallback.
+        if self.travel_surrogate is not None:
+            refitted = self.travel_surrogate.maybe_refit()
+            print(f"[Curriculum] Surrogate after Phase 0: "
+                  f"{self.travel_surrogate.n_labels} labels, "
+                  f"{'fitted' if self.travel_surrogate.fitted else 'NOT fitted (fallback active)'}"
+                  f"{' (refit)' if refitted else ''}")
+
+        # ── Phase 1: PPO acts on the simplified/surrogate env; dynamic exit ──
         if self.curriculum_env is not None:
-            print("[Curriculum] Phase 1: PPO acting on simplified env (NullTAP)")
+            print("[Curriculum] Phase 1: PPO acting on simplified env")
             phase1_costs = []
             plateau_window = cfg.curriculum_phase1_plateau_window
             plateau_tol = cfg.curriculum_phase1_plateau_tol
@@ -136,13 +238,25 @@ class PPOTrainer:
                     print(f"[Curriculum] Phase 1 force-graduation: "
                           f"{phase1_eps} episodes (max {cfg.curriculum_phase1_max_episodes}).")
                     break
-                rollout = self._collect_rollout(self.curriculum_env,
-                                                phase="curriculum_train", episode_idx=global_ep)
+                n_batch = cfg.update_interval
+                if cfg.curriculum_phase1_max_episodes > 0:
+                    n_batch = min(n_batch, cfg.curriculum_phase1_max_episodes - phase1_eps)
+                rollout = self._collect_batch(self.curriculum_env, "curriculum_train",
+                                              global_ep, n_batch)
                 stats = self.agent.update_ppo(rollout)
-                global_ep += 1
-                phase1_eps += 1
+                _prev_ge = global_ep
+                global_ep += n_batch
+                phase1_eps += n_batch
 
-                if global_ep % cfg.eval_interval == 0:
+                # Demand-driven exact labeling + gated refit (report §4.0):
+                # Phase 1 generates no F3 solves of its own; the surrogate's
+                # most-requested configs are labeled exactly on the x/y schedule
+                # (batch-granular when update_interval > 1, like ADP-parallel).
+                if self.surrogate_schedule is not None:
+                    for _k in range(n_batch):
+                        self.surrogate_schedule.on_episode_end(phase1_eps - n_batch + _k)
+
+                if global_ep // cfg.eval_interval > _prev_ge // cfg.eval_interval:
                     results = self.evaluate(cfg.n_eval_episodes,
                                             env=self.curriculum_env)
                     mean_cost = results['mean_cost']
@@ -184,15 +298,19 @@ class PPOTrainer:
         # ── Phase 2: full environment ─────────────────────────────────────────
         print("[Curriculum] Phase 2: full environment training.")
         n_episodes = cfg.n_episodes if cfg.n_episodes else sys.maxsize
-        for ep in range(n_episodes):
+        phase2_eps = 0
+        while phase2_eps < n_episodes:
             if _budget_exceeded():
                 print(f"Time budget reached after {global_ep} total episodes.")
                 break
-            rollout = self._collect_rollout(self.env, phase="training", episode_idx=global_ep)
+            n_batch = min(cfg.update_interval, n_episodes - phase2_eps)
+            rollout = self._collect_batch(self.env, "training", global_ep, n_batch)
             stats = self.agent.update_ppo(rollout)
-            global_ep += 1
+            _prev_ge = global_ep
+            global_ep += n_batch
+            phase2_eps += n_batch
 
-            if global_ep % cfg.eval_interval == 0:
+            if global_ep // cfg.eval_interval > _prev_ge // cfg.eval_interval:
                 results = self.evaluate(cfg.n_eval_episodes)
                 elapsed = time.monotonic() - t_start
                 self.logger.log_step(global_ep, {
@@ -213,35 +331,43 @@ class PPOTrainer:
     def _collect_rollout(self, env: InfraEnv | None = None,
                          phase: str = "training", episode_idx: int = 0) -> RolloutBuffer:
         env = env or self.env
-        agent = self.agent
+        return _collect_ppo_rollout(self.agent, env, phase, episode_idx, None)
 
-        env.begin_episode(phase, episode_idx)
-        state = env.reset()
-        buf = RolloutBuffer()
-        done = False
-
-        while not done:
-            action, log_prob, value = agent.act_with_info(state)
-            mask = env.feasible_actions(state)            # (N, 4) bool
-            next_state, cost, done = env.step(state, action)
-            buf.append(
-                state_feat=agent._state_to_tensor(state).squeeze(0).numpy(),
-                action=action,
-                mask=mask,
-                reward=-cost,                             # PPO maximises reward
-                log_prob=log_prob,
-                value=value,
-            )
-            state = next_state
-
-        # Bootstrap last value (raw euro units, matching rewards/returns).
-        if not done:
-            last_value = agent.predict_value(state)
+    def _collect_batch(self, collect_env: InfraEnv, phase: str,
+                       start_ep: int, n_batch: int) -> RolloutBuffer:
+        """Collect `n_batch` episodes under FROZEN policy weights and merge them
+        into one update batch. Episodes are keyed on (phase, seed, global ep) so
+        the collected data is identical whether they run sequentially or in
+        spawn workers; with n_workers > 1 and n_batch > 1 they run in a pool
+        (thread-pinned workers, surrogate snapshot + ordered delta merge —
+        mirrors Trainer._train_parallel)."""
+        cfg = self.config
+        n_batch = max(1, n_batch)
+        if cfg.n_workers > 1 and n_batch > 1:
+            from multiprocessing import get_context
+            from training.trainer import _init_worker
+            curriculum = collect_env is self.curriculum_env
+            surr = self.travel_surrogate
+            additive_lut = None if surr is not None else collect_env._additive_travel
+            args_list = [
+                (self.agent, collect_env.config, collect_env.network,
+                 getattr(self.env, '_tap_backend_name', 'fast'), curriculum,
+                 additive_lut, surr, phase, start_ep + i, collect_env._base_seed)
+                for i in range(n_batch)
+            ]
+            ctx = get_context('spawn')
+            with ctx.Pool(processes=cfg.n_workers, initializer=_init_worker) as pool:
+                results = pool.map(_run_ppo_episode, args_list)
+            bufs = []
+            for buf, delta in results:                 # ordered → deterministic merge
+                bufs.append(buf)
+                if delta is not None and surr is not None:
+                    surr.merge_worker_delta(delta)
         else:
-            last_value = 0.0
-
-        buf.compute_gae(last_value, env.config.gamma, agent.gae_lambda)
-        return buf
+            bufs = [_collect_ppo_rollout(self.agent, collect_env, phase,
+                                         start_ep + i, None)
+                    for i in range(n_batch)]
+        return bufs[0] if len(bufs) == 1 else RolloutBuffer.merge(bufs)
 
     def _collect_phase0_rollout(self, env: InfraEnv, episode_idx: int = 0) -> RolloutBuffer:
         """Heuristic acts; PPO evaluates its own log_prob/value for those actions."""
@@ -279,16 +405,18 @@ class PPOTrainer:
         gamma = env.config.gamma
         eval_length = env.config.T + int(self.config.T_tail / env.config.dt)
         costs = []
-        for i in range(n_episodes):
-            env.begin_episode("curriculum_eval", i)
-            state = env.reset()
-            total = 0.0
-            for t in range(eval_length):
-                action = heuristic.act(state)
-                state, cost, done = env.step(state, action)
-                total += (gamma ** t) * cost
-                # No break on `done`: simulate the full T + tail_epochs horizon.
-            costs.append(total)
+        from env.travel_model import pause_tracking
+        with pause_tracking(self.travel_surrogate):   # eval queries ≠ demand
+            for i in range(n_episodes):
+                env.begin_episode("curriculum_eval", i)
+                state = env.reset()
+                total = 0.0
+                for t in range(eval_length):
+                    action = heuristic.act(state)
+                    state, cost, done = env.step(state, action)
+                    total += (gamma ** t) * cost
+                    # No break on `done`: simulate the full T + tail_epochs horizon.
+                costs.append(total)
         return float(np.mean(costs))
 
     # ------------------------------------------------------------------
@@ -359,33 +487,39 @@ class PPOTrainer:
         episode_costs = []
         episodes = []
 
-        for i in tqdm(range(remaining), desc="Evaluating", unit="ep"):
-            ep_idx = completed + i
-            env.begin_episode(eval_phase, ep_idx)
-            state = env.reset()
-            total_cost = 0.0
-            ep_data = []
+        # Pause surrogate demand tracking: whether this is the exact-env eval
+        # (surrogate untouched anyway) or the F2 curriculum-env diagnostic
+        # (whose costs run through the surrogate), eval queries must not count
+        # as demand or trigger promotions (report §4 rule 1).
+        from env.travel_model import pause_tracking
+        with pause_tracking(self.travel_surrogate):
+            for i in tqdm(range(remaining), desc="Evaluating", unit="ep"):
+                ep_idx = completed + i
+                env.begin_episode(eval_phase, ep_idx)
+                state = env.reset()
+                total_cost = 0.0
+                ep_data = []
 
-            for t in range(eval_length):
-                action = agent.act(state)
-                _step_metrics = dict(getattr(agent, 'step_metrics', None) or {})
-                next_state, cost, done = env.step(state, action)
-                c_travel, c_maint, c_risk = env.last_cost_breakdown
-                total_cost += (gamma ** t) * cost
-                ep_data.append({
-                    't': t, 'state': state.copy(), 'action': action,
-                    'cost': cost, 'c_travel': c_travel,
-                    'c_maint': c_maint, 'c_risk': c_risk,
-                    'agent_metrics': _step_metrics,
-                })
-                state = next_state
-                # No break on `done`: simulate the full T + tail_epochs horizon.
+                for t in range(eval_length):
+                    action = agent.act(state)
+                    _step_metrics = dict(getattr(agent, 'step_metrics', None) or {})
+                    next_state, cost, done = env.step(state, action)
+                    c_travel, c_maint, c_risk = env.last_cost_breakdown
+                    total_cost += (gamma ** t) * cost
+                    ep_data.append({
+                        't': t, 'state': state.copy(), 'action': action,
+                        'cost': cost, 'c_travel': c_travel,
+                        'c_maint': c_maint, 'c_risk': c_risk,
+                        'agent_metrics': _step_metrics,
+                    })
+                    state = next_state
+                    # No break on `done`: simulate the full T + tail_epochs horizon.
 
-            if persist:
-                self.logger.append_episode(ep_idx, ep_data)
-                self.logger.append_agent_metrics(ep_idx, ep_data)
-            episode_costs.append(total_cost)
-            episodes.append(ep_data)
+                if persist:
+                    self.logger.append_episode(ep_idx, ep_data)
+                    self.logger.append_agent_metrics(ep_idx, ep_data)
+                episode_costs.append(total_cost)
+                episodes.append(ep_data)
 
         all_costs = prior_costs + episode_costs
         return {

@@ -1,0 +1,26 @@
+{
+  "network": "sioux_falls",
+  "tap_backend": "fast",
+  "seed": 42,
+  "run_name": "exp0/sf20_ga",
+  "instance": "instances/instance_sf20.json",
+  "training": {
+    "n_episodes": 0,
+    "n_eval_episodes": 50,
+    "n_workers": 16
+  },
+  "agent": {
+    "agent_type": "ga",
+    "extra": {
+      "total_budget_s": 600.0,
+      "init_frac": 0.5,
+      "reopt_every": 1,
+      "n_min": 10,
+      "n_max": 200,
+      "pop_size": 24,
+      "search_fidelity": "exact",
+      "seed_dp": true,
+      "adaptive_operators": true
+    }
+  }
+}

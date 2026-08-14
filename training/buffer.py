@@ -19,6 +19,28 @@ class Transition:
     done:        bool
     pred_error:  float = float('inf')  # for lowest_error strategy; inf ensures new transitions are retained
     mc_return:   float = 0.0  # discounted return G_t from this step to end of episode
+    # Travel decomposition (value_fn: 'decomposed'): cost_travel = the c_travel
+    # component of `cost`; mc_return_travel = the travel component of
+    # `mc_return`. Old pickled buffers predate these fields — read them with
+    # getattr(t, 'cost_travel', 0.0).
+    cost_travel: float = 0.0
+    mc_return_travel: float = 0.0
+    # n-step TD annotations (DQNAgent td_n > 1, assigned by _assign_nstep_td):
+    # y = tdn_cost + tdn_disc * V(tdn_state), where tdn_cost = the discounted
+    # K-step cost sum, tdn_disc = gamma^K (0 when the chain hit the terminal),
+    # and tdn_state = the bootstrap state (None at terminal). K = min(td_n,
+    # steps to episode end). Same getattr guard applies for old pickles.
+    tdn_cost: float = 0.0
+    tdn_disc: float = 0.0
+    tdn_state: 'State | None' = None
+    # Collection provenance: the episode this transition came from. Training
+    # episodes use their global index (>= 0); warmstart episodes are tagged
+    # -1_000_000 - i (distinct groups, disjoint from training). Used as the
+    # group label for episode-grouped validation in the lasso-thinned VFA
+    # (vf_thinning: ungrouped CV leaks within-episode near-duplicates and
+    # overstates the no-loss certificate). Old pickled buffers predate the
+    # field — read with getattr(t, 'episode', -1).
+    episode: int = -1
 
 
 class ReplayBuffer:
@@ -28,6 +50,14 @@ class ReplayBuffer:
     Strategies:
       'fifo'               — oldest dropped when full (collections.deque)
       'lowest_error'       — drop transition with lowest pred_error when full
+      'lowest_error_lazy'  — same retention preference, but batched: overshoot
+                             by `knockout_fraction`·capacity, then drop the
+                             lowest-error batch in ONE argpartition pass. The
+                             per-add argmin of 'lowest_error' is O(n) per
+                             transition (the round-3 buf_lowerr arm managed
+                             only 1698 episodes in 11h on a 200k buffer). New
+                             name, not a change to 'lowest_error' — old runs
+                             stay reproducible.
       'stochastic_knockout'— parametrised knockout eviction
     """
 
@@ -70,6 +100,16 @@ class ReplayBuffer:
                 min_idx = int(np.argmin([t.pred_error for t in self._data]))
                 self._data.pop(min_idx)
                 self._data.append(transition)
+        elif self.strategy == 'lowest_error_lazy':
+            self._data.append(transition)
+            overshoot = len(self._data) - self.capacity
+            if overshoot >= max(1, int(self.knockout_fraction * self.capacity)):
+                # New transitions carry pred_error=inf, so they are never in the
+                # dropped bottom batch — the retention preference matches
+                # 'lowest_error' while eviction runs once per ~frac·capacity adds.
+                errs = np.array([t.pred_error for t in self._data])
+                drop = set(np.argpartition(errs, overshoot)[:overshoot].tolist())
+                self._data = [t for i, t in enumerate(self._data) if i not in drop]
         elif self.strategy == 'stochastic_knockout':
             self._data.append(transition)
             if len(self._data) > self.capacity:

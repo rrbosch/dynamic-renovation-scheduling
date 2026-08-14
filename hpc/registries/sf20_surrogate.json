@@ -1,0 +1,412 @@
+[
+  {
+    "config": "configs/sf20surr_dcl.json",
+    "run_name": null,
+    "seed": null
+  },
+  {
+    "config": "configs/sf20surr_dcl_surr.json",
+    "run_name": null,
+    "seed": null
+  },
+  {
+    "config": "configs/sf20surr_dcl_h80.json",
+    "run_name": null,
+    "seed": null
+  },
+  {
+    "config": "configs/sf20surr_dcl_surr_h80.json",
+    "run_name": null,
+    "seed": null
+  },
+  {
+    "config": "configs/sf20surr_dcl_h40.json",
+    "run_name": null,
+    "seed": null
+  },
+  {
+    "config": "configs/sf20surr_dcl_surr_h40.json",
+    "run_name": null,
+    "seed": null
+  },
+  {
+    "config": "configs/sf20surr_dcl_h20.json",
+    "run_name": null,
+    "seed": null
+  },
+  {
+    "config": "configs/sf20surr_dcl_surr_h20.json",
+    "run_name": null,
+    "seed": null
+  },
+  {
+    "config": "configs/sf20surr_adp.json",
+    "run_name": null,
+    "seed": null
+  },
+  {
+    "config": "configs/sf20surr_adp_surr_seq.json",
+    "run_name": null,
+    "seed": null
+  },
+  {
+    "config": "configs/sf20surr_adp_surr_par.json",
+    "run_name": null,
+    "seed": null
+  },
+  {
+    "config": "configs/sf20surr_adp_nn_abon_ns4.json",
+    "run_name": null,
+    "seed": null
+  },
+  {
+    "config": "configs/sf20surr_adp_nn_abon_ns4_surr.json",
+    "run_name": null,
+    "seed": null
+  },
+  {
+    "config": "configs/sf20surr_adp_xgb_abon_nsfull.json",
+    "run_name": null,
+    "seed": null
+  },
+  {
+    "config": "configs/sf20surr_adp_xgb_abon_nsfull_surr.json",
+    "run_name": null,
+    "seed": null
+  },
+  {
+    "config": "configs/sf20surr_ppo.json",
+    "run_name": null,
+    "seed": null
+  },
+  {
+    "config": "configs/sf20surr_ppo_surr.json",
+    "run_name": null,
+    "seed": null
+  },
+  {
+    "config": "configs/sf20surr_dcl_h10.json",
+    "run_name": null,
+    "seed": null
+  },
+  {
+    "config": "configs/sf20surr_dcl_surr_h10.json",
+    "run_name": null,
+    "seed": null
+  },
+  {
+    "config": "configs/sf20surr_dcl_h5.json",
+    "run_name": null,
+    "seed": null
+  },
+  {
+    "config": "configs/sf20surr_dcl_surr_h5.json",
+    "run_name": null,
+    "seed": null
+  },
+  {
+    "config": "configs/sf20surr_ppo_phase0real.json",
+    "run_name": null,
+    "seed": null
+  },
+  {
+    "config": "configs/sf20surr_ppo_surr_wide.json",
+    "run_name": null,
+    "seed": null
+  },
+  {
+    "config": "configs/sf20surr_ppo_surr_perasset.json",
+    "run_name": null,
+    "seed": null
+  },
+  {
+    "config": "configs/sf20surr_adp_surr_sfeat.json",
+    "run_name": null,
+    "seed": null
+  },
+  {
+    "config": "configs/sf20surr_adp_surr_look.json",
+    "run_name": null,
+    "seed": null
+  },
+  {
+    "config": "configs/sf20surr_adp_surr_hbase.json",
+    "run_name": null,
+    "seed": null
+  },
+  {
+    "config": "configs/sf20surr_dcl_mb_h20.json",
+    "run_name": null,
+    "seed": null
+  },
+  {
+    "config": "configs/sf20surr_dcl_surr_mb_h20.json",
+    "run_name": null,
+    "seed": null
+  },
+  {
+    "config": "configs/sf20surr_dcl_mb_h10.json",
+    "run_name": null,
+    "seed": null
+  },
+  {
+    "config": "configs/sf20surr_dcl_surr_mb_h10.json",
+    "run_name": null,
+    "seed": null
+  },
+  {
+    "config": "configs/sf20surr_dcl_mb_h5.json",
+    "run_name": null,
+    "seed": null
+  },
+  {
+    "config": "configs/sf20surr_dcl_surr_mb_h5.json",
+    "run_name": null,
+    "seed": null
+  },
+  {
+    "config": "configs/sf20surr_dcl_h5_cpi.json",
+    "run_name": null,
+    "seed": null
+  },
+  {
+    "config": "configs/sf20surr_dcl_mb_h5_decay.json",
+    "run_name": null,
+    "seed": null
+  },
+  {
+    "config": "configs/sf20surr_dcl_mb_h5_balanced.json",
+    "run_name": null,
+    "seed": null
+  },
+  {
+    "config": "configs/sf20surr_dcl_mb_h5_reservoir.json",
+    "run_name": null,
+    "seed": null
+  },
+  {
+    "config": "configs/sf20surr_adp_surr_symlog.json",
+    "run_name": null,
+    "seed": null
+  },
+  {
+    "config": "configs/sf20surr_adp_surr_rank.json",
+    "run_name": null,
+    "seed": null
+  },
+  {
+    "config": "configs/sf20surr_adp_surr_decomp.json",
+    "run_name": null,
+    "seed": null
+  },
+  {
+    "config": "configs/sf20surr_adp_surr_hbase2.json",
+    "run_name": null,
+    "seed": null
+  },
+  {
+    "config": "configs/sf20surr_adp_surr_buf_fifo.json",
+    "run_name": null,
+    "seed": null
+  },
+  {
+    "config": "configs/sf20surr_adp_surr_buf_lowerr.json",
+    "run_name": null,
+    "seed": null
+  },
+  {
+    "config": "configs/sf20surr_adp_surr_ns2.json",
+    "run_name": null,
+    "seed": null
+  },
+  {
+    "config": "configs/sf20surr_adp_surr_ns8.json",
+    "run_name": null,
+    "seed": null
+  },
+  {
+    "config": "configs/sf20surr_adp_surr_ns16.json",
+    "run_name": null,
+    "seed": null
+  },
+  {
+    "config": "configs/sf20surr_dqn.json",
+    "run_name": null,
+    "seed": null
+  },
+  {
+    "config": "configs/sf20surr_dqn_surr.json",
+    "run_name": null,
+    "seed": null
+  },
+  {
+    "config": "configs/sf20surr_qmc.json",
+    "run_name": null,
+    "seed": null
+  },
+  {
+    "config": "configs/sf20surr_qmc_symlog.json",
+    "run_name": null,
+    "seed": null
+  },
+  {
+    "config": "configs/sf20surr_dcl_h5_cont.json",
+    "run_name": null,
+    "seed": null
+  },
+  {
+    "config": "configs/sf20surr_dcl_ppo0.json",
+    "run_name": null,
+    "seed": null
+  },
+  {
+    "config": "configs/sf20surr_seqroll_ppo.json",
+    "run_name": null,
+    "seed": null
+  },
+  {
+    "config": "configs/sf20surr_seqroll_dclh5.json",
+    "run_name": null,
+    "seed": null
+  },
+  {
+    "config": "configs/sf20surr_adp_surr_ns1.json",
+    "run_name": null,
+    "seed": null
+  },
+  {
+    "config": "configs/sf20surr_adp_surr_ns3.json",
+    "run_name": null,
+    "seed": null
+  },
+  {
+    "config": "configs/sf20surr_dqn_ns2.json",
+    "run_name": null,
+    "seed": null
+  },
+  {
+    "config": "configs/sf20surr_dqn_initpol.json",
+    "run_name": null,
+    "seed": null
+  },
+  {
+    "config": "configs/sf20surr_dqn_look.json",
+    "run_name": null,
+    "seed": null
+  },
+  {
+    "config": "configs/sf20surr_dqn_ui10.json",
+    "run_name": null,
+    "seed": null
+  },
+  {
+    "config": "configs/sf20surr_adp_surr_hbase3.json",
+    "run_name": null,
+    "seed": null
+  },
+  {
+    "config": "configs/sf20surr_adp_surr_buf_lowerr2.json",
+    "run_name": null,
+    "seed": null
+  },
+  {
+    "config": "configs/sf20surr_dcl_mb_h5_decay9.json",
+    "run_name": null,
+    "seed": null
+  },
+  {
+    "config": "configs/sf20surr_dcl_mb_h5_decayfull.json",
+    "run_name": null,
+    "seed": null
+  },
+  {
+    "config": "configs/sf20surr_qmc_tr1.json",
+    "run_name": null,
+    "seed": null
+  },
+  {
+    "config": "configs/sf20surr_qmc_tr1_symlog.json",
+    "run_name": null,
+    "seed": null
+  },
+  {
+    "config": "configs/sf20surr_seqroll_ppo_h5.json",
+    "run_name": null,
+    "seed": null
+  },
+  {
+    "config": "configs/sf20surr_seqroll_ppo_h10.json",
+    "run_name": null,
+    "seed": null
+  },
+  {
+    "config": "configs/sf20surr_seqroll_ppo_h20.json",
+    "run_name": null,
+    "seed": null
+  },
+  {
+    "config": "configs/sf20surr_dcl_h5_dagger.json",
+    "run_name": null,
+    "seed": null
+  },
+  {
+    "config": "configs/sf20surr_dqn_look_gated.json",
+    "run_name": null,
+    "seed": null
+  },
+  {
+    "config": "configs/sf20surr_adp_ns2_gated.json",
+    "run_name": null,
+    "seed": null
+  },
+  {
+    "config": "configs/sf20surr_dqn_look_warm.json",
+    "run_name": null,
+    "seed": null
+  },
+  {
+    "config": "configs/sf20surr_adp_ns2_mono.json",
+    "run_name": null,
+    "seed": null
+  },
+  {
+    "config": "configs/sf20surr_dqn_look_mono.json",
+    "run_name": null,
+    "seed": null
+  },
+  {
+    "config": "configs/sf20surr_adp_ns2_sep.json",
+    "run_name": null,
+    "seed": null
+  },
+  {
+    "config": "configs/sf20surr_dqn_gnn.json",
+    "run_name": null,
+    "seed": null
+  },
+  {
+    "config": "configs/sf20surr_adp_portfolio_ppo.json",
+    "run_name": null,
+    "seed": null
+  },
+  {
+    "config": "configs/sf20surr_ppo_surr_s43.json",
+    "run_name": null,
+    "seed": null
+  },
+  {
+    "config": "configs/sf20surr_ppo_surr_s44.json",
+    "run_name": null,
+    "seed": null
+  },
+  {
+    "config": "configs/sf20surr_exit_ppo.json",
+    "run_name": null,
+    "seed": null
+  },
+  {
+    "config": "configs/sf20surr_dqn_look_thin.json",
+    "run_name": null,
+    "seed": null
+  }
+]

@@ -141,6 +141,30 @@ class RolloutBuffer:
     def __len__(self) -> int:
         return len(self.states)
 
+    @staticmethod
+    def merge(buffers: 'list[RolloutBuffer]') -> 'RolloutBuffer':
+        """Concatenate per-episode buffers into one update batch.
+
+        Each buffer must already have compute_gae() done (advantages/returns
+        are per-episode quantities — bootstrapping never crosses episode
+        boundaries). The merged buffer feeds ONE update_ppo call: advantage
+        normalization and mini-batch shuffling then operate over the whole
+        batch, which is standard PPO batching (old_log_probs come from the
+        collection policy, exactly what the clipped ratio expects)."""
+        merged = RolloutBuffer()
+        for b in buffers:
+            if b._advantages is None:
+                raise ValueError("merge() requires compute_gae() per episode first.")
+            merged.states += b.states
+            merged.actions += b.actions
+            merged.masks += b.masks
+            merged.rewards += b.rewards
+            merged.old_log_probs += b.old_log_probs
+            merged.values += b.values
+        merged._advantages = np.concatenate([b._advantages for b in buffers])
+        merged._returns = np.concatenate([b._returns for b in buffers])
+        return merged
+
 
 # ---------------------------------------------------------------------------
 # PPOAgent
@@ -171,7 +195,10 @@ class PPOAgent(Agent):
         ppo_epochs: int = 4,
         mini_batch_size: int = 256,
         finite_horizon: bool = True,
+        actor_arch: str = 'flat',
     ):
+        if actor_arch not in ('flat', 'per_asset'):
+            raise ValueError(f"actor_arch must be 'flat' or 'per_asset', got {actor_arch!r}")
         if hidden_dims is None:
             hidden_dims = [256, 256]
         self._env = env
@@ -186,13 +213,26 @@ class PPOAgent(Agent):
         self.finite_horizon = finite_horizon
         self.input_dim = input_dim
 
-        self.actor = PolicyNetwork(
-            input_dim=input_dim,
-            n_assets=n_assets,
-            n_actions=n_actions,
-            hidden_dims=hidden_dims,
-            lr=actor_lr,
-        )
+        self.actor_arch = actor_arch
+        if actor_arch == 'per_asset':
+            # Shared per-asset MLP (the _asset_features/NNPolicy architecture);
+            # same forward/_model/_optimizer surface as PolicyNetwork.
+            from agents.fn.policy import PerAssetPolicyNetwork
+            self.actor = PerAssetPolicyNetwork(
+                input_dim=input_dim,
+                n_assets=n_assets,
+                n_actions=n_actions,
+                hidden_dims=hidden_dims,
+                lr=actor_lr,
+            )
+        else:
+            self.actor = PolicyNetwork(
+                input_dim=input_dim,
+                n_assets=n_assets,
+                n_actions=n_actions,
+                hidden_dims=hidden_dims,
+                lr=actor_lr,
+            )
         self.critic = ValueNetwork(input_dim=input_dim, hidden_dims=hidden_dims)
         import torch
         self._critic_lr = critic_lr  # stored for curriculum_reset_critic in PPOTrainer
@@ -303,6 +343,14 @@ class PPOAgent(Agent):
             self._ret_rms.update(rollout._returns)
         ret_mean, ret_std = self._ret_rms.mean, self._ret_rms.std
 
+        # Critic fit diagnostic: explained variance of the collection-time value
+        # predictions vs the realized GAE returns (raw euro units). ~1 = the
+        # critic tracks returns; ~0 = it predicts a constant; <0 = worse than a
+        # constant. Logged per update alongside the losses.
+        _vals = np.asarray(rollout.values, dtype=np.float64)
+        _rets = np.asarray(rollout._returns, dtype=np.float64)
+        critic_ev = float(1.0 - np.var(_rets - _vals) / (np.var(_rets) + 1e-12))
+
         for _ in range(self.ppo_epochs):
             for batch in rollout.mini_batches(self.mini_batch_size):
                 logits = self.actor.forward(batch.states)   # (B, N, 4)
@@ -345,6 +393,7 @@ class PPOAgent(Agent):
             'l_clip': total_l_clip / denom,
             'l_value': total_l_value / denom,
             'entropy': total_entropy / denom,
+            'critic_ev': critic_ev,
         }
 
     def update_bc(self, rollout: RolloutBuffer) -> dict:
@@ -370,6 +419,14 @@ class PPOAgent(Agent):
         if rollout._returns is not None:
             self._ret_rms.update(rollout._returns)
         ret_mean, ret_std = self._ret_rms.mean, self._ret_rms.std
+
+        # Critic fit diagnostic: explained variance of the collection-time value
+        # predictions vs the realized GAE returns (raw euro units). ~1 = the
+        # critic tracks returns; ~0 = it predicts a constant; <0 = worse than a
+        # constant. Logged per update alongside the losses.
+        _vals = np.asarray(rollout.values, dtype=np.float64)
+        _rets = np.asarray(rollout._returns, dtype=np.float64)
+        critic_ev = float(1.0 - np.var(_rets - _vals) / (np.var(_rets) + 1e-12))
 
         for _ in range(self.ppo_epochs):
             for batch in rollout.mini_batches(self.mini_batch_size):
@@ -409,6 +466,7 @@ class PPOAgent(Agent):
             'l_bc': total_bc / denom,
             'l_value': total_l_value / denom,
             'entropy': total_entropy / denom,
+            'critic_ev': critic_ev,
         }
 
     def evaluate_action(
@@ -441,6 +499,57 @@ class PPOAgent(Agent):
     def update(self, transitions: list) -> None:
         """No-op — PPOTrainer calls update_ppo directly."""
 
+    def bc_fit(self, states: list[State], actions: np.ndarray,
+               epochs: int = 30, entropy_coef: float = 1e-3,
+               batch_size: int = 256) -> dict:
+        """Behavioral-cloning fine-tune of the ACTOR on an (s, a*) dataset.
+
+        The ExIt apprentice step (training/exit_trainer.py): per-asset
+        cross-entropy toward the expert joint actions, small entropy bonus,
+        feasibility-masked logits. Unlike `update_bc` this takes a bare
+        aggregate dataset (no RolloutBuffer / returns) and leaves the critic
+        untouched — deployment (`act`) is actor-only, and the rollout expert
+        does not consume the critic either."""
+        import torch
+        import torch.nn as nn
+        import torch.nn.functional as F
+        from torch.distributions import Categorical
+
+        X = torch.cat([self._state_to_tensor(s) for s in states])       # (n, F)
+        A = torch.tensor(np.asarray(actions, dtype=np.int64))           # (n, N)
+        M = torch.tensor(np.stack([self._env.feasible_actions(s) for s in states]))
+
+        n = len(states)
+        total_bc = total_ent = 0.0
+        n_upd = 0
+        g = torch.Generator().manual_seed(0)            # deterministic batching
+        self.actor._model.train()
+        for _ in range(epochs):
+            perm = torch.randperm(n, generator=g)
+            for lo in range(0, n, batch_size):
+                idx = perm[lo:lo + batch_size]
+                logits = self.actor.forward(X[idx]).masked_fill(~M[idx], -1e9)
+                log_probs = F.log_softmax(logits, dim=-1)
+                chosen = log_probs.gather(-1, A[idx].unsqueeze(-1)).squeeze(-1)
+                l_bc = -chosen.sum(dim=-1).mean()
+                entropy = Categorical(logits=logits).entropy().sum(dim=-1).mean()
+                loss = l_bc - entropy_coef * entropy
+                self.actor._optimizer.zero_grad()
+                loss.backward()
+                nn.utils.clip_grad_norm_(self.actor._model.parameters(), 0.5)
+                self.actor._optimizer.step()
+                total_bc += l_bc.item()
+                total_ent += entropy.item()
+                n_upd += 1
+        self.actor._model.eval()
+        with torch.no_grad():
+            logits = self.actor.forward(X).masked_fill(~M, -1e9)
+            match = (logits.argmax(dim=-1) == A).float()
+        return {'bc_loss': total_bc / max(n_upd, 1),
+                'bc_entropy': total_ent / max(n_upd, 1),
+                'bc_train_acc': float(match.mean()),
+                'bc_train_acc_acting': float(match[A > 0].mean()) if (A > 0).any() else float('nan')}
+
     def save(self, path: str) -> None:
         import os, torch
         os.makedirs(path, exist_ok=True)
@@ -451,3 +560,21 @@ class PPOAgent(Agent):
         torch.save({'ret_mean': self._ret_rms.mean, 'ret_var': self._ret_rms.var,
                     'ret_count': self._ret_rms.count},
                    os.path.join(path, 'ppo_norm.pt'))
+
+    def load(self, path: str) -> None:
+        """Restore actor/critic weights + return-normalization stats from save().
+        The agent must be constructed with the SAME architecture params
+        (input_dim/hidden_dims/actor_arch) — the 'pretrained' agent spec
+        guarantees this by rebuilding from the original config's agent block."""
+        import os
+        import torch
+        self.actor._model.load_state_dict(
+            torch.load(os.path.join(path, 'ppo_actor.pt'), weights_only=True))
+        self.critic._model.load_state_dict(
+            torch.load(os.path.join(path, 'ppo_critic.pt'), weights_only=True))
+        norm_p = os.path.join(path, 'ppo_norm.pt')
+        if os.path.exists(norm_p):
+            d = torch.load(norm_p, weights_only=False)
+            self._ret_rms.mean = d['ret_mean']
+            self._ret_rms.var = d['ret_var']
+            self._ret_rms.count = d['ret_count']

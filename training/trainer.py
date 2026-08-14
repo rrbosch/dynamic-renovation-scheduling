@@ -26,18 +26,74 @@ except ImportError:
     def _mem_mb(): return 0.0  # fallback: never triggers
 
 
+def _init_worker():
+    """Pin BLAS/OpenMP/torch threads inside pool workers so parallelism stays at
+    the PROCESS layer (.claude/CLAUDE.md §8 rule 4). Mirrors dcl_trainer's
+    initializer — without it, n_workers × xgboost-n_jobs=-1 predict threads
+    oversubscribe the cores and parallel collection runs SLOWER than sequential
+    (measured 2x slower for surrogate-ADP at n_workers=8 on 20 cores)."""
+    for var in ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS"):
+        os.environ[var] = "1"
+    try:
+        import torch
+        torch.set_num_threads(1)
+    except Exception:
+        pass
+
+
+def _pin_agent_predict_threads(agent):
+    """Cap per-model predict threads inside a worker (OMP_NUM_THREADS alone does
+    not override an xgboost model's stored n_jobs)."""
+    vf = getattr(agent, 'value_fn', None)
+    if vf is not None and hasattr(vf, '_model') and vf._model is not None:
+        try:
+            vf._model.set_params(n_jobs=1)
+        except Exception:
+            pass
+
+
+def _bind_worker_surrogate(agent, env, attach_sink: bool):
+    """Rebind an agent's travel surrogate inside a spawn worker.
+
+    The pickled surrogate snapshot has its exact solver stripped and counters
+    cleared (SurrogateTravel.__getstate__); reattach an ExactTravel built on
+    THIS worker's env/TAP, and (for training episodes) a label sink on the
+    worker env so its exact solves are harvested into the worker's delta.
+    Returns the surrogate (or None)."""
+    surr = getattr(agent, 'search_travel_model', None)
+    if surr is None:
+        return None
+    from env.travel_model import ExactTravel, make_label_sink
+    surr.attach_exact(ExactTravel.from_env(env))
+    if attach_sink:
+        env.set_travel_label_sink(make_label_sink(surr))
+    return surr
+
+
 def _run_eval_episode(args):
-    """Run a single evaluation episode. Module-level for pickling (multiprocessing)."""
-    agent, env_config, network, tap_backend, base_seed, episode_idx, eval_length = args
+    """Run a single evaluation episode. Module-level for pickling (multiprocessing).
+
+    Optional 8th arg: the CRN phase (default "evaluation"). The gated-update
+    machinery reuses this worker with phase "gate" — a stream disjoint from
+    both training and the reporting evaluation."""
+    agent, env_config, network, tap_backend, base_seed, episode_idx, eval_length, *rest = args
+    phase = rest[0] if rest else "evaluation"
     from env.mdp import InfraEnv
     from env.tap import make_tap
     env = InfraEnv(network, make_tap(network, backend=tap_backend), env_config, rng_seed=base_seed)
+    _pin_agent_predict_threads(agent)
+    # Evaluation is post-mortem: no label sink, and demand tracking off — eval
+    # queries never count as demand nor trigger exact promotions (worker state
+    # is discarded anyway; the flag also skips useless bookkeeping).
+    surr = _bind_worker_surrogate(agent, env, attach_sink=False)
+    if surr is not None:
+        surr.track_requests = False
     # Shared-CRN evaluation: keyed only on (base_seed, episode_idx), not the agent.
-    env.begin_episode("evaluation", episode_idx, base_seed)
+    env.begin_episode(phase, episode_idx, base_seed)
     state = env.reset()
     # Anticipative baselines pre-solve the episode here from its exact replayed
     # noise (no-op for ordinary agents). Keyed identically to the env above.
-    agent.on_episode_start("evaluation", episode_idx, base_seed, env, eval_length)
+    agent.on_episode_start(phase, episode_idx, base_seed, env, eval_length)
     total_cost = 0.0
     gamma = env.config.gamma
     ep_data = []
@@ -77,30 +133,54 @@ def _assign_mc_returns(ep_transitions, gamma, truncation_mode, agent):
     L = len(ep_transitions)
     if L == 0:
         return
-    if truncation_mode == 'bootstrap' and hasattr(agent, 'value_fn'):
+    vf = getattr(agent, 'value_fn', None)
+    # Decomposed value heads (value_fn: 'decomposed'): also assign the travel
+    # component `mc_return_travel`, so the travel head gets its own target. The
+    # travel backward pass itself is two extra flops per step; only the n-step /
+    # bootstrap branches need the per-head predictions (predict_components).
+    decomposed = bool(getattr(vf, 'is_decomposed', False))
+    if truncation_mode == 'bootstrap' and vf is not None:
         boot_state = ep_transitions[-1].post_state.copy()
         boot_state.t = 0
-        G = agent.value_fn.predict([boot_state])[0]
+        if decomposed:
+            b_mr, b_tv = vf.predict_components([boot_state])
+            G, G_tv = float(b_mr[0] + b_tv[0]), float(b_tv[0])
+        else:
+            G = vf.predict([boot_state])[0]
+            G_tv = 0.0
     else:
-        G = 0.0
+        G, G_tv = 0.0, 0.0
     full = [0.0] * L
+    full_tv = [0.0] * L
     for i in range(L - 1, -1, -1):
-        G = ep_transitions[i].cost + gamma * G
+        tr = ep_transitions[i]
+        G = tr.cost + gamma * G
+        G_tv = getattr(tr, 'cost_travel', 0.0) + gamma * G_tv
         full[i] = G
+        full_tv[i] = G_tv
 
     n = int(getattr(agent, 'n_step', 0) or 0)
-    vpost = None
+    vpost = vpost_tv = None
     if 0 < n < L:
         try:
-            vpost = agent.value_fn.predict([tr.post_state for tr in ep_transitions])
+            if decomposed:
+                # Travel head bootstraps off its OWN predictions (each head's
+                # n-step target stays a fixed point of that head).
+                v_mr, vpost_tv = vf.predict_components(
+                    [tr.post_state for tr in ep_transitions])
+                vpost = v_mr + vpost_tv
+            else:
+                vpost = vf.predict([tr.post_state for tr in ep_transitions])
         except Exception:
-            vpost = None  # V' not fitted yet → full-horizon fallback
+            vpost = vpost_tv = None  # V' not fitted yet → full-horizon fallback
     if vpost is None:
         for i in range(L):
             ep_transitions[i].mc_return = full[i]
+            ep_transitions[i].mc_return_travel = full_tv[i]
         return
 
     costs = [tr.cost for tr in ep_transitions]
+    costs_tv = [getattr(tr, 'cost_travel', 0.0) for tr in ep_transitions]
     gpow = [gamma ** k for k in range(n + 1)]
     for i in range(L):
         if i + n < L:
@@ -108,17 +188,62 @@ def _assign_mc_returns(ep_transitions, gamma, truncation_mode, agent):
             for k in range(n + 1):
                 acc += gpow[k] * costs[i + k]
             ep_transitions[i].mc_return = acc
+            if vpost_tv is not None:
+                acc_tv = gpow[n] * vpost_tv[i + n]
+                for k in range(n + 1):
+                    acc_tv += gpow[k] * costs_tv[i + k]
+                ep_transitions[i].mc_return_travel = acc_tv
+            else:
+                ep_transitions[i].mc_return_travel = full_tv[i]
         else:
             ep_transitions[i].mc_return = full[i]
+            ep_transitions[i].mc_return_travel = full_tv[i]
+
+
+def _assign_nstep_td(ep_transitions, gamma, n):
+    """n-step TD annotations for DQNAgent (agent.td_n > 1).
+
+    For each transition t: tdn_cost = sum_{k<K} gamma^k * cost_{t+k},
+    tdn_disc = gamma^K (0 if the chain reached a terminal `done`), tdn_state =
+    the K-th successor state to bootstrap on (None at terminal), with
+    K = min(n, steps remaining). n=1 reproduces the TD(0) quantities exactly.
+    Assigned at collection time — the buffer is sampled unordered, so successor
+    chains cannot be reconstructed at update time."""
+    L = len(ep_transitions)
+    for i in range(L):
+        acc, disc = 0.0, 1.0
+        j, terminal = i, False
+        for _ in range(n):
+            if j >= L:
+                break
+            acc += disc * ep_transitions[j].cost
+            disc *= gamma
+            j += 1
+            if ep_transitions[j - 1].done:
+                terminal = True
+                break
+        tr = ep_transitions[i]
+        tr.tdn_cost = acc
+        if terminal:
+            tr.tdn_state, tr.tdn_disc = None, 0.0
+        else:
+            tr.tdn_state, tr.tdn_disc = ep_transitions[j - 1].next_state, disc
 
 
 def _run_train_episode(args):
-    """Collect one training episode. Module-level for pickling (multiprocessing)."""
+    """Collect one training episode. Module-level for pickling (multiprocessing).
+
+    Returns (ep_transitions, surrogate_delta_or_None): with a travel surrogate,
+    the worker's harvested labels + demand counts are returned for the parent's
+    ordered merge (SurrogateTravel.merge_worker_delta) — the surrogate itself is
+    frozen within the batch, exactly like the VFA."""
     (agent, env_config, network, tap_backend, base_seed, episode_idx,
      ep_length, truncation_mode, gamma) = args
     from env.mdp import InfraEnv
     from env.tap import make_tap
     env = InfraEnv(network, make_tap(network, backend=tap_backend), env_config, rng_seed=base_seed)
+    _pin_agent_predict_threads(agent)
+    surr = _bind_worker_surrogate(agent, env, attach_sink=True)
     env.begin_episode("training", episode_idx, base_seed)
     state = env.reset()
     ep_transitions = []
@@ -129,6 +254,8 @@ def _run_train_episode(args):
         tr = Transition(
             state=state.copy(), action=action.copy(), cost=cost,
             next_state=next_state.copy(), post_state=post_state.copy(), done=done,
+            cost_travel=env.last_cost_breakdown[0],
+            episode=episode_idx,
         )
         ep_transitions.append(tr)
         state = next_state
@@ -138,7 +265,9 @@ def _run_train_episode(args):
             break
     # MC backward pass (full-horizon, or n-step bootstrap if agent.n_step > 0)
     _assign_mc_returns(ep_transitions, gamma, truncation_mode, agent)
-    return ep_transitions
+    if getattr(agent, 'td_n', 0) > 1:
+        _assign_nstep_td(ep_transitions, gamma, agent.td_n)
+    return ep_transitions, (surr.collect_worker_delta() if surr is not None else None)
 
 
 def _rmtree_with_retry(path: str, retries: int = 10, delay: float = 3.0) -> None:
@@ -211,6 +340,26 @@ class TrainingConfig:
     early_stop_min_seconds: float = 0.0          # floor: no stop before this much wall-clock
     early_stop_episodes: int = 0                 # 0 = use n_eval_episodes; small = cheap signal
     early_stop_interval_seconds: float = 0.0     # 0 = use eval_interval_seconds as the cadence
+    # Episodes for the pure-heuristic pre-pass that fits the frozen
+    # heuristic-state baseline b_h(s) (advantage_baseline: 'heuristic_state').
+    # The first hbase attempt froze b_h on the explore-flip warmstart batch —
+    # a PERTURBED policy's returns, not the heuristic's value surface — and
+    # backfired (run-4 post-mortem). The pre-pass runs the UNWRAPPED warmstart
+    # heuristic for this many episodes and fits b_h on those returns only.
+    hbase_episodes: int = 20
+    # Gated VFA promotion (round-5 arm H; report §9f). Every agent.update() fits
+    # a CANDIDATE value fn; it replaces the acting (incumbent) VF only if it
+    # beats the incumbent's cached score on a paired-CRN gate block — episodes
+    # keyed on the dedicated phase "gate" (disjoint from training AND from the
+    # reporting evaluation, so promotion never adapts to the eval episodes).
+    # Rejection restores the incumbent; the rejected fit's data stays in the
+    # buffer (nothing is lost but the fit itself), and consecutive rejections
+    # are the plateau signal. This is the empirical safeguard of conservative
+    # policy iteration (Kakade & Langford 2002) applied at the VFA-refit level,
+    # targeting the refit-churn oscillation measured in round 4 (dqn_look
+    # swings 4.5–6.9G between consecutive refits; §9e curve addenda).
+    gated_updates: bool = False
+    gate_episodes: int = 16                      # paired-CRN block size per gate check
 
 
 class Trainer:
@@ -253,6 +402,19 @@ class Trainer:
         self._last_es_wall: float = 0.0          # tracks elapsed time of last early-stop check
         self._es_best: float = float('inf')      # best (lowest) mean cost seen by early stopping
         self._es_stale: int = 0                  # consecutive early-stop checks without improvement
+        # Gated-promotion state (round-5 arm H). The incumbent score is cached
+        # from its promotion eval; None after init/resume ⇒ re-scored lazily.
+        self._gate_incumbent_score: float | None = None
+        self._gate_n_checks: int = 0
+        self._gate_n_promoted: int = 0
+        self._gate_last: dict = {}
+        # On-policy travel surrogate (report §4.0; set by build_experiment when
+        # training.travel_surrogate is enabled). `travel_surrogate` is the
+        # SurrogateTravel consumed by the agent's search; `surrogate_schedule`
+        # is its DemandLabelingSchedule, driven per training episode. Both None
+        # by default (no behaviour change). Sequential path only (n_workers=1).
+        self.travel_surrogate = None
+        self.surrogate_schedule = None
 
     # ------------------------------------------------------------------
     # Checkpoint save / load
@@ -267,7 +429,12 @@ class Trainer:
         os.makedirs(agent_dir, exist_ok=True)
 
         def _write_primary_and_backup(primary: str, write_fn) -> None:
-            write_fn(primary)
+            # Atomic: write to a temp file, then rename. A process killed
+            # mid-write (the exp0_surr OOM) otherwise leaves a truncated
+            # primary AND a truncated backup (the backup is a copy of it).
+            tmp = primary + '.tmp'
+            write_fn(tmp)
+            os.replace(tmp, primary)
             base, ext = os.path.splitext(primary)
             shutil.copy2(primary, base + '_backup' + ext)
 
@@ -292,6 +459,13 @@ class Trainer:
             os.path.join(ckpt_dir, 'buffer.pkl'),
             lambda p: self.buffer.save(p),
         )
+
+        # travel surrogate (report §4.0 — label store + model, resume-safe)
+        if self.travel_surrogate is not None:
+            _write_primary_and_backup(
+                os.path.join(ckpt_dir, 'travel_surrogate.pkl'),
+                lambda p: self.travel_surrogate.save(p),
+            )
 
         # agent (save() creates its own files inside agent_dir)
         self.agent.save(agent_dir)
@@ -342,6 +516,12 @@ class Trainer:
         agent_dir = os.path.join(snap_dir, 'agent')
         os.makedirs(agent_dir, exist_ok=True)
         self.agent.save(agent_dir)
+        # The travel surrogate is part of the deployed policy (the search runs
+        # at F2): without it, post-mortem evaluation of a snapshot would use
+        # the fresh fallback surrogate — a different policy. Small since the
+        # demand tracker is capped (~tens of MB).
+        if self.travel_surrogate is not None:
+            self.travel_surrogate.save(os.path.join(snap_dir, 'travel_surrogate.pkl'))
         with open(os.path.join(snap_dir, 'meta.json'), 'w') as f:
             json.dump({'episode': int(ep), 'elapsed_seconds': round(float(elapsed), 1),
                        'config_hash': self.config.config_hash}, f)
@@ -434,6 +614,16 @@ class Trainer:
             _load_buffer,
         )
 
+        # travel surrogate (absent in pre-surrogate checkpoints → keep fresh store)
+        if self.travel_surrogate is not None:
+            sur_path = os.path.join(ckpt_dir, 'travel_surrogate.pkl')
+            if os.path.exists(sur_path):
+                self._safe_load(
+                    sur_path,
+                    os.path.join(ckpt_dir, 'travel_surrogate_backup.pkl'),
+                    lambda p: self.travel_surrogate.load(p),
+                )
+
         # agent — delegate to agent.load() if it exists (non-learning agents are no-ops)
         if hasattr(self.agent, 'load') and callable(self.agent.load):
             self.agent.load(agent_dir)
@@ -467,7 +657,17 @@ class Trainer:
         print(f"[Knockout backstop] no prediction-error signal yet; "
               f"training value function on {len(self.buffer)} transitions...")
         batch = self._sample_batch()
-        self.agent.update(batch)
+        vf = getattr(self.agent, 'value_fn', None)
+        if self.config.gated_updates and vf is not None and vf is not self.agent:
+            # Gated mode: the backstop's purpose is the pred_error annotations
+            # (written onto the transitions during update), NOT a policy change
+            # — fit, keep the errors, restore the incumbent acting VF ungated.
+            import copy as _copy
+            incumbent = _copy.deepcopy(vf)
+            self.agent.update(batch)
+            self.agent.value_fn = incumbent
+        else:
+            self.agent.update(batch)
 
     # ------------------------------------------------------------------
     # Warmstart helpers
@@ -495,6 +695,8 @@ class Trainer:
                 tr = Transition(
                     state=state.copy(), action=action.copy(), cost=cost,
                     next_state=next_state.copy(), post_state=post_state.copy(), done=done,
+                    cost_travel=env.last_cost_breakdown[0],
+                    episode=-1_000_000 - _ws_ep,   # warmstart group ids (disjoint from training)
                 )
                 ep_transitions.append(tr)
                 self.buffer.add(tr)
@@ -504,9 +706,14 @@ class Trainer:
                     break
             # Backward MC pass — VF is untrained here so always start G=0
             G = 0.0
+            G_tv = 0.0
             for tr in reversed(ep_transitions):
                 G = tr.cost + env.config.gamma * G
+                G_tv = tr.cost_travel + env.config.gamma * G_tv
                 tr.mc_return = G
+                tr.mc_return_travel = G_tv
+            if getattr(self.agent, 'td_n', 0) > 1:
+                _assign_nstep_td(ep_transitions, env.config.gamma, self.agent.td_n)
             _ws_ep += 1
 
             # Periodic progress so a slow eviction strategy is visible in the log
@@ -524,6 +731,58 @@ class Trainer:
             self.agent.update(batch)
             print("VFA pre-trained on warmstart data.")
 
+    def _maybe_fit_heuristic_baseline(self, cfg) -> None:
+        """Pure-heuristic pre-pass for advantage_baseline='heuristic_state'.
+
+        Runs the UNWRAPPED warmstart heuristic (the `base` inside an
+        explore_flip wrapper, else the warmstart agent itself) for
+        cfg.hbase_episodes episodes on the exact env (phase 'hbase_baseline'),
+        computes the future-only returns (mc_return - cost) per post-decision
+        state, and freezes b_h(s) on them — so b_h is the HEURISTIC's value
+        surface, not a flip-perturbed one (the run-4 hbase failure mode)."""
+        vf = getattr(self.agent, 'value_fn', None)
+        if vf is None or getattr(vf, '_baseline_mode', 'epoch') != 'heuristic_state':
+            return
+        if getattr(vf, '_state_baseline', None) is not None:
+            return                                  # resumed: already frozen
+        if cfg.warmstart_agent_config is None:
+            raise ValueError("advantage_baseline='heuristic_state' needs a "
+                             "training.warmstart heuristic for the b_h pre-pass.")
+        ws = dict(cfg.warmstart_agent_config)
+        if ws.get('agent_type') == 'explore_flip':   # unwrap: PURE heuristic
+            ws = dict((ws.get('extra') or {}).get('base') or {})
+            if not ws:
+                raise ValueError("explore_flip warmstart has no 'base' to unwrap "
+                                 "for the b_h pre-pass.")
+        heuristic = self._resolve_warmstart_agent(ws)
+
+        env = self.env
+        gamma = env.config.gamma
+        ep_length = env.config.T + int(cfg.T_tail / env.config.dt)
+        post_states, ys = [], []
+        print(f"[hbase] fitting b_h(s) on {cfg.hbase_episodes} pure-heuristic episodes...")
+        for ep in range(cfg.hbase_episodes):
+            env.begin_episode("hbase_baseline", ep)
+            state = env.reset()
+            ep_posts, ep_costs = [], []
+            for t in range(ep_length):
+                action = heuristic.act(state)
+                next_state, cost, done = env.step(state, action)
+                ep_posts.append(env.post_decision_state(state, action, check=False))
+                ep_costs.append(cost)
+                state = next_state
+            G = 0.0
+            rets = [0.0] * len(ep_costs)
+            for i in range(len(ep_costs) - 1, -1, -1):
+                G = ep_costs[i] + gamma * G
+                rets[i] = G
+            for i, sp in enumerate(ep_posts):
+                sp.t = i
+                post_states.append(sp)
+                ys.append(rets[i] - ep_costs[i])     # future-only, matches ADP target
+        vf._fit_state_baseline(vf._feats(post_states), np.asarray(ys, dtype=np.float64))
+        print(f"[hbase] b_h frozen on {len(ys)} pure-heuristic post-states.")
+
     def _resolve_warmstart_agent(self, d: dict) -> 'Agent':
         from experiments.configs import AgentConfig, _build_agent
         return _build_agent(AgentConfig.from_dict(d), self.env, self.seed)
@@ -540,6 +799,8 @@ class Trainer:
         env = self.env
         agent = self.agent
 
+        if start_ep == 0:
+            self._maybe_fit_heuristic_baseline(cfg)
         if start_ep == 0 and cfg.n_warmstart_states > 0:
             if cfg.warmstart_agent_config is not None:
                 self._run_warmstart(self._resolve_warmstart_agent(cfg.warmstart_agent_config))
@@ -605,9 +866,11 @@ class Trainer:
                     state=state.copy(),
                     action=action.copy(),
                     cost=cost,
+                    cost_travel=env.last_cost_breakdown[0],
                     next_state=next_state.copy(),
                     post_state=post_state.copy(),
                     done=done,
+                    episode=ep,
                 )
                 ep_transitions.append(tr)
                 self.buffer.add(tr)
@@ -620,11 +883,18 @@ class Trainer:
 
             # Compute MC returns (full-horizon, or n-step bootstrap if agent.n_step > 0)
             _assign_mc_returns(ep_transitions, env.config.gamma, cfg.truncation_mode, self.agent)
+            if getattr(self.agent, 'td_n', 0) > 1:
+                _assign_nstep_td(ep_transitions, env.config.gamma, self.agent.td_n)
 
-            # Value function update
+            # On-policy surrogate maintenance (report §4.0): demand-driven exact
+            # labeling (x/y rule) + gated refit, keyed on the episode counter.
+            if self.surrogate_schedule is not None:
+                self.surrogate_schedule.on_episode_end(ep)
+
+            # Value function update (gated promotion when cfg.gated_updates)
             if self._is_learner and (ep + 1) % cfg.update_interval == 0 and len(self.buffer) > 0:
                 batch = self._sample_batch()
-                agent.update(batch)
+                self._gated_update(batch)
                 del batch
 
             # Memory-pressure-based GC
@@ -636,7 +906,7 @@ class Trainer:
             # Evaluation (skipped when eval is deferred to post-mortem snapshots)
             if not cfg.defer_eval and (ep + 1) % cfg.eval_interval == 0:
                 results = self.evaluate(cfg.n_eval_episodes)
-                self.logger.log_step(ep + 1, results)
+                self.logger.log_step(ep + 1, {**results, **self._vfa_metrics()})
                 elapsed = already_elapsed + (time.monotonic() - t_start)
                 print(f"Episode {ep+1:4d} | {elapsed:6.0f}s | "
                       f"mean_cost={results['mean_cost']:.2f} "
@@ -694,20 +964,31 @@ class Trainer:
             ]
 
             ctx = get_context('spawn')
-            with ctx.Pool(processes=cfg.n_workers) as pool:
-                all_ep_transitions = pool.map(_run_train_episode, args_list)
+            with ctx.Pool(processes=cfg.n_workers, initializer=_init_worker) as pool:
+                results = pool.map(_run_train_episode, args_list)
 
-            # Add transitions to buffer
-            for ep_transitions in all_ep_transitions:
+            # Add transitions to buffer; merge surrogate worker deltas in
+            # episode order (pool.map preserves order → the merged label store
+            # and demand counters are invariant across n_workers > 1).
+            for ep_transitions, surr_delta in results:
                 for tr in ep_transitions:
                     self.buffer.add(tr)
+                if surr_delta is not None and self.travel_surrogate is not None:
+                    self.travel_surrogate.merge_worker_delta(surr_delta)
+
+            # Demand-driven labeling + gated refit at the same episode indices
+            # as the sequential path (batch-granular surrogate state — frozen
+            # within the batch, like the VFA).
+            if self.surrogate_schedule is not None:
+                for i in range(n_batch):
+                    self.surrogate_schedule.on_episode_end(ep + i)
 
             ep += n_batch
 
-            # Value function update
+            # Value function update (gated promotion when cfg.gated_updates)
             if self._is_learner and len(self.buffer) > 0:
                 batch = self._sample_batch()
-                agent.update(batch)
+                self._gated_update(batch)
                 del batch
 
             # Memory-pressure-based GC
@@ -719,7 +1000,7 @@ class Trainer:
             # Evaluation (skipped when eval is deferred to post-mortem snapshots)
             if not cfg.defer_eval and ep % cfg.eval_interval == 0:
                 results = self.evaluate(cfg.n_eval_episodes)
-                self.logger.log_step(ep, results)
+                self.logger.log_step(ep, {**results, **self._vfa_metrics()})
                 elapsed = already_elapsed + (time.monotonic() - t_start)
                 print(f"Episode {ep:4d} | {elapsed:6.0f}s | "
                       f"mean_cost={results['mean_cost']:.2f} "
@@ -749,6 +1030,95 @@ class Trainer:
         # Final snapshot capturing the end-of-training policy
         self._maybe_snapshot(ep, t_start, already_elapsed, cfg, final=True)
 
+    def _vfa_metrics(self) -> dict:
+        """Fit-quality metrics of the agent's value function's latest fit
+        (prmse + rank error), prefixed for training_log.csv. {} for agents
+        without a value_fn or before the first fit."""
+        vf = getattr(self.agent, 'value_fn', None)
+        m = getattr(vf, 'last_fit_metrics', None) or {}
+        out = {f'vfa_{k}': v for k, v in m.items()}
+        if self.config.gated_updates and self._gate_last:
+            out.update(self._gate_last)
+        return out
+
+    # ------------------------------------------------------------------
+    # Gated VFA promotion (round-5 arm H)
+    # ------------------------------------------------------------------
+
+    def _gate_eval(self, n: int) -> float:
+        """Mean discounted cost of the CURRENT agent policy on the gate block:
+        paired-CRN episodes keyed ("gate", seed, 0..n-1). Same block every
+        check ⇒ candidate-vs-incumbent comparisons are exactly paired."""
+        env, agent = self.env, self.agent
+        tail_epochs = int(self.config.T_tail / env.config.dt)
+        eval_length = env.config.T + tail_epochs
+        if self.config.n_workers > 1:
+            from multiprocessing import get_context
+            args_list = [
+                (agent, env.config, env.network, self._tap_backend,
+                 self.seed, i, eval_length, "gate")
+                for i in range(n)
+            ]
+            ctx = get_context('spawn')
+            with ctx.Pool(processes=self.config.n_workers, initializer=_init_worker) as pool:
+                costs = [c for _, c, _ in pool.imap_unordered(_run_eval_episode, args_list)]
+            return float(np.mean(costs))
+        from env.travel_model import pause_tracking
+        costs = []
+        gamma = env.config.gamma
+        with pause_tracking(getattr(agent, 'search_travel_model', None)):
+            for i in range(n):
+                env.begin_episode("gate", i)
+                state = env.reset()
+                agent.on_episode_start("gate", i, self.seed, env, eval_length)
+                total = 0.0
+                for t in range(eval_length):
+                    action = agent.act(state)
+                    state, cost, _ = env.step(state, action)
+                    total += (gamma ** t) * cost
+                costs.append(total)
+        return float(np.mean(costs))
+
+    def _gated_update(self, batch) -> None:
+        """agent.update with accept-if-better promotion (config.gated_updates).
+
+        The acting VF is the last PROMOTED one; each update fits a candidate,
+        which acts only if it beats the incumbent's cached gate score. On
+        rejection the incumbent object is restored wholesale (the rejected
+        fit's trees/weights vanish; its data stays in the buffer for the next
+        candidate). The incumbent score is cached from its own promotion eval
+        — one gate eval per update, not two."""
+        agent = self.agent
+        if not self.config.gated_updates:
+            agent.update(batch)
+            return
+        import copy as _copy
+        if agent.value_fn is agent:
+            raise ValueError("gated_updates is not supported for agents whose "
+                             "value_fn is the agent itself (qmc).")
+        if self._gate_incumbent_score is None:
+            # First gate (or post-resume): score the current acting policy once.
+            self._gate_incumbent_score = self._gate_eval(self.config.gate_episodes)
+        incumbent = _copy.deepcopy(agent.value_fn)
+        agent.update(batch)                                   # fit candidate in place
+        cand = self._gate_eval(self.config.gate_episodes)
+        promoted = cand <= self._gate_incumbent_score
+        if promoted:
+            self._gate_incumbent_score = cand
+        else:
+            agent.value_fn = incumbent
+        self._gate_n_checks += 1
+        self._gate_n_promoted += int(promoted)
+        self._gate_last = {
+            'gate_candidate': cand,
+            'gate_incumbent': self._gate_incumbent_score,
+            'gate_promoted': int(promoted),
+            'gate_promotion_rate': self._gate_n_promoted / self._gate_n_checks,
+        }
+        print(f"[gate] candidate={cand:.4e} incumbent={self._gate_incumbent_score:.4e}"
+              f" -> {'PROMOTE' if promoted else 'reject'} "
+              f"({self._gate_n_promoted}/{self._gate_n_checks} promoted)")
+
     def _maybe_periodic_eval(self, ep, t_start, already_elapsed, cfg) -> None:
         """Wall-clock-gated policy eval logged to training_log.csv.
 
@@ -767,6 +1137,7 @@ class Trainer:
             'elapsed_seconds': round(elapsed, 1),
             'mean_cost': results['mean_cost'],
             'std_cost': results['std_cost'],
+            **self._vfa_metrics(),
         })
         print(f"[periodic eval] ep {ep} | {elapsed:6.0f}s | "
               f"mean_cost={results['mean_cost']:.3e} ± {results['std_cost']:.3e}")
@@ -829,7 +1200,7 @@ class Trainer:
                 for i in range(remaining)
             ]
             ctx = get_context('spawn')
-            with ctx.Pool(processes=self.config.n_workers) as pool:
+            with ctx.Pool(processes=self.config.n_workers, initializer=_init_worker) as pool:
                 for ep_idx, cost, ep_data in tqdm(
                     pool.imap_unordered(_run_eval_episode, args_list),
                     total=remaining, desc="Evaluating", unit="ep",
@@ -840,37 +1211,43 @@ class Trainer:
                     episode_costs.append(cost)
                     episodes.append(ep_data)
         else:
-            for i in tqdm(range(remaining), desc="Evaluating", unit="ep"):
-                ep_idx = completed + i
-                env.begin_episode("evaluation", ep_idx)
-                state = env.reset()
-                # Anticipative baselines pre-solve the episode here (no-op
-                # otherwise). self.seed == env._base_seed used by begin_episode.
-                agent.on_episode_start("evaluation", ep_idx, self.seed, env, eval_length)
-                total_cost = 0.0
-                gamma = env.config.gamma
-                ep_data = []
+            # Pause surrogate demand tracking during evaluation: eval queries
+            # never count as demand nor trigger exact promotions (evaluation is
+            # post-mortem — matches the parallel-eval workers, whose surrogate
+            # state is discarded).
+            from env.travel_model import pause_tracking
+            with pause_tracking(getattr(agent, 'search_travel_model', None)):
+                for i in tqdm(range(remaining), desc="Evaluating", unit="ep"):
+                    ep_idx = completed + i
+                    env.begin_episode("evaluation", ep_idx)
+                    state = env.reset()
+                    # Anticipative baselines pre-solve the episode here (no-op
+                    # otherwise). self.seed == env._base_seed used by begin_episode.
+                    agent.on_episode_start("evaluation", ep_idx, self.seed, env, eval_length)
+                    total_cost = 0.0
+                    gamma = env.config.gamma
+                    ep_data = []
 
-                for t in range(eval_length):
-                    action = agent.act(state)
-                    _step_metrics = dict(getattr(agent, 'step_metrics', None) or {})
-                    next_state, cost, done = env.step(state, action)
-                    c_travel, c_maint, c_risk = env.last_cost_breakdown
-                    discounted = (gamma ** t) * cost
-                    total_cost += discounted
-                    ep_data.append({'t': t, 'state': state.copy(), 'action': action,
-                                     'cost': cost, 'c_travel': c_travel,
-                                     'c_maint': c_maint, 'c_risk': c_risk,
-                                     'agent_metrics': _step_metrics})
-                    state = next_state
-                    # No break on `done`: eval simulates the full T + tail_epochs
-                    # horizon (the tail past the planning horizon T).
+                    for t in range(eval_length):
+                        action = agent.act(state)
+                        _step_metrics = dict(getattr(agent, 'step_metrics', None) or {})
+                        next_state, cost, done = env.step(state, action)
+                        c_travel, c_maint, c_risk = env.last_cost_breakdown
+                        discounted = (gamma ** t) * cost
+                        total_cost += discounted
+                        ep_data.append({'t': t, 'state': state.copy(), 'action': action,
+                                         'cost': cost, 'c_travel': c_travel,
+                                         'c_maint': c_maint, 'c_risk': c_risk,
+                                         'agent_metrics': _step_metrics})
+                        state = next_state
+                        # No break on `done`: eval simulates the full T + tail_epochs
+                        # horizon (the tail past the planning horizon T).
 
-                if save_episodes:
-                    self.logger.append_episode(ep_idx, ep_data)
-                    self.logger.append_agent_metrics(ep_idx, ep_data)
-                episode_costs.append(total_cost)
-                episodes.append(ep_data)
+                    if save_episodes:
+                        self.logger.append_episode(ep_idx, ep_data)
+                        self.logger.append_agent_metrics(ep_idx, ep_data)
+                    episode_costs.append(total_cost)
+                    episodes.append(ep_data)
 
         # Combine with prior costs for overall stats
         all_costs = prior_costs + episode_costs
