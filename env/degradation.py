@@ -76,27 +76,49 @@ def markov_degrade_step(
     u: np.ndarray,
     restrict_degrad_multiplier: float = 0.5,
     n_states: int = 10,
+    hazard: str = 'uniform',
 ) -> np.ndarray:
     """Advance-one-state Markov deterioration chain on a 1/n_states grid.
 
     Classic discrete-state MR&R deterioration model: each epoch the asset
-    advances one condition state (d += 1/n_states) with probability p_i, else
-    stays. p_i is matched to the Gamma parameterization's expected lifespan
+    advances one condition state (d += 1/n_states) with probability p, else
+    stays. p is matched to the Gamma parameterization's expected lifespan
     e_fail_i = beta_i/alpha0_i so instances can switch dynamics without
-    re-deriving parameters:
+    re-deriving parameters. Two hazard shapes:
 
-        E[pristine -> failure] = n_states / p_i epochs  =  e_fail_i / dt
+    hazard='uniform' — the same p in every state:
+        E[pristine -> failure] = n_states / p epochs  =  e_fail_i / dt
         =>  p_i = n_states * dt / e_fail_i
+        Lifespans are Negative-Binomial (sum of n_states geometrics),
+        CV = sqrt((1-p)/(n_states*p)) — for sf20-like values (p ~ 0.18, K=10)
+        CV ~ 0.68: markedly noisier than the calibrated Gamma regime.
+
+    hazard='escalating' (Exp-3, W8) — the transition probability DOUBLES with
+    the state index: p(y) = x * 2^y for y = 0..K-1 (with K=4: x/2x/4x/8x).
+    Calibration to the same expected lifespan:
+        E[life] = dt * sum_y 1/(x*2^y) = dt/x * (2 - 2^(1-K))
+        =>  x_i = (2 - 2^(1-K)) * dt / e_fail_i
+    Early states dominate the lifetime (worn assets decay fast), giving a
+    concave mean condition path. Note the lifespan CV is HIGHER than the
+    uniform chain's at equal K (K=4: 0.59 vs 0.46): the slow first state is a
+    single high-variance geometric, where the uniform chain averages four.
 
     Restriction scales p by the same retained fraction as the Gamma rate.
     Consumes the same uniforms `u` as gamma_step (CRN-compatible: shared u maps
-    to the same quantile decision across candidate actions). Lifespans are
-    Negative-Binomial (sum of n_states geometrics), CV = sqrt((1-p)/(n_states*p))
-    -- for sf20-like values (p ~ 0.18, K=10) CV ~ 0.68: markedly noisier than
-    the calibrated Gamma regime, which is the point of the variant.
+    to the same quantile decision across candidate actions).
     """
     e_fail = beta / alpha0
-    p = n_states * dt / e_fail
+    if hazard == 'uniform':
+        p = n_states * dt / e_fail
+    elif hazard == 'escalating':
+        x = (2.0 - 2.0 ** (1 - n_states)) * dt / e_fail
+        # current state index from the condition grid (d_init off-grid rounds
+        # to the nearest state; failed assets are handled by the advance clamp)
+        y = np.clip(np.round(d * n_states), 0, n_states - 1)
+        p = x * 2.0 ** y
+    else:
+        raise ValueError(f"unknown markov hazard {hazard!r} "
+                         f"(expected 'uniform' | 'escalating')")
     p = (1.0 - (1.0 - restrict_degrad_multiplier) * ell) * p
     advance = u < np.minimum(p, 1.0)
     d_new = np.minimum(1.0, d + advance * (1.0 / n_states))

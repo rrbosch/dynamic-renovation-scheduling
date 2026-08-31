@@ -60,6 +60,9 @@ class EnvConfig:
     # durations — see env/degradation.py). Instance-level key `dynamics`.
     dynamics: str = 'gamma_wiener'
     markov_n_states: int = 10
+    # Markov hazard shape: 'uniform' (same advance probability in every state)
+    # or 'escalating' (probability doubles per state: x/2x/4x/... — Exp-3, W8).
+    markov_hazard: str = 'uniform'
     eta_ren: float = 0.05
     eta_load: float = 0.50
     restrict_degrad_multiplier: float = 0.5   # degradation rate multiplier reduction under restriction
@@ -403,8 +406,16 @@ class InfraEnv:
             d_new = markov_degrade_step(s_post.d, cfg.alpha0, cfg.beta, s_post.ell,
                                         cfg.dt, u,
                                         restrict_degrad_multiplier=cfg.restrict_degrad_multiplier,
-                                        n_states=cfg.markov_n_states)
-            h_new = markov_renovation_step(s_post.h, cfg.mu_h, cfg.dt, eps)
+                                        n_states=cfg.markov_n_states,
+                                        hazard=cfg.markov_hazard)
+            if np.all(np.asarray(cfg.sigma_h) == 0.0):
+                # De-varianced instances (Exp-3, W8: sigma_h = 0 removes
+                # renovation-duration variance): deterministic drift progress.
+                # Geometric completion would reintroduce the variance the
+                # generation explicitly removed.
+                h_new = wiener_step(s_post.h, cfg.mu_h, 0.0, cfg.dt, eps)
+            else:
+                h_new = markov_renovation_step(s_post.h, cfg.mu_h, cfg.dt, eps)
         else:
             raise ValueError(f"unknown dynamics {cfg.dynamics!r} "
                              f"(expected 'gamma_wiener' | 'markov')")

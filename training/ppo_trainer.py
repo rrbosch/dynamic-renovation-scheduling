@@ -122,6 +122,14 @@ class PPOConfig:
     # and/or a hard cap on Phase-1 episodes. 0 disables that particular cap.
     curriculum_phase_budget_frac: float = 0.5
     curriculum_phase1_max_episodes: int = 0
+    # W8 (Exp-3): phases 0 (PT) and 1 (TS) graduate when their TRAINING signal
+    # has not strictly improved for this many wall-clock seconds (0 = legacy
+    # fixed-episode / eval-plateau behavior). Phase 0's signal is the BC loss;
+    # phase 1's is an EMA (0.9) of the batch mean episode reward -- PPO's clip
+    # loss is not a monotone progress measure, so "no improvement in training
+    # loss" is operationalized as the on-policy training objective itself.
+    # The curriculum_phase_budget_frac deadline stays as the safety cap.
+    phase_loss_plateau_seconds: float = 0.0
     # Phase 2
     curriculum_reset_critic: bool = False
 
@@ -137,6 +145,7 @@ class PPOTrainer:
         heuristic_agent: 'Agent | None' = None,
         travel_surrogate=None,
         surrogate_schedule=None,
+        ht_tune: dict | None = None,
     ):
         self.agent = agent
         self.env = env
@@ -151,6 +160,98 @@ class PPOTrainer:
         # Both None by default — no behaviour change.
         self.travel_surrogate = travel_surrogate
         self.surrogate_schedule = surrogate_schedule
+        # W8 in-job HT stage: {'seconds', 'n_episodes', 'param_space',
+        # 'factory', 'tap_rel_gap'} — Optuna-tunes the BC-target heuristic on
+        # the REAL env inside the run's own time budget before Phase 0
+        # (per-seed tuning, PAPER_PLAN decision #9). None = off.
+        self.ht_tune = ht_tune
+
+    # ------------------------------------------------------------------
+    # W8 stage HT: in-job Optuna tune of the BC-target heuristic
+    # ------------------------------------------------------------------
+
+    def _run_ht_tune(self, t_start: float, already_elapsed: float = 0.0) -> None:
+        """Tune the imitation-target heuristic on the REAL env for
+        ht_tune['seconds'] wall-clock (counted inside the run's time budget),
+        then replace self.heuristic_agent with the best configuration.
+
+        CRN across trials: episode k is keyed ('optuna_trial', k, base_seed)
+        with a FIXED base seed, so every trial scores the same scenarios
+        (mirrors OptunaHeuristicTrainer). Best params are saved to
+        <run_dir>/ht_best_params.json for the tuned-heuristic baseline row.
+        """
+        import os
+        import optuna
+        optuna.logging.set_verbosity(optuna.logging.WARNING)
+        spec = self.ht_tune
+        env = self.env
+        base_seed = getattr(env, '_base_seed', 42) or 42
+        study = optuna.create_study(
+            direction='minimize',
+            sampler=optuna.samplers.TPESampler(seed=int(base_seed)))
+        rel = spec.get('tap_rel_gap')
+        _restore_gap = None
+        if rel is not None and hasattr(env.tap_fn, 'set_rel_gap'):
+            _restore_gap = getattr(env.tap_fn, 'rel_gap_tol', None)
+            env.tap_fn.set_rel_gap(float(rel))
+        n_eps = int(spec.get('n_episodes', 10))
+        deadline = t_start + float(spec['seconds']) - already_elapsed
+        gamma = env.config.gamma
+        print(f"[HT] tuning {spec.get('agent_type', 'heuristic')} for "
+              f"{spec['seconds']:.0f}s in-budget ({n_eps} CRN eps/trial"
+              f"{f', tap_rel_gap={rel}' if rel is not None else ''})")
+
+        def _suggest(trial, name, sp):
+            t = sp['type']
+            if t == 'float':
+                return trial.suggest_float(name, sp['low'], sp['high'])
+            if t == 'log_float':
+                return trial.suggest_float(name, sp['low'], sp['high'], log=True)
+            if t == 'int':
+                return trial.suggest_int(name, sp['low'], sp['high'])
+            return trial.suggest_categorical(name, sp['choices'])
+
+        n_done = 0
+        while time.monotonic() < deadline:
+            trial = study.ask()
+            params = {k: _suggest(trial, k, sp)
+                      for k, sp in spec['param_space'].items()}
+            agent = spec['factory'](params)
+            total, aborted = 0.0, False
+            for k in range(n_eps):
+                if time.monotonic() > deadline:
+                    aborted = True
+                    break
+                env.begin_episode('optuna_trial', k, base_seed)
+                state = env.reset()
+                done, disc, t_i = False, 0.0, 0
+                while not done:
+                    a = agent.act(state)
+                    state, cost, done = env.step(state, a)
+                    disc += (gamma ** t_i) * cost
+                    t_i += 1
+                total += disc
+            if aborted:
+                study.tell(trial, state=optuna.trial.TrialState.PRUNED)
+                break
+            study.tell(trial, total / n_eps)
+            n_done += 1
+
+        if n_done == 0:
+            print("[HT] no completed trial inside the HT window — keeping the "
+                  "pre-configured heuristic target.")
+        else:
+            best = study.best_params
+            self.heuristic_agent = spec['factory'](best)
+            out = os.path.join(self.logger.run_dir, 'ht_best_params.json')
+            import json as _json
+            with open(out, 'w') as f:
+                _json.dump({**best, '_best_value': study.best_value,
+                            '_n_trials': n_done}, f, indent=2)
+            print(f"[HT] done: {n_done} trials, best={study.best_value:.4g}, "
+                  f"params={best} -> {out}")
+        if _restore_gap is not None:
+            env.tap_fn.set_rel_gap(float(_restore_gap))
 
     # ------------------------------------------------------------------
     # Main training loop
@@ -161,6 +262,9 @@ class PPOTrainer:
         t_start = time.monotonic()
         use_budget = bool(cfg.time_budget)
         global_ep = 0   # global episode counter for logger
+
+        if self.ht_tune is not None:
+            self._run_ht_tune(t_start, already_elapsed)
 
         def _budget_exceeded():
             return use_budget and (already_elapsed + time.monotonic() - t_start) >= cfg.time_budget
@@ -189,6 +293,8 @@ class PPOTrainer:
             print(f"[Curriculum] Phase 0 heuristic baseline cost: "
                   f"{phase0_baseline_cost:.2f}")
 
+            _pls = cfg.phase_loss_plateau_seconds
+            _p0_best, _p0_best_t = float('inf'), time.monotonic()
             for ep in range(cfg.curriculum_phase0_episodes):
                 if _budget_exceeded() or _curriculum_deadline_passed():
                     break
@@ -196,6 +302,14 @@ class PPOTrainer:
                 stats = (self.agent.update_bc(rollout) if cfg.curriculum_phase0_mode == "bc"
                          else self.agent.update_ppo(rollout))
                 global_ep += 1
+                if _pls > 0:
+                    _sig = stats.get('bc_loss', stats.get('l_clip'))
+                    if _sig is not None and _sig < _p0_best:
+                        _p0_best, _p0_best_t = _sig, time.monotonic()
+                    elif time.monotonic() - _p0_best_t > _pls:
+                        print(f"[Curriculum] Phase 0 graduation: training loss not "
+                              f"improved for {_pls:.0f}s (best {_p0_best:.4f}).")
+                        break
 
                 if global_ep % cfg.eval_interval == 0:
                     results = self.evaluate(cfg.n_eval_episodes,
@@ -225,12 +339,19 @@ class PPOTrainer:
                   f"{' (refit)' if refitted else ''}")
 
         # ── Phase 1: PPO acts on the simplified/surrogate env; dynamic exit ──
-        if self.curriculum_env is not None:
+        # curriculum_phase1_max_episodes = -1 skips Phase 1 entirely (W8's
+        # HT/PT/T arm: BC warmstart, then straight to the exact env).
+        if cfg.curriculum_phase1_max_episodes < 0:
+            print("[Curriculum] Phase 1 skipped (curriculum_phase1_max_episodes < 0).")
+        elif self.curriculum_env is not None:
             print("[Curriculum] Phase 1: PPO acting on simplified env")
             phase1_costs = []
             plateau_window = cfg.curriculum_phase1_plateau_window
             plateau_tol = cfg.curriculum_phase1_plateau_tol
             phase1_eps = 0
+            _pls = cfg.phase_loss_plateau_seconds
+            _p1_ema = _p1_best = None
+            _p1_best_t = time.monotonic()
 
             while not _budget_exceeded():
                 # Force-graduation caps (item 4): never let Phase 1 consume the whole budget.
@@ -251,6 +372,17 @@ class PPOTrainer:
                 _prev_ge = global_ep
                 global_ep += n_batch
                 phase1_eps += n_batch
+
+                if _pls > 0:
+                    _ret = float(np.sum(rollout.rewards)) / n_batch
+                    _p1_ema = _ret if _p1_ema is None else 0.9 * _p1_ema + 0.1 * _ret
+                    if _p1_best is None or _p1_ema > _p1_best:
+                        _p1_best, _p1_best_t = _p1_ema, time.monotonic()
+                    elif time.monotonic() - _p1_best_t > _pls:
+                        print(f"[Curriculum] Phase 1 graduation: training objective "
+                              f"(EMA batch reward) not improved for {_pls:.0f}s "
+                              f"(best {_p1_best:.2f}).")
+                        break
 
                 # Demand-driven exact labeling + gated refit (report §4.0):
                 # Phase 1 generates no F3 solves of its own; the surrogate's
@@ -276,7 +408,9 @@ class PPOTrainer:
                           f"mean_cost={mean_cost:.2f}")
 
                     # Dynamic exit: plateau AND beats Phase 0 baseline
-                    if len(phase1_costs) >= plateau_window:
+                    # (legacy rule; superseded by the training-signal plateau
+                    # when phase_loss_plateau_seconds > 0)
+                    if _pls <= 0 and len(phase1_costs) >= plateau_window:
                         window = phase1_costs[-plateau_window:]
                         rel_improvement = (window[0] - window[-1]) / (abs(window[0]) + 1e-9)
                         plateau = rel_improvement < plateau_tol

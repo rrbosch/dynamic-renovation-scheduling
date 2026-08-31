@@ -583,19 +583,42 @@ episode count** — run a reduced shared-CRN prefix (10–15 episodes) inside a 
 walltime and report with its smaller n (round-5 evidence: full-horizon sequential
 rollout >48 h for 50 eps on sf20; Anaheim TAP ~10× dearer).
 
-**Pipeline changes (code to build):**
-- [ ] Escalating-hazard Markov chain + calibration + tests (`env/degradation.py`, EnvConfig).
-- [ ] Suite generator `configs/gen_exp3_instances.py` (8 instances, de-varianced
-  renovation, configs + registry, 5 seeds).
-- [ ] PT/TS **train-loss plateau stop** (1 h no-improvement) in the PPO curriculum.
-- [ ] **In-job post-hoc eval**: after training, the same Snellius task runs the
-  snapshot/final CRN eval (evaluate_checkpoints logic) before exiting; walltime
-  48 h + 10 h eval ⇒ `#SBATCH --time=58:00:00` in `hpc/submit_array.sh`.
-- [ ] **Standardized results processor** `experiments/process_results.py`: walks a
-  results namespace, groups (instance × config × seed), emits one tidy CSV + workbook —
-  mean over seeds, seed-std + 95% CI, pooled episode P50/P90/CVaR10, n_seeds/n_episodes,
-  paired-vs-baseline deltas on shared CRN. Replaces the ad-hoc per-round analysis
-  scripts (analyze_exp1.py stays for the sf20 archive).
+**Pipeline changes (ALL BUILT 2026-08-31, tests green — run commands in
+`configs/gen_exp3_configs.py`):**
+- [x] Escalating-hazard Markov chain + calibration (`env/degradation.py` hazard='escalating',
+  EnvConfig.markov_hazard; markov + sigma_h=0 → deterministic drift renovation in
+  `env/mdp.py`; `tests/test_markov_dynamics.py` — note: escalating lifespan CV 0.59 >
+  uniform 0.46 at K=4, the slow first state dominates variance).
+- [x] **Merged multi-link assets**: nested `asset_links` groups ([[l1,l2],l3,...]) via
+  `env/network.py:_asset_edges_from_links` (padded asset_edges; every capacity site was
+  already duplicate-safe). Tests: `tests/test_exp3_suite.py`.
+- [x] Suite generator `configs/gen_exp3_instances.py`: baseline-UE (volume)²/capacity
+  ranking, degree-2 chain merge (54 merge nodes → 514 candidates, longest chain 3),
+  de-varianced renovation, 8 paired instances (`instances/instance_exp3_*.json`;
+  markov twins: d_init snapped to the 4-state grid).
+- [x] PT/TS **train-loss plateau stop**: `training.phase_loss_plateau_seconds` (PT: BC
+  loss; TS: EMA(0.9) of batch mean episode reward — PPO's clip loss is not a monotone
+  progress measure, so "training loss" is operationalized as the on-policy objective);
+  `curriculum_phase1_max_episodes = -1` skips TS (the HT_PT_T arm).
+- [x] **In-job HT stage**: `training.curriculum_heuristic_tune` → Optuna TPE tune of the
+  BC-target heuristic on the REAL env (relaxed tap_rel_gap, restored after) inside the
+  run's own budget, per seed; best params → `<run>/ht_best_params.json`
+  (`PPOTrainer._run_ht_tune`).
+- [x] **In-job post-hoc eval**: `training.posthoc_eval` → after training the task runs
+  the shared-CRN eval itself (`evaluate_checkpoints.posthoc_eval`, now callable; falls
+  back to the saved final agent when a run has no snapshots). Walltime
+  `#SBATCH --time=58:00:00` (48 h train + 10 h eval). Wrap arms keep the inline final
+  eval with the new `training.final_eval_episodes` knob (R240: 10 episodes).
+- [x] **Standardized results processor** `experiments/process_results.py --namespace exp3
+  --baseline T`: groups (instance × arm) over seeds → mean, seed-std, t-based 95% CI,
+  pooled P50/P90/CVaR10, paired-vs-baseline delta + Wilcoxon on the shared-CRN episode
+  profile; reads posthoc/snapshot eval_summary.csv, falls back to discounting
+  eval_episodes.csv for wrap arms. analyze_exp1.py stays for the sf20 archive.
+- [x] **Configs + registry** `configs/gen_exp3_configs.py` → 280 configs,
+  `hpc/registries/exp3.json`: block A (trained: T, HT_PT_T, HT_PT_TS_T × 5 seeds × 8
+  instances) = **0–119**; block B (R wraps: R5/R20/R240 sequential + R20ls local-search
+  on the seed-matched HT_PT_TS_T actors) = **120–279**, dispatch after A + resync.
+  All arm types build-canaried (R arms fail only on the not-yet-existing actor dirs).
 
 **Exit:** every cell of the 8-instance × ladder table has 5-seed mean ± CI from the
 standardized processor; PPO-narrative §5 built from it.

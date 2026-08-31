@@ -1,0 +1,34 @@
+{
+  "network": "anaheim",
+  "tap_backend": "fast",
+  "seed": 44,
+  "instance": "instances/instance_exp3_ana150.json",
+  "training": {
+    "n_episodes": 0,
+    "n_eval_episodes": 50,
+    "n_workers": 16,
+    "time_budget": 172800,
+    "eval_seed": 42,
+    "final_eval_episodes": 50
+  },
+  "agent": {
+    "agent_type": "rollout",
+    "extra": {
+      "rollout_policy": {
+        "agent_type": "pretrained",
+        "config": "configs/exp3_ana150_HT_PT_TS_T_s44.json",
+        "load_path": "results/exp3/ana150_HT_PT_TS_T_s44/agent"
+      },
+      "rollout_selection": "adaptive",
+      "p_threshold": 0.02,
+      "min_rollouts": 20,
+      "max_rollouts": 100,
+      "rollout_batch": 5,
+      "initial_action": "policy",
+      "rollout_horizon": 20,
+      "action_threshold": 0.5
+    },
+    "action_gen": "local_search"
+  },
+  "run_name": "exp3/ana150_HT_PT_TS_T_R20ls_s44"
+}

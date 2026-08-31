@@ -172,6 +172,7 @@ def build_experiment(config: ExperimentConfig):
         # Instance-level transition dynamics: 'gamma_wiener' (default) | 'markov'.
         dynamics=str(inst.get('dynamics', 'gamma_wiener')),
         markov_n_states=int(inst.get('markov_n_states', 10)),
+        markov_hazard=str(inst.get('markov_hazard', 'uniform')),
         mu_h=_arr(inst['mu_h'], n_assets),
         sigma_h=_arr(inst['sigma_h'], n_assets),
         delta_repair=inst['delta_repair'],
@@ -553,6 +554,7 @@ def build_experiment(config: ExperimentConfig):
             curriculum_reset_critic=bool(tc_dict.get('curriculum_reset_critic', False)),
             curriculum_phase_budget_frac=float(tc_dict.get('curriculum_phase_budget_frac', 0.5)),
             curriculum_phase1_max_episodes=int(tc_dict.get('curriculum_phase1_max_episodes', 0)),
+            phase_loss_plateau_seconds=float(tc_dict.get('phase_loss_plateau_seconds', 0.0)),
             # Surrogate curriculum (report §3.3): Phase 0 collects on the REAL
             # env by default so its exact solves seed the label store.
             curriculum_phase0_on_real_env=bool(tc_dict.get(
@@ -612,11 +614,46 @@ def build_experiment(config: ExperimentConfig):
                     restrict_threshold=0.7,
                 )
 
+        # W8 stage HT: in-job Optuna tune of the BC-target heuristic
+        # (training.curriculum_heuristic_tune = {'agent_type', 'seconds',
+        # 'n_episodes', 'param_space'?, 'tap_rel_gap'?}). The tuned agent
+        # replaces curriculum_heuristic as the Phase-0 imitation target.
+        _ht_cfg = tc_dict.get('curriculum_heuristic_tune')
+        ht_tune = None
+        if _ht_cfg is not None:
+            _ht_type = str(_ht_cfg.get('agent_type', 'valuedensity'))
+            _ht_space = _ht_cfg.get('param_space')
+            if not _ht_space:
+                _ht_space = {
+                    'max_concurrent': {'type': 'int', 'low': 1,
+                                       'high': env.config.n_assets},
+                    'risk_weight':    {'type': 'float', 'low': 0.0, 'high': 2.0},
+                    'degrad_weight':  {'type': 'float', 'low': 0.0, 'high': 2.0},
+                    'threshold':      {'type': 'float', 'low': 0.0, 'high': 1.0},
+                }
+
+            def _ht_factory(params, _t=_ht_type, _env=(curriculum_env or env),
+                            _seed=config.seed):
+                return _build_agent(
+                    AgentConfig.from_dict({'agent_type': _t,
+                                           'extra': dict(params)}),
+                    _env, _seed)
+
+            ht_tune = {
+                'agent_type': _ht_type,
+                'seconds': float(_ht_cfg.get('seconds', 14400.0)),
+                'n_episodes': int(_ht_cfg.get('n_episodes', 10)),
+                'param_space': _ht_space,
+                'factory': _ht_factory,
+                'tap_rel_gap': _ht_cfg.get('tap_rel_gap'),
+            }
+
         trainer = PPOTrainer(agent, env, ppo_config, logger,
                              curriculum_env=curriculum_env,
                              heuristic_agent=heuristic_agent,
                              travel_surrogate=travel_surrogate,
-                             surrogate_schedule=surrogate_schedule)
+                             surrogate_schedule=surrogate_schedule,
+                             ht_tune=ht_tune)
     elif config.agent.agent_type == 'exit':
         from training.exit_trainer import ExItConfig, ExItTrainer
         ex = config.agent.extra or {}

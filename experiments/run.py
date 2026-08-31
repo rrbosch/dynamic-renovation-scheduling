@@ -201,18 +201,30 @@ def _run_one(config_path: str, args, auto_resume: bool = False) -> None:
     print("Training...")
     trainer.train(start_ep=start_ep, already_elapsed=already_elapsed)
 
-    # Final evaluation. When defer_eval is set, the run relies on post-mortem
-    # evaluation of the training snapshots instead of an in-line eval (which would
-    # consume wall-clock that should go to training / a fair comparison).
+    # Final evaluation. Precedence:
+    #   training.posthoc_eval  — W8 in-job eval: the task runs the shared-CRN
+    #     snapshot/final eval itself right after training (58 h walltime =
+    #     48 h training + 10 h eval), so results come back eval'd;
+    #   defer_eval             — legacy: skip eval, snapshots eval'd locally;
+    #   otherwise              — legacy in-line final eval.
+    _posthoc = bool((raw.get('training') or {}).get('posthoc_eval', False))
     _defer = bool(getattr(getattr(trainer, 'config', None), 'defer_eval', False))
-    if _defer:
+    if _posthoc:
+        trainer.logger.save_agent(agent)
+        _n_pe = int((raw.get('training') or {}).get('posthoc_eval_episodes', 50))
+        print(f"\n[posthoc] training done -> in-job CRN eval ({_n_pe} episodes).")
+        from experiments.evaluate_checkpoints import posthoc_eval
+        posthoc_eval(trainer=trainer, agent=agent, n_episodes=_n_pe,
+                     save_episodes=True)
+    elif _defer:
         trainer.logger.save_agent(agent)
         print("\ndefer_eval=True: skipped in-line final eval. Evaluate the snapshots with:")
         print(f"  python experiments/evaluate_checkpoints.py --config {config_path}")
         print(f"Results (snapshots) under: results/{config.run_name}/snapshots/")
     else:
         # Save final evaluation and agent (episodes saved incrementally during evaluate)
-        results = trainer.evaluate(n_episodes=50, resume=True, save_episodes=True)
+        _n_fe = int((raw.get('training') or {}).get('final_eval_episodes', 50))
+        results = trainer.evaluate(n_episodes=_n_fe, resume=True, save_episodes=True)
         trainer.logger.save_agent(agent)
         if results['episodes'] and hasattr(agent, 'value_fn') and agent.value_fn._fitted:
             trainer.logger.save_buffer_predictions(trainer.buffer, agent)

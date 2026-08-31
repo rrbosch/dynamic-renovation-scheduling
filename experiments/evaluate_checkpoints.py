@@ -55,6 +55,105 @@ def _find_snapshots(run_dir: Path):
     return sorted(snaps, key=lambda x: x[0])
 
 
+def posthoc_eval(config_path=None, *, trainer=None, agent=None, n_episodes=50,
+                 workers=None, run_name=None, cvar_alpha=0.1, only_final=False,
+                 save_episodes=False, agent_dir=None, eval_seed=None):
+    """Shared-CRN post-hoc evaluation of a run's snapshots (or one agent dir).
+
+    Two entry modes:
+      - standalone (config_path): rebuild env/agent/trainer from the config —
+        the historical CLI path;
+      - in-job (trainer+agent): reuse the live trainer right after training
+        (W8: the Snellius task runs its own eval before exiting; the 58 h
+        walltime budgets 48 h training + 10 h eval).
+    If the run has no snapshots but a saved final agent (results/<run>/agent),
+    falls back to single-agent mode on it automatically.
+    """
+    if trainer is None:
+        raw = json.loads(Path(config_path).read_text())
+        if eval_seed is not None:
+            raw.setdefault('training', {})['eval_seed'] = int(eval_seed)
+        config = ExperimentConfig.from_json(json.dumps(raw))
+        if run_name is not None:
+            import dataclasses
+            config = dataclasses.replace(config, run_name=run_name)
+        if workers is not None:
+            config.training['n_workers'] = int(workers)
+        env, agent, trainer = build_experiment(config)
+    else:
+        assert agent is not None
+        env = trainer.env
+    if not hasattr(agent, 'load') or not callable(getattr(agent, 'load')):
+        print(f"Agent {type(agent).__name__} has no load(); nothing to post-mortem-evaluate.")
+        return
+    run_dir = Path(trainer.logger.run_dir)
+    gamma = env.config.gamma
+
+    if agent_dir is None:
+        _snaps_probe = _find_snapshots(run_dir)
+        if not _snaps_probe and (run_dir / 'agent').exists():
+            agent_dir = str(run_dir / 'agent')
+
+    if agent_dir:
+        # Single saved-agent mode: treat the dir itself as the (only) artifact.
+        out_dir = run_dir / 'posthoc_eval'
+        out_dir.mkdir(parents=True, exist_ok=True)
+        snaps = [(0.0, 0, Path(agent_dir))]
+    else:
+        snaps = _find_snapshots(run_dir)
+        if not snaps:
+            print(f"No snapshots found under {run_dir/'snapshots'} and no saved agent. "
+                  f"Was the run trained with training.snapshot_interval_seconds > 0?")
+            return
+        if only_final:
+            snaps = snaps[-1:]
+    _nw = getattr(getattr(trainer, 'config', None), 'n_workers', '?')
+    print(f"{type(agent).__name__}: evaluating {len(snaps)} snapshot(s) x {n_episodes} CRN eps "
+          f"(workers={_nw}) -> {run_dir/'eval_curve.csv'}")
+
+    curve_path = run_dir / 'eval_curve.csv'
+    with open(curve_path, 'w', newline='') as cf:
+        cw = csv.writer(cf)
+        cw.writerow(['elapsed_seconds', 'episode', 'n', 'mean', 'p50', 'p90',
+                     f'cvar{int(cvar_alpha*100)}', 'std', 'cv', 'max',
+                     'mean_travel', 'mean_maint', 'mean_risk'])
+        for elapsed, episode, snap_dir in snaps:
+            if agent_dir:
+                agent.load(str(snap_dir))       # snap_dir IS the agent dir here
+                snap_dir = out_dir              # artifacts land in posthoc_eval/
+            else:
+                agent.load(str(snap_dir / 'agent'))
+            # Surrogate arms: the snapshot's fitted surrogate is part of the
+            # deployed policy (F2 search) — load it so the evaluated policy
+            # matches the trained one. Older surrogate-run snapshots without
+            # the file fall back to the fresh (fallback-serving) surrogate.
+            _ts = getattr(trainer, 'travel_surrogate', None)
+            _sur_path = snap_dir / 'travel_surrogate.pkl'
+            if _ts is not None and _sur_path.exists():
+                _ts.load(str(_sur_path))
+            res = trainer.evaluate(n_episodes=n_episodes)
+            rows = _episode_costs(res['episodes'], gamma)
+            totals = [r[0] for r in rows]
+            s = cost_summary(totals, cvar_alpha=cvar_alpha)
+            mt = float(np.mean([r[1] for r in rows])); mm = float(np.mean([r[2] for r in rows]))
+            mr = float(np.mean([r[3] for r in rows]))
+            cw.writerow([elapsed, episode, s['n'], s['mean'], s['p50'], s['p90'], s['cvar'],
+                         s['std'], s['cv'], s['max'], mt, mm, mr])
+            cf.flush()
+            # per-episode detail for this snapshot (feeds the CVaR/P90 view in the dashboard).
+            # Row order == CRN episode index (evaluate() returns episodes ep-idx-sorted).
+            with open(snap_dir / 'eval_summary.csv', 'w', newline='') as sf:
+                sw = csv.writer(sf); sw.writerow(['episode', 'disc_cost', 'c_travel', 'c_maint', 'c_risk'])
+                for i, r in enumerate(rows):
+                    sw.writerow([i, *r])
+            if save_episodes:
+                write_episode_csv(snap_dir / 'eval_episodes.csv', res['episodes'])
+            print(f"  t={elapsed:8.0f}s ep={episode:6d}: mean={s['mean']/1e6:8.0f}M "
+                  f"p50={s['p50']/1e6:8.0f}M p90={s['p90']/1e6:8.0f}M "
+                  f"cvar{int(cvar_alpha*100)}={s['cvar']/1e6:8.0f}M (CV {s['cv']:.2f})")
+    print(f"\nWrote {curve_path}")
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -76,81 +175,10 @@ def main():
                     help="override training.eval_seed (CRN base seed of the 'evaluation' "
                          "phase). Exp-1 convention: 42, so all runs share eval scenarios.")
     args = ap.parse_args()
-
-    raw = json.loads(Path(args.config).read_text())
-    if args.eval_seed is not None:
-        raw.setdefault('training', {})['eval_seed'] = int(args.eval_seed)
-    config = ExperimentConfig.from_json(json.dumps(raw))
-    if args.run_name is not None:
-        import dataclasses
-        config = dataclasses.replace(config, run_name=args.run_name)
-    if args.workers is not None:
-        config.training['n_workers'] = int(args.workers)
-
-    env, agent, trainer = build_experiment(config)
-    if not hasattr(agent, 'load') or not callable(getattr(agent, 'load')):
-        print(f"Agent {type(agent).__name__} has no load(); nothing to post-mortem-evaluate.")
-        return
-    run_dir = Path(trainer.logger.run_dir)
-    gamma = env.config.gamma
-
-    if args.agent_dir:
-        # Single saved-agent mode: treat the dir itself as the (only) artifact.
-        out_dir = run_dir / 'posthoc_eval'
-        out_dir.mkdir(parents=True, exist_ok=True)
-        snaps = [(0.0, 0, Path(args.agent_dir))]
-    else:
-        snaps = _find_snapshots(run_dir)
-        if not snaps:
-            print(f"No snapshots found under {run_dir/'snapshots'}. "
-                  f"Was the run trained with training.snapshot_interval_seconds > 0?")
-            return
-        if args.only_final:
-            snaps = snaps[-1:]
-    print(f"{type(agent).__name__}: evaluating {len(snaps)} snapshot(s) x {args.n_episodes} CRN eps "
-          f"(workers={config.training.get('n_workers', 1)}) -> {run_dir/'eval_curve.csv'}")
-
-    curve_path = run_dir / 'eval_curve.csv'
-    with open(curve_path, 'w', newline='') as cf:
-        cw = csv.writer(cf)
-        cw.writerow(['elapsed_seconds', 'episode', 'n', 'mean', 'p50', 'p90',
-                     f'cvar{int(args.cvar_alpha*100)}', 'std', 'cv', 'max',
-                     'mean_travel', 'mean_maint', 'mean_risk'])
-        for elapsed, episode, snap_dir in snaps:
-            if args.agent_dir:
-                agent.load(str(snap_dir))       # snap_dir IS the agent dir here
-                snap_dir = out_dir              # artifacts land in posthoc_eval/
-            else:
-                agent.load(str(snap_dir / 'agent'))
-            # Surrogate arms: the snapshot's fitted surrogate is part of the
-            # deployed policy (F2 search) — load it so the evaluated policy
-            # matches the trained one. Older surrogate-run snapshots without
-            # the file fall back to the fresh (fallback-serving) surrogate.
-            _ts = getattr(trainer, 'travel_surrogate', None)
-            _sur_path = snap_dir / 'travel_surrogate.pkl'
-            if _ts is not None and _sur_path.exists():
-                _ts.load(str(_sur_path))
-            res = trainer.evaluate(n_episodes=args.n_episodes)
-            rows = _episode_costs(res['episodes'], gamma)
-            totals = [r[0] for r in rows]
-            s = cost_summary(totals, cvar_alpha=args.cvar_alpha)
-            mt = float(np.mean([r[1] for r in rows])); mm = float(np.mean([r[2] for r in rows]))
-            mr = float(np.mean([r[3] for r in rows]))
-            cw.writerow([elapsed, episode, s['n'], s['mean'], s['p50'], s['p90'], s['cvar'],
-                         s['std'], s['cv'], s['max'], mt, mm, mr])
-            cf.flush()
-            # per-episode detail for this snapshot (feeds the CVaR/P90 view in the dashboard).
-            # Row order == CRN episode index (evaluate() returns episodes ep-idx-sorted).
-            with open(snap_dir / 'eval_summary.csv', 'w', newline='') as sf:
-                sw = csv.writer(sf); sw.writerow(['episode', 'disc_cost', 'c_travel', 'c_maint', 'c_risk'])
-                for i, r in enumerate(rows):
-                    sw.writerow([i, *r])
-            if args.save_episodes:
-                write_episode_csv(snap_dir / 'eval_episodes.csv', res['episodes'])
-            print(f"  t={elapsed:8.0f}s ep={episode:6d}: mean={s['mean']/1e6:8.0f}M "
-                  f"p50={s['p50']/1e6:8.0f}M p90={s['p90']/1e6:8.0f}M "
-                  f"cvar{int(args.cvar_alpha*100)}={s['cvar']/1e6:8.0f}M (CV {s['cv']:.2f})")
-    print(f"\nWrote {curve_path}")
+    posthoc_eval(args.config, n_episodes=args.n_episodes, workers=args.workers,
+                 run_name=args.run_name, cvar_alpha=args.cvar_alpha,
+                 only_final=args.only_final, save_episodes=args.save_episodes,
+                 agent_dir=args.agent_dir, eval_seed=args.eval_seed)
 
 
 if __name__ == '__main__':

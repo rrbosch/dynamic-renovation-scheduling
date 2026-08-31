@@ -142,21 +142,9 @@ def load_sioux_falls(n_assets: int = 20, asset_links=None) -> NetworkData:
             raise ValueError(
                 f"n_assets must be between 1 and {n_links} (bidirectional links), "
                 f"got {n_assets}")
-        sel = np.arange(n_assets, dtype=int)
-    else:
-        sel = np.asarray(asset_links, dtype=int)
-        if sel.ndim != 1 or len(sel) == 0:
-            raise ValueError("asset_links must be a non-empty 1-D list of link indices")
-        if sel.min() < 0 or sel.max() >= n_links:
-            raise ValueError(
-                f"asset_links out of range [0, {n_links}): got "
-                f"min={sel.min()}, max={sel.max()}")
-        if len(set(sel.tolist())) != len(sel):
-            raise ValueError("asset_links must not contain duplicate link indices")
-
-    asset_edges = link_edges[sel]            # (N, 2)
-    asset_indices = asset_edges[:, 0].copy()  # representative (forward) edge per asset
-    n_assets = len(sel)
+        asset_links = list(range(n_assets))
+    asset_edges, asset_indices = _asset_edges_from_links(link_edges, asset_links)
+    n_assets = len(asset_edges)
 
     return NetworkData(
         n_edges=n_edges,
@@ -170,6 +158,41 @@ def load_sioux_falls(n_assets: int = 20, asset_links=None) -> NetworkData:
         asset_edges=asset_edges,
         link_edges=link_edges,
     )
+
+
+def _asset_edges_from_links(link_edges: np.ndarray, asset_links) -> tuple[np.ndarray, np.ndarray]:
+    """Resolve an ``asset_links`` spec into (asset_edges, asset_indices).
+
+    ``asset_links`` entries are either a single link index (the historical
+    one-link-per-asset form) or a list of link indices — a MERGED asset (Exp-3,
+    W8: degree-2 chains renovated as one project) that controls every directed
+    edge of all its member links. Rows are padded to the widest asset by
+    repeating the first edge; every capacity-application site assigns from
+    nominal per column, so repeated edge indices are harmless. asset_indices
+    stays the first member's forward edge (representative edge for per-asset
+    features).
+    """
+    n_links = len(link_edges)
+    groups: list[list[int]] = []
+    for g in asset_links:
+        ids = [int(g)] if np.isscalar(g) else [int(x) for x in g]
+        if not ids:
+            raise ValueError("asset_links contains an empty link group")
+        groups.append(ids)
+    if not groups:
+        raise ValueError("asset_links must be non-empty")
+    flat = [i for ids in groups for i in ids]
+    if min(flat) < 0 or max(flat) >= n_links:
+        raise ValueError(
+            f"asset_links out of range [0, {n_links}): got "
+            f"min={min(flat)}, max={max(flat)}")
+    if len(set(flat)) != len(flat):
+        raise ValueError("asset_links must not contain duplicate link indices")
+    rows = [np.concatenate([link_edges[i] for i in ids]) for ids in groups]
+    width = max(len(r) for r in rows)
+    asset_edges = np.stack([
+        np.concatenate([r, np.full(width - len(r), r[0], dtype=int)]) for r in rows])
+    return asset_edges, asset_edges[:, 0].copy()
 
 
 def _parse_tntp_net(path) -> tuple[np.ndarray, np.ndarray, np.ndarray, int, int, int]:
@@ -247,25 +270,13 @@ def load_anaheim(n_assets: int = 20, asset_links=None) -> NetworkData:
             raise ValueError(
                 f"n_assets must be between 1 and {n_links} (bidirectional links), "
                 f"got {n_assets}")
-        sel = np.arange(n_assets, dtype=int)
-    else:
-        sel = np.asarray(asset_links, dtype=int)
-        if sel.ndim != 1 or len(sel) == 0:
-            raise ValueError("asset_links must be a non-empty 1-D list of link indices")
-        if sel.min() < 0 or sel.max() >= n_links:
-            raise ValueError(
-                f"asset_links out of range [0, {n_links}): got "
-                f"min={sel.min()}, max={sel.max()}")
-        if len(set(sel.tolist())) != len(sel):
-            raise ValueError("asset_links must not contain duplicate link indices")
-
-    asset_edges = link_edges[sel]
-    asset_indices = asset_edges[:, 0].copy()
+        asset_links = list(range(n_assets))
+    asset_edges, asset_indices = _asset_edges_from_links(link_edges, asset_links)
 
     return NetworkData(
         n_edges=n_edges,
         n_nodes=n_nodes,
-        n_assets=len(sel),
+        n_assets=len(asset_edges),
         edge_list=edge_list,
         od_matrix=od_matrix,
         free_flow_tt=free_flow_tt,

@@ -18,11 +18,13 @@ from env.network import load_sioux_falls
 from env.tap import make_tap
 
 
-def _make_env(dynamics: str = 'markov', seed: int = 42, T: int = 40) -> InfraEnv:
+def _make_env(dynamics: str = 'markov', seed: int = 42, T: int = 40,
+              hazard: str = 'uniform', n_states: int = 10) -> InfraEnv:
     network = load_sioux_falls(n_assets=6)
     n = network.n_assets
     cfg = EnvConfig(
         n_assets=n, gamma=0.97, dt=0.5, T=T,
+        markov_hazard=hazard, markov_n_states=n_states,
         mu_h=np.full(n, 1.0 / 3.0),      # E[duration] = 3 y
         sigma_h=np.full(n, 0.1),
         delta_repair=0.1,
@@ -110,3 +112,64 @@ def test_default_dynamics_unchanged():
     # continuous Gamma increments essentially never land on the 1/K grid
     offsets = d_last * 10
     assert not np.allclose(offsets, np.round(offsets)), 'default must stay continuous'
+
+
+# ---------------------------------------------------------------------------
+# Escalating hazard (Exp-3, W8): p(y) = x * 2^y, calibrated to e_fail
+# ---------------------------------------------------------------------------
+
+def _simulate_lifespans(hazard, n_states, e_fail=14.0, dt=0.5, K=4000, seed=0):
+    rng = np.random.default_rng(seed)
+    d = np.zeros(K); alive = np.zeros(K); done = np.zeros(K, dtype=bool)
+    alpha0 = np.full(K, 0.8); beta = np.full(K, 0.8 * e_fail); ell = np.zeros(K)
+    for _ in range(4000):
+        u = rng.random(K)
+        d = markov_degrade_step(d, alpha0, beta, ell, dt, u,
+                                n_states=n_states, hazard=hazard)
+        alive += ~done
+        done |= d >= 1.0
+        if done.all():
+            break
+    return alive * dt
+
+
+def test_escalating_lifespan_matches_calibration():
+    life = _simulate_lifespans('escalating', n_states=4)
+    assert abs(life.mean() - 14.0) / 14.0 < 0.05, life.mean()
+
+
+def test_escalating_probability_ladder_is_x_2x_4x_8x():
+    # with u just below each state's p, exactly the states at/above that
+    # hazard tier advance — probing the ladder directly
+    dt, e_fail, K = 0.5, 14.0, 4
+    x = (2.0 - 2.0 ** (1 - K)) * dt / e_fail
+    alpha0 = np.full(4, 0.8); beta = np.full(4, 0.8 * e_fail); ell = np.zeros(4)
+    d = np.array([0.0, 0.25, 0.5, 0.75])      # states y = 0, 1, 2, 3
+    for tier, mult in enumerate([1, 2, 4, 8]):
+        u = np.full(4, x * mult - 1e-12)      # < p only where 2^y >= mult
+        out = markov_degrade_step(d, alpha0, beta, ell, dt, u,
+                                  n_states=4, hazard='escalating')
+        advanced = out > d
+        expected = np.array([2 ** y >= mult for y in range(4)])
+        np.testing.assert_array_equal(advanced, expected), tier
+
+
+def test_escalating_cv_exceeds_uniform_at_equal_K():
+    # analytic: uniform K=4 CV = sqrt(4(1-p)/p^2)/(4/p) ~ 0.46; escalating
+    # CV ~ 0.59 (the slow first state is one high-variance geometric, where
+    # the uniform chain averages four equal ones)
+    esc = _simulate_lifespans('escalating', n_states=4)
+    uni = _simulate_lifespans('uniform', n_states=4)
+    assert abs(uni.mean() - esc.mean()) / 14.0 < 0.1   # both calibrated
+    assert esc.std() / esc.mean() > uni.std() / uni.mean()
+
+
+def test_escalating_via_env_config_and_unknown_hazard_raises():
+    env = _make_env(hazard='escalating', n_states=4)
+    t = _run(env, steps=20)
+    d_last = t[-1][0]
+    offsets = d_last * 4
+    assert np.all((np.abs(offsets - np.round(offsets)) < 1e-6) | (d_last >= 1.0))
+    with pytest.raises(ValueError, match='unknown markov hazard'):
+        markov_degrade_step(np.zeros(2), np.ones(2), np.ones(2) * 14, np.zeros(2),
+                            0.5, np.zeros(2), n_states=4, hazard='nope')
