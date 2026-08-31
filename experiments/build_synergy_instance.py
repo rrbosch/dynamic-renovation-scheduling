@@ -30,6 +30,7 @@ import types
 from pathlib import Path
 
 import numpy as np
+from pathlib import Path as _P
 from scipy.stats import gamma as gamma_dist
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
@@ -49,13 +50,68 @@ def link_v2c(net) -> np.ndarray:
     tap = make_tap(net, backend="fast")
     flows = np.asarray(tap.solve(net.nominal_capacities))
     cap = net.nominal_capacities
-    return np.array([sum(flows[e] ** 2 / cap[e] for e in net.link_edges[li])
+    # set(): one-way links pair an edge with itself in link_edges — count each
+    # directed edge once, or every one-way road gets a 2x v2c inflation.
+    return np.array([sum(flows[e] ** 2 / cap[e] for e in set(net.link_edges[li].tolist()))
                      for li in range(len(net.link_edges))])
 
 
 def select_vol2cap(net, n: int) -> list[int]:
     """Select the n links with the highest baseline V^2/C (busiest roads)."""
     return list(np.argsort(-link_v2c(net))[:n].astype(int))
+
+
+def select_corridor(net, n: int, eligible=None) -> list[int]:
+    """Corridor placement: contiguous chains of busy links.
+
+    Seed at the highest-V^2/C link; repeatedly add the busiest link that shares
+    a road-network endpoint with any selected link. When no adjacent link
+    remains (an island completed), seed the next corridor at the busiest unused
+    link. Yields 1-3 contiguous corridors of interfering closures.
+    """
+    v2c = link_v2c(net).astype(float)
+    links = net.link_edges
+    ends = net.edge_list[links[:, 0]]              # (L, 2) endpoint nodes
+    L = len(links)
+    used = np.zeros(L, dtype=bool)
+    if eligible is not None:
+        used[~np.asarray(eligible, dtype=bool)] = True   # never selectable
+    sel_nodes: set[int] = set()
+    S: list[int] = []
+    order = np.argsort(-v2c)
+    while len(S) < n:
+        frontier = [i for i in range(L) if not used[i]
+                    and (int(ends[i, 0]) in sel_nodes or int(ends[i, 1]) in sel_nodes)]
+        if frontier:
+            pick = max(frontier, key=lambda i: v2c[i])
+        else:                                       # seed a new corridor
+            pick = next(int(i) for i in order if not used[i])
+        used[pick] = True
+        S.append(int(pick))
+        sel_nodes.update((int(ends[pick, 0]), int(ends[pick, 1])))
+    return S
+
+
+def select_dispersed(syn: np.ndarray, dT: np.ndarray, n: int) -> list[int]:
+    """Dispersed placement: individually impactful links with MINIMAL mutual
+    synergy (the matched control for corridor/synergy placements).
+
+    Candidates = links with non-negligible single-closure impact (dT > 2% of
+    max, capped at the 3n busiest by dT so the pool stays meaningful). Greedy:
+    seed at the highest-dT link, then repeatedly add the candidate whose worst
+    (max) synergy with the current set is smallest; ties broken toward high dT.
+    """
+    sig = np.where(dT > 0.02 * dT.max())[0]
+    cand = sig[np.argsort(-dT[sig])][:max(3 * n, n)]
+    if len(cand) < n:
+        cand = np.argsort(-dT)[:max(3 * n, n)]
+    S = [int(cand[0])]
+    pool = [int(c) for c in cand[1:]]
+    while len(S) < n:
+        pick = min(pool, key=lambda c: (max(syn[c, s] for s in S), -dT[c]))
+        S.append(pick)
+        pool.remove(pick)
+    return S
 
 
 def greedy_select(syn: np.ndarray, n: int, v2c: np.ndarray | None = None,
@@ -137,9 +193,14 @@ def order_max_synergy_path(syn: np.ndarray, S: list[int]) -> list[int]:
 def proxy_avgsim(d_init, alpha0, beta, e_ren_years, dt, years, tail, K, seed) -> float:
     """Mean simultaneous renovations under a renovate-at-failure policy — the intrinsic
     maintenance *workload* (agent-independent): degrade each asset from d_init via Gamma
-    increments until d>=1, occupy e_ren years of renovation, average the under-renovation
-    count over the full eval (T + tail). Captures both non-failure and end-of-horizon
-    truncation, so it matches the env's renovate-at-failure measure."""
+    increments; on failure (d>=1) occupy e_ren years of renovation, then resume from
+    d=0 and KEEP CYCLING until the end of the eval window (T + tail). Averages the
+    under-renovation count over the window.
+
+    Cycle-aware since 2026-08-18: the original single-failure version stopped after each
+    asset's FIRST renovation, which undercounts workload on multi-cycle instances and
+    made calibrate_e_ren inflate renovation durations (~9 y instead of ~3 y at
+    e_fail_mean=30 on sf38_full) to hit the concurrency target."""
     rng = np.random.default_rng(seed)
     d_init = np.asarray(d_init, float); alpha0 = np.asarray(alpha0, float); beta = np.asarray(beta, float)
     n = len(d_init)
@@ -150,14 +211,19 @@ def proxy_avgsim(d_init, alpha0, beta, e_ren_years, dt, years, tail, K, seed) ->
     tot = 0.0
     for _ in range(K):
         inc = rng.gamma(shape=shape[None, :], scale=scale[None, :], size=(H, n))
-        cum = d_init[None, :] + np.cumsum(inc, axis=0)
-        failed = cum >= 1.0
-        ft = np.where(failed.any(axis=0), failed.argmax(axis=0), H)   # first-failure epoch
-        cnt = np.zeros(H)
-        for i in range(n):
-            if ft[i] < H:
-                cnt[ft[i]:ft[i] + e_ep] += 1.0
-        tot += cnt.mean()
+        d = d_init.copy()
+        ren = np.zeros(n, dtype=np.int64)          # remaining renovation epochs
+        busy_sum = 0.0
+        for t in range(H):
+            busy = ren > 0
+            busy_sum += busy.sum()
+            d[~busy] += inc[t, ~busy]
+            ren[busy] -= 1
+            done = busy & (ren == 0)
+            d[done] = 0.0                          # renovation completes: as-new
+            newly = ~busy & (d >= 1.0)
+            ren[newly] = e_ep
+        tot += busy_sum / H
     return tot / K
 
 
@@ -194,7 +260,9 @@ def _parse_args():
                                 formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument('--output', required=True)
     p.add_argument('--n', type=int, default=15, help='number of assets (links).')
-    p.add_argument('--select-rule', choices=['synergy', 'vol2cap'], default='synergy',
+    p.add_argument('--select-rule',
+                   choices=['synergy', 'vol2cap', 'corridor', 'dispersed', 'all'],
+                   default='synergy',
                    help="how to pick the n links: 'synergy' = greedy mutual-synergy cluster; "
                         "'vol2cap' = top-n by baseline volume^2/capacity (busiest roads).")
     p.add_argument('--v2c-bias', type=float, default=0.0,
@@ -203,6 +271,9 @@ def _parse_args():
                         "~0.3=slight volume lean, 1=pure volume.")
     p.add_argument('--seed', type=int, default=0)
     p.add_argument('--network', default='sioux_falls')
+    p.add_argument('--candidate-k', type=int, default=0,
+                   help='restrict the pairwise synergy sweep to the top-k links by dT '
+                        '(0 = all pairs; use ~120 on Anaheim, L=634).')
     # d_init range
     p.add_argument('--fail-target', type=float, default=0.82,
                    help='min P(asset fails within horizon); sets lo.')
@@ -235,16 +306,57 @@ def main():
     a = _parse_args()
     rng = np.random.default_rng(a.seed)
 
-    # 1. synergy matrix
-    print("computing 38x38 congestion-synergy matrix ...", flush=True)
-    dT, syn, dTij, links, net = compute_synergy(network=a.network, eta_ren=a.eta_ren)
-
-    # 2-3. select + order
-    if a.select_rule == 'vol2cap':
-        S = select_vol2cap(net, a.n)
+    # 1. synergy matrix (cached: the sweep is minutes on Anaheim and is independent
+    #    of every timing/degradation parameter — key = network / eta_ren / candidate_k)
+    cache_dir = Path(__file__).resolve().parent.parent / 'instances' / '_synergy_cache'
+    cache_dir.mkdir(exist_ok=True)
+    cache = cache_dir / f'{a.network}_eta{a.eta_ren}_k{a.candidate_k}.npz'
+    if cache.exists():
+        z = np.load(cache)
+        dT, syn, dTij, links = z['dT'], z['syn'], z['dTij'], z['link_edges']
+        from experiments.link_synergy import load_network
+        net = load_network(a.network)
+        print(f"synergy matrix from cache ({cache.name})", flush=True)
     else:
-        v2c = link_v2c(net) if a.v2c_bias > 0 else None
-        S = greedy_select(syn, a.n, v2c=v2c, bias=a.v2c_bias)
+        dT, syn, dTij, links, net = compute_synergy(network=a.network, eta_ren=a.eta_ren,
+                                                    candidate_k=a.candidate_k)
+        np.savez_compressed(cache, dT=dT, syn=syn, dTij=dTij, link_edges=links)
+        print(f"synergy matrix done ({len(links)} links, candidate_k={a.candidate_k}) "
+              f"-> cached {cache.name}", flush=True)
+
+    # 2-3. select + order.
+    # Zone-centroid connector links (an endpoint < first_thru_node) are TNTP
+    # modeling artifacts, not physical roads: closing one throttles a zone's
+    # entire demand injection. They are never eligible as assets (2026-08-20
+    # fix — 4 of the 5 first-cut Anaheim instances had selected some, inflating
+    # baseline costs by orders of magnitude).
+    _ends = net.edge_list[links[:, 0]]
+    _connector = (_ends < getattr(net, 'first_thru_node', 0)).any(axis=1)
+    elig = np.where(~_connector)[0]
+    if _connector.any():
+        print(f"excluding {int(_connector.sum())} centroid-connector links "
+              f"from asset candidacy ({len(elig)} eligible)", flush=True)
+
+    if a.select_rule == 'vol2cap':
+        v2c_all = link_v2c(net).astype(float)
+        v2c_all[_connector] = -np.inf
+        S = list(np.argsort(-v2c_all)[:a.n].astype(int))
+    elif a.select_rule == 'corridor':
+        S = select_corridor(net, a.n, eligible=~_connector)
+    elif a.select_rule == 'dispersed':
+        S_e = select_dispersed(syn[np.ix_(elig, elig)], dT[elig], a.n)
+        S = [int(elig[i]) for i in S_e]
+    elif a.select_rule == 'all':
+        if a.n != len(links):
+            raise ValueError(f"--select-rule all requires --n {len(links)}")
+        if _connector.any():
+            raise ValueError("--select-rule all is not valid on networks with "
+                             "centroid connectors")
+        S = list(range(len(links)))
+    else:
+        v2c = link_v2c(net)[elig] if a.v2c_bias > 0 else None
+        S_e = greedy_select(syn[np.ix_(elig, elig)], a.n, v2c=v2c, bias=a.v2c_bias)
+        S = [int(elig[i]) for i in S_e]
     path = order_max_synergy_path(syn, S)   # d_init-neighbours = strongest synergy partners
 
     # 4. d_init range + draw + assign along the path

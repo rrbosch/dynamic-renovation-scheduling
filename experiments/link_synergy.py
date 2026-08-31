@@ -47,9 +47,26 @@ def _travel_time(tap, net, caps: np.ndarray) -> float:
     return float(np.sum(flows * tt))
 
 
-def compute_synergy(network: str = "sioux_falls", eta_ren: float = ETA_REN):
-    """Return (dT, synergy, dTij, link_edges) for all bidirectional links."""
-    net = load_sioux_falls(n_assets=1)            # only need topology + link_edges
+def load_network(network: str, n_assets: int = 1):
+    """Resolve a network name to its loader (shared by the instance builders)."""
+    if network == "sioux_falls":
+        return load_sioux_falls(n_assets=n_assets)
+    if network == "anaheim":
+        from env.network import load_anaheim
+        return load_anaheim(n_assets=n_assets)
+    raise ValueError(f"unknown network '{network}' (expected sioux_falls | anaheim)")
+
+
+def compute_synergy(network: str = "sioux_falls", eta_ren: float = ETA_REN,
+                    candidate_k: int = 0):
+    """Return (dT, synergy, dTij, link_edges, net) for all bidirectional links.
+
+    ``candidate_k`` > 0 restricts the PAIRWISE sweep to the top-k links by
+    single-closure impact dT (all L singles are always computed). Off-candidate
+    pairs keep syn = dTij = 0. Essential on large networks: Anaheim has L=634
+    links -> 200k pairwise TAP solves unpruned vs ~7k at k=120.
+    """
+    net = load_network(network)                   # only need topology + link_edges
     links = net.link_edges                        # (L, 2)
     L = len(links)
     tap = make_tap(net, backend="fast")
@@ -64,10 +81,14 @@ def compute_synergy(network: str = "sioux_falls", eta_ren: float = ETA_REN):
         return c
 
     dT = np.array([_travel_time(tap, net, caps_with([i])) - base for i in range(L)])
+    if candidate_k and candidate_k < L:
+        cand = np.sort(np.argsort(-dT)[:candidate_k])
+    else:
+        cand = np.arange(L)
     syn = np.zeros((L, L))
     dTij = np.zeros((L, L))
-    for i in range(L):
-        for j in range(i + 1, L):
+    for ii, i in enumerate(cand):
+        for j in cand[ii + 1:]:
             tij = _travel_time(tap, net, caps_with([i, j])) - base
             dTij[i, j] = dTij[j, i] = tij
             denom = dT[i] + dT[j]

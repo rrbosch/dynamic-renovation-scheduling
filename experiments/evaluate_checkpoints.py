@@ -22,6 +22,7 @@ import numpy as np
 _ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(_ROOT))
 from experiments.configs import ExperimentConfig, build_experiment
+from utils.logging import write_episode_csv
 from utils.metrics import cost_summary
 
 
@@ -63,9 +64,22 @@ def main():
     ap.add_argument('--run-name', default=None, help='override run_name from config')
     ap.add_argument('--cvar-alpha', type=float, default=0.1)
     ap.add_argument('--only-final', action='store_true', help='evaluate only the last snapshot')
+    ap.add_argument('--save-episodes', action='store_true',
+                    help='also write snapshots/t_*/eval_episodes.csv (full per-asset state + '
+                         'action traces, same schema as the online eval CSV) — Exp-1 figure '
+                         'pipeline input')
+    ap.add_argument('--agent-dir', default=None,
+                    help="evaluate ONE saved agent dir (e.g. results/<run>/agent) instead of "
+                         "the run's snapshots; artifacts go to results/<run>/posthoc_eval/. "
+                         "For finished runs without snapshots (e.g. PPO seed replicates).")
+    ap.add_argument('--eval-seed', type=int, default=None,
+                    help="override training.eval_seed (CRN base seed of the 'evaluation' "
+                         "phase). Exp-1 convention: 42, so all runs share eval scenarios.")
     args = ap.parse_args()
 
     raw = json.loads(Path(args.config).read_text())
+    if args.eval_seed is not None:
+        raw.setdefault('training', {})['eval_seed'] = int(args.eval_seed)
     config = ExperimentConfig.from_json(json.dumps(raw))
     if args.run_name is not None:
         import dataclasses
@@ -80,13 +94,19 @@ def main():
     run_dir = Path(trainer.logger.run_dir)
     gamma = env.config.gamma
 
-    snaps = _find_snapshots(run_dir)
-    if not snaps:
-        print(f"No snapshots found under {run_dir/'snapshots'}. "
-              f"Was the run trained with training.snapshot_interval_seconds > 0?")
-        return
-    if args.only_final:
-        snaps = snaps[-1:]
+    if args.agent_dir:
+        # Single saved-agent mode: treat the dir itself as the (only) artifact.
+        out_dir = run_dir / 'posthoc_eval'
+        out_dir.mkdir(parents=True, exist_ok=True)
+        snaps = [(0.0, 0, Path(args.agent_dir))]
+    else:
+        snaps = _find_snapshots(run_dir)
+        if not snaps:
+            print(f"No snapshots found under {run_dir/'snapshots'}. "
+                  f"Was the run trained with training.snapshot_interval_seconds > 0?")
+            return
+        if args.only_final:
+            snaps = snaps[-1:]
     print(f"{type(agent).__name__}: evaluating {len(snaps)} snapshot(s) x {args.n_episodes} CRN eps "
           f"(workers={config.training.get('n_workers', 1)}) -> {run_dir/'eval_curve.csv'}")
 
@@ -97,7 +117,11 @@ def main():
                      f'cvar{int(args.cvar_alpha*100)}', 'std', 'cv', 'max',
                      'mean_travel', 'mean_maint', 'mean_risk'])
         for elapsed, episode, snap_dir in snaps:
-            agent.load(str(snap_dir / 'agent'))
+            if args.agent_dir:
+                agent.load(str(snap_dir))       # snap_dir IS the agent dir here
+                snap_dir = out_dir              # artifacts land in posthoc_eval/
+            else:
+                agent.load(str(snap_dir / 'agent'))
             # Surrogate arms: the snapshot's fitted surrogate is part of the
             # deployed policy (F2 search) — load it so the evaluated policy
             # matches the trained one. Older surrogate-run snapshots without
@@ -115,11 +139,14 @@ def main():
             cw.writerow([elapsed, episode, s['n'], s['mean'], s['p50'], s['p90'], s['cvar'],
                          s['std'], s['cv'], s['max'], mt, mm, mr])
             cf.flush()
-            # per-episode detail for this snapshot (feeds the CVaR/P90 view in the dashboard)
+            # per-episode detail for this snapshot (feeds the CVaR/P90 view in the dashboard).
+            # Row order == CRN episode index (evaluate() returns episodes ep-idx-sorted).
             with open(snap_dir / 'eval_summary.csv', 'w', newline='') as sf:
                 sw = csv.writer(sf); sw.writerow(['episode', 'disc_cost', 'c_travel', 'c_maint', 'c_risk'])
                 for i, r in enumerate(rows):
                     sw.writerow([i, *r])
+            if args.save_episodes:
+                write_episode_csv(snap_dir / 'eval_episodes.csv', res['episodes'])
             print(f"  t={elapsed:8.0f}s ep={episode:6d}: mean={s['mean']/1e6:8.0f}M "
                   f"p50={s['p50']/1e6:8.0f}M p90={s['p90']/1e6:8.0f}M "
                   f"cvar{int(args.cvar_alpha*100)}={s['cvar']/1e6:8.0f}M (CV {s['cv']:.2f})")

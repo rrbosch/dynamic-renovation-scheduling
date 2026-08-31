@@ -120,6 +120,8 @@ class ExItConfig:
     time_budget: float = 86400.0
     T_tail: float = 10.0
     seed: int = 0
+    # CRN base seed for the reporting "evaluation" phase; None (legacy) = `seed`.
+    eval_seed: int | None = None
     config_hash: str = ''
     n_workers: int = 1
     snapshot_interval_seconds: float = 0.0
@@ -136,6 +138,7 @@ class ExItTrainer:
         self.config = config
         self.logger = logger
         self.seed = config.seed
+        self.eval_seed = config.seed if config.eval_seed is None else int(config.eval_seed)
         self._tap_backend = config.tap_backend
         self._dagger_states: list = []
         self._dagger_labels: list = []
@@ -299,19 +302,24 @@ class ExItTrainer:
         if cfg.n_workers > 1:
             from multiprocessing import get_context
             args_list = [(self.agent, env.config, env.network, self._tap_backend,
-                          self.seed, i, eval_length) for i in range(n_episodes)]
+                          self.eval_seed, i, eval_length) for i in range(n_episodes)]
             ctx = get_context('spawn')
+            _by_idx: dict[int, tuple[float, list]] = {}
             with ctx.Pool(processes=cfg.n_workers, initializer=_init_worker) as pool:
                 for ep_idx, cost, ep_data in tqdm(
                         pool.imap_unordered(_run_eval_episode, args_list),
                         total=n_episodes, desc="Evaluating", unit="ep"):
                     if persist:
                         self.logger.append_episode(ep_idx, ep_data)
-                    episode_costs.append(cost)
-                    episodes.append(ep_data)
+                    _by_idx[ep_idx] = (cost, ep_data)
+            # CRN-episode order (see Trainer.evaluate): position i == CRN episode i.
+            for _idx in sorted(_by_idx):
+                cost, ep_data = _by_idx[_idx]
+                episode_costs.append(cost)
+                episodes.append(ep_data)
         else:
             for i in tqdm(range(n_episodes), desc="Evaluating", unit="ep"):
-                env.begin_episode("evaluation", i, self.seed)
+                env.begin_episode("evaluation", i, self.eval_seed)
                 state = env.reset()
                 total, ep_data = 0.0, []
                 for t in range(eval_length):

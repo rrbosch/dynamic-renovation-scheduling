@@ -1,0 +1,128 @@
+[
+  {
+    "config": "configs/sf20e1_ppo_surr_s45.json",
+    "run_name": null,
+    "seed": null,
+    "block": "A"
+  },
+  {
+    "config": "configs/sf20e1_ppo_surr_s46.json",
+    "run_name": null,
+    "seed": null,
+    "block": "A"
+  },
+  {
+    "config": "configs/sf20e1_dcl_h5_s43.json",
+    "run_name": null,
+    "seed": null,
+    "block": "A"
+  },
+  {
+    "config": "configs/sf20e1_dcl_h5_s44.json",
+    "run_name": null,
+    "seed": null,
+    "block": "A"
+  },
+  {
+    "config": "configs/sf20e1_dcl_h5_s45.json",
+    "run_name": null,
+    "seed": null,
+    "block": "A"
+  },
+  {
+    "config": "configs/sf20e1_dcl_h5_s46.json",
+    "run_name": null,
+    "seed": null,
+    "block": "A"
+  },
+  {
+    "config": "configs/sf20e1_dqn_look_s43.json",
+    "run_name": null,
+    "seed": null,
+    "block": "A"
+  },
+  {
+    "config": "configs/sf20e1_dqn_look_s44.json",
+    "run_name": null,
+    "seed": null,
+    "block": "A"
+  },
+  {
+    "config": "configs/sf20e1_dqn_look_s45.json",
+    "run_name": null,
+    "seed": null,
+    "block": "A"
+  },
+  {
+    "config": "configs/sf20e1_dqn_look_s46.json",
+    "run_name": null,
+    "seed": null,
+    "block": "A"
+  },
+  {
+    "config": "configs/sf20e1_portfolio_s43.json",
+    "run_name": null,
+    "seed": null,
+    "block": "A"
+  },
+  {
+    "config": "configs/sf20e1_portfolio_s44.json",
+    "run_name": null,
+    "seed": null,
+    "block": "A"
+  },
+  {
+    "config": "configs/sf20e1_seqroll_h20_s43.json",
+    "run_name": null,
+    "seed": null,
+    "block": "A"
+  },
+  {
+    "config": "configs/sf20e1_seqroll_h20_s44.json",
+    "run_name": null,
+    "seed": null,
+    "block": "A"
+  },
+  {
+    "config": "configs/sf20e1_clairvoyant50.json",
+    "run_name": null,
+    "seed": null,
+    "block": "A"
+  },
+  {
+    "config": "configs/sf20e1_seqroll_dclh5_retry.json",
+    "run_name": null,
+    "seed": null,
+    "block": "A"
+  },
+  {
+    "config": "configs/sf20e1_exit_ppo_retry.json",
+    "run_name": null,
+    "seed": null,
+    "block": "A"
+  },
+  {
+    "config": "configs/sf20e1_portfolio_s45.json",
+    "run_name": null,
+    "seed": null,
+    "block": "B"
+  },
+  {
+    "config": "configs/sf20e1_portfolio_s46.json",
+    "run_name": null,
+    "seed": null,
+    "block": "B"
+  },
+  {
+    "config": "configs/sf20e1_seqroll_h20_s45.json",
+    "run_name": null,
+    "seed": null,
+    "block": "B"
+  },
+  {
+    "config": "configs/sf20e1_seqroll_h20_s46.json",
+    "run_name": null,
+    "seed": null,
+    "block": "B"
+  }
+]

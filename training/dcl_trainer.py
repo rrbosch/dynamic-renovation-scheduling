@@ -174,6 +174,9 @@ class DCLConfig:
     time_budget: float = 86400.0
     T_tail: float = 10.0
     seed: int = 0
+    # CRN base seed for the reporting "evaluation" phase; None (legacy) = `seed`.
+    # Exp-1 convention: 42, so different training seeds share eval scenarios.
+    eval_seed: int | None = None
     config_hash: str = ''
     n_workers: int = 1                     # process pool for collection + eval
     tap_backend: str = 'fast'              # for env reconstruction in workers
@@ -192,6 +195,7 @@ class DCLTrainer:
         self.config = config
         self.logger = logger
         self.seed = config.seed
+        self.eval_seed = config.seed if config.eval_seed is None else int(config.eval_seed)
         self.value_fn = self._build_value_fn() if config.rollout_horizon is not None else None
         # On-policy travel surrogate (report §3.4 mechanism 1; wired by
         # build_experiment): the oracle's rollouts evaluate c_travel with this
@@ -244,6 +248,16 @@ class DCLTrainer:
             # refit on the full store — so this round's oracle sees the freshest
             # model. Round 0: not yet fitted → the surrogate serves via its
             # fallback until min_labels is reached.
+            # Fidelity annealing (2026-08-24): decay the exact-promotion
+            # threshold z per round so the oracle transitions F2 -> exact:
+            # z_round = max(promote_min, promote_initial * promote_decay**rnd).
+            _ts = self.travel_surrogate
+            if _ts is not None and getattr(_ts, 'promote_initial', None):
+                _z = max(int(_ts.promote_min),
+                         int(round(_ts.promote_initial * _ts.promote_decay ** rnd)))
+                if _z != _ts.promote_after:
+                    print(f"[fidelity-anneal] round {rnd}: promote_after -> {_z}")
+                _ts.promote_after = _z
             if self.surrogate_schedule is not None:
                 self.surrogate_schedule.run_now()
 
@@ -473,10 +487,11 @@ class DCLTrainer:
             from training.trainer import _run_eval_episode
             args_list = [
                 (agent, env.config, env.network, self._tap_backend,
-                 self.seed, completed + i, eval_length)
+                 self.eval_seed, completed + i, eval_length)
                 for i in range(remaining)
             ]
             ctx = get_context('spawn')
+            _by_idx: dict[int, tuple[float, list]] = {}
             with ctx.Pool(processes=self.config.n_workers, initializer=_init_worker) as pool:
                 for ep_idx, cost, ep_data in tqdm(
                     pool.imap_unordered(_run_eval_episode, args_list),
@@ -485,12 +500,16 @@ class DCLTrainer:
                     if persist:
                         self.logger.append_episode(ep_idx, ep_data)
                         self.logger.append_agent_metrics(ep_idx, ep_data)
-                    episode_costs.append(cost)
-                    episodes.append(ep_data)
+                    _by_idx[ep_idx] = (cost, ep_data)
+            # CRN-episode order (see Trainer.evaluate): position i == CRN episode i.
+            for _idx in sorted(_by_idx):
+                cost, ep_data = _by_idx[_idx]
+                episode_costs.append(cost)
+                episodes.append(ep_data)
         else:
             for i in tqdm(range(remaining), desc="Evaluating", unit="ep"):
                 ep_idx = completed + i
-                env.begin_episode("evaluation", ep_idx, self.seed)   # shared CRN across agents
+                env.begin_episode("evaluation", ep_idx, self.eval_seed)   # shared CRN across agents
                 state = env.reset()
                 total_cost = 0.0
                 ep_data = []

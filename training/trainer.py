@@ -360,6 +360,11 @@ class TrainingConfig:
     # swings 4.5–6.9G between consecutive refits; §9e curve addenda).
     gated_updates: bool = False
     gate_episodes: int = 16                      # paired-CRN block size per gate check
+    # CRN base seed for the reporting "evaluation" phase. None (legacy) = the run's own
+    # seed, which makes eval scenarios depend on the training seed. Set explicitly
+    # (Exp-1 convention: 42) so runs with different training seeds are evaluated on
+    # IDENTICAL scenarios — required for paired cross-seed/cross-method comparisons.
+    eval_seed: int | None = None
 
 
 class Trainer:
@@ -378,6 +383,8 @@ class Trainer:
         self.config = config
         self.logger = logger
         self.seed = seed
+        # Reporting-eval CRN seed: decoupled from the training seed when configured.
+        self.eval_seed = seed if config.eval_seed is None else int(config.eval_seed)
         self._tap_backend = tap_backend
         self.buffer = ReplayBuffer(
             capacity=config.buffer_capacity,
@@ -1193,13 +1200,14 @@ class Trainer:
         if self.config.n_workers > 1:
             from multiprocessing import get_context
             # Shared-CRN evaluation: each episode env is keyed on
-            # ("evaluation", self.seed, episode_idx) inside the worker.
+            # ("evaluation", self.eval_seed, episode_idx) inside the worker.
             args_list = [
                 (agent, env.config, env.network, self._tap_backend,
-                 self.seed, completed + i, eval_length)
+                 self.eval_seed, completed + i, eval_length)
                 for i in range(remaining)
             ]
             ctx = get_context('spawn')
+            _by_idx: dict[int, tuple[float, list]] = {}
             with ctx.Pool(processes=self.config.n_workers, initializer=_init_worker) as pool:
                 for ep_idx, cost, ep_data in tqdm(
                     pool.imap_unordered(_run_eval_episode, args_list),
@@ -1208,8 +1216,15 @@ class Trainer:
                     if save_episodes:
                         self.logger.append_episode(ep_idx, ep_data)
                         self.logger.append_agent_metrics(ep_idx, ep_data)
-                    episode_costs.append(cost)
-                    episodes.append(ep_data)
+                    _by_idx[ep_idx] = (cost, ep_data)
+            # Return in CRN-episode order (imap_unordered yields completion order):
+            # downstream per-episode artifacts (eval_summary.csv, action traces) index
+            # by list position, and paired cross-run comparisons depend on position i
+            # meaning CRN episode i.
+            for _idx in sorted(_by_idx):
+                cost, ep_data = _by_idx[_idx]
+                episode_costs.append(cost)
+                episodes.append(ep_data)
         else:
             # Pause surrogate demand tracking during evaluation: eval queries
             # never count as demand nor trigger exact promotions (evaluation is
@@ -1219,11 +1234,11 @@ class Trainer:
             with pause_tracking(getattr(agent, 'search_travel_model', None)):
                 for i in tqdm(range(remaining), desc="Evaluating", unit="ep"):
                     ep_idx = completed + i
-                    env.begin_episode("evaluation", ep_idx)
+                    env.begin_episode("evaluation", ep_idx, self.eval_seed)
                     state = env.reset()
                     # Anticipative baselines pre-solve the episode here (no-op
-                    # otherwise). self.seed == env._base_seed used by begin_episode.
-                    agent.on_episode_start("evaluation", ep_idx, self.seed, env, eval_length)
+                    # otherwise). Keyed identically to begin_episode above.
+                    agent.on_episode_start("evaluation", ep_idx, self.eval_seed, env, eval_length)
                     total_cost = 0.0
                     gamma = env.config.gamma
                     ep_data = []

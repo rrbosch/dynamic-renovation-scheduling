@@ -324,3 +324,48 @@ class RunLogger:
                                      'realized_return': G_t,
                                      'realized_future': realized_future,
                                      'residual': realized_future - vp})
+
+
+def write_episode_csv(path, episodes) -> None:
+    """Write evaluate()'s episode step-dicts to a standalone eval_episodes.csv.
+
+    Same schema as RunLogger.append_episode (episode, t, cost components, full
+    per-asset state trace, per-asset actions) — keep the two in sync. Used by
+    the post-mortem evaluator so snapshot-eval'd runs carry the per-asset
+    action traces the paper's figure pipeline needs (Exp-1 logging requirement).
+    ``episodes`` is a list (index = CRN episode idx) of lists of step dicts.
+    """
+    episodes = [ep for ep in episodes if ep]
+    if not episodes:
+        return
+    state = episodes[0][0]['state']
+    n = len(state.d)
+    n_actions = len(episodes[0][0]['action'])
+    fieldnames = (
+        ['episode', 't', 'cost', 'c_travel', 'c_maint', 'c_risk']
+        + [f'd_{i}' for i in range(n)]
+        + [f'h_{i}' for i in range(n)]
+        + [f'ell_{i}' for i in range(n)]
+        + [f'r_{i}' for i in range(n)]
+        + [f'n_fail_{i}' for i in range(n)]
+        + [f'a_{i}' for i in range(n_actions)]
+    )
+    with open(path, 'w', newline='') as f:
+        writer = csv.DictWriter(f, fieldnames=fieldnames)
+        writer.writeheader()
+        for ep_idx, ep_data in enumerate(episodes):
+            for step in ep_data:
+                s = step['state']
+                row = {
+                    'episode': ep_idx, 't': step['t'], 'cost': step['cost'],
+                    'c_travel': step.get('c_travel', 0.0),
+                    'c_maint':  step.get('c_maint',  0.0),
+                    'c_risk':   step.get('c_risk',   0.0),
+                }
+                for i, v in enumerate(s.d):      row[f'd_{i}']      = v
+                for i, v in enumerate(s.h):      row[f'h_{i}']      = v
+                for i, v in enumerate(s.ell):    row[f'ell_{i}']    = v
+                for i, v in enumerate(s.r):      row[f'r_{i}']      = v
+                for i, v in enumerate(s.n_fail): row[f'n_fail_{i}'] = v
+                for i, v in enumerate(step['action']): row[f'a_{i}'] = v
+                writer.writerow(row)

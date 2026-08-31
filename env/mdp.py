@@ -6,7 +6,8 @@ from dataclasses import dataclass, field
 from typing import Callable, Optional
 
 from env.network import NetworkData
-from env.degradation import gamma_step, wiener_step
+from env.degradation import (gamma_step, markov_degrade_step,
+                             markov_renovation_step, wiener_step)
 from env.noise import keyed_philox
 from env.tap import TAPSolver
 from env.travel_model import closure_config
@@ -53,6 +54,12 @@ class EnvConfig:
     T: int = 120
     dt: float = 0.5
     d_fail: float = 1.0
+    # Transition dynamics: 'gamma_wiener' (default: Gamma degradation + Wiener
+    # renovation progress) or 'markov' (advance-one-state deterioration chain +
+    # geometric renovation completion, matched to the same expected lifespans /
+    # durations — see env/degradation.py). Instance-level key `dynamics`.
+    dynamics: str = 'gamma_wiener'
+    markov_n_states: int = 10
     eta_ren: float = 0.05
     eta_load: float = 0.50
     restrict_degrad_multiplier: float = 0.5   # degradation rate multiplier reduction under restriction
@@ -388,10 +395,20 @@ class InfraEnv:
         cfg = self.config
         u, eps = noise
 
-        d_new = gamma_step(s_post.d, cfg.alpha0, cfg.beta, s_post.ell, cfg.dt, u,
-                           restrict_degrad_multiplier=cfg.restrict_degrad_multiplier)
+        if cfg.dynamics == 'gamma_wiener':
+            d_new = gamma_step(s_post.d, cfg.alpha0, cfg.beta, s_post.ell, cfg.dt, u,
+                               restrict_degrad_multiplier=cfg.restrict_degrad_multiplier)
+            h_new = wiener_step(s_post.h, cfg.mu_h, cfg.sigma_h, cfg.dt, eps)
+        elif cfg.dynamics == 'markov':
+            d_new = markov_degrade_step(s_post.d, cfg.alpha0, cfg.beta, s_post.ell,
+                                        cfg.dt, u,
+                                        restrict_degrad_multiplier=cfg.restrict_degrad_multiplier,
+                                        n_states=cfg.markov_n_states)
+            h_new = markov_renovation_step(s_post.h, cfg.mu_h, cfg.dt, eps)
+        else:
+            raise ValueError(f"unknown dynamics {cfg.dynamics!r} "
+                             f"(expected 'gamma_wiener' | 'markov')")
         d_new = np.where(s_post.h > 0, s_post.d, d_new)
-        h_new = wiener_step(s_post.h, cfg.mu_h, cfg.sigma_h, cfg.dt, eps)
 
         ell_new = s_post.ell.copy()
         r_new = s_post.r.copy()

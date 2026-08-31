@@ -1,0 +1,63 @@
+{
+  "network": "anaheim",
+  "tap_backend": "fast",
+  "seed": 42,
+  "run_name": "exp2b/ana20_ppo_surr",
+  "instance": "instances/instance_ana20.json",
+  "training": {
+    "time_budget": 172800,
+    "n_episodes": 1000000,
+    "eval_interval": 1000,
+    "n_eval_episodes": 50,
+    "n_workers": 16,
+    "curriculum_phase0_episodes": 500,
+    "curriculum_phase0_mode": "bc",
+    "curriculum_phase1_plateau_window": 5,
+    "curriculum_phase1_plateau_tol": 0.01,
+    "curriculum_reset_critic": false,
+    "curriculum_additive_travel": true,
+    "curriculum_phase_budget_frac": 0.5,
+    "curriculum_phase1_max_episodes": 0,
+    "curriculum_heuristic": {
+      "agent_type": "valuedensity",
+      "extra": {
+        "max_concurrent": 3,
+        "risk_weight": 1.1521403872379192,
+        "degrad_weight": 1.765783313186507,
+        "threshold": 0.8142209735061203
+      }
+    },
+    "update_interval": 16,
+    "travel_surrogate": {
+      "enabled": true,
+      "min_labels": 100,
+      "refit_every": 100,
+      "label_every_episodes": 10,
+      "label_top_y": 5,
+      "promote_after": 0,
+      "fallback": "additive",
+      "feature_set": "engineered",
+      "target_transform": "symlog"
+    },
+    "eval_seed": 42
+  },
+  "agent": {
+    "agent_type": "ppo",
+    "extra": {
+      "hidden_dims": [
+        64,
+        64
+      ],
+      "ppo_kwargs": {
+        "actor_lr": 0.0003,
+        "critic_lr": 0.001,
+        "clip_eps": 0.2,
+        "entropy_coef": 0.02,
+        "value_coef": 0.5,
+        "gae_lambda": 0.95,
+        "ppo_epochs": 4,
+        "mini_batch_size": 64
+      }
+    }
+  }
+}

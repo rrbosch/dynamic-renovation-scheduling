@@ -67,3 +67,4 @@ wandb/
 *.toc
 *.fls
 *.fdb_latexmk
+_synergy_cache/

@@ -10,6 +10,7 @@ import time
 from typing import Callable
 
 import numpy as np
+from pathlib import Path
 from tqdm import tqdm
 
 from env.mdp import InfraEnv
@@ -347,10 +348,23 @@ class OptunaHeuristicTrainer:
         tail_epochs = int(self.T_tail / env.config.dt)
         eval_length = env.config.T + tail_epochs
 
-        # Resume: detect already-completed episodes on disk
+        # Resume: detect already-completed episodes on disk.
+        # Staleness guard (2026-08-21): a held-out CSV OLDER than best_params.json
+        # belongs to a previous tuning run in a reused run dir (the exp2 re-tune
+        # resumed such CSVs as "complete" and never evaluated the new params).
+        # A CSV newer than best_params is a genuine mid-eval resume (walltime
+        # kill) and is kept.
         completed = 0
         prior_costs: list[float] = []
         if resume and save_episodes:
+            import os, time
+            run_dir = Path(self.logger.run_dir)
+            csv_p, bp_p = run_dir / 'eval_episodes.csv', run_dir / 'best_params.json'
+            if csv_p.exists() and bp_p.exists() and os.path.getmtime(csv_p) < os.path.getmtime(bp_p):
+                stale = run_dir / f"eval_episodes_stale_{time.strftime('%Y%m%d-%H%M%S')}.csv"
+                csv_p.rename(stale)
+                print(f"held-out CSV predates best_params.json — stale (renamed to "
+                      f"{stale.name}); evaluating the current params from scratch")
             completed = self.logger.count_completed_eval_episodes()
             if completed > 0:
                 print(f"Resuming evaluation: {completed}/{n_episodes} episodes already done")
@@ -370,6 +384,16 @@ class OptunaHeuristicTrainer:
 
         episode_costs = []
         episodes = []
+
+        # The tuning trials may run the TAP at a loosened tolerance
+        # (training.tap_rel_gap — parameter RANKING tolerates it). The held-out
+        # evaluation is the paper-facing number and always runs at the
+        # reference tolerance; set_rel_gap also clears the memo cache so no
+        # loose-tolerance flows can be served here.
+        tap = getattr(env, 'tap_fn', None)
+        if tap is not None and hasattr(tap, 'set_rel_gap') and tap.rel_gap_tol > 1e-3:
+            print(f"held-out eval: restoring TAP rel_gap {tap.rel_gap_tol} -> 1e-3")
+            tap.set_rel_gap(1e-3)
 
         for i in tqdm(range(remaining), desc="Evaluating", unit="ep"):
             ep_idx = completed + i

@@ -86,6 +86,10 @@ class PPOConfig:
     n_eval_episodes: int = 10
     time_budget: float = 3600.0
     T_tail: float = 10.0          # eval tail horizon in years (epochs = T_tail/dt); matches Trainer
+    # CRN base seed for the full-env "evaluation" phase; None (legacy) = the env's own
+    # construction seed. Exp-1 convention: 42, so runs with different training seeds
+    # share eval scenarios. The internal "curriculum_eval" diagnostic is unaffected.
+    eval_seed: int | None = None
     # Episodes collected per PPO update (Phases 1 & 2). With update_interval
     # k > 1 the k episodes are collected under FROZEN policy weights and merged
     # into ONE update_ppo batch (RolloutBuffer.merge) — standard PPO batching.
@@ -495,7 +499,11 @@ class PPOTrainer:
         with pause_tracking(self.travel_surrogate):
             for i in tqdm(range(remaining), desc="Evaluating", unit="ep"):
                 ep_idx = completed + i
-                env.begin_episode(eval_phase, ep_idx)
+                # Reporting eval: decouple scenarios from the training seed when
+                # eval_seed is configured; the curriculum diagnostic keeps the
+                # env default (base_seed=None).
+                env.begin_episode(eval_phase, ep_idx,
+                                  self.config.eval_seed if is_full_env else None)
                 state = env.reset()
                 total_cost = 0.0
                 ep_data = []

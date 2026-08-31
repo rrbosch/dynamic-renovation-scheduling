@@ -1,0 +1,548 @@
+[
+  {
+    "config": "configs/exp2_sf20_noisy_optuna_valuedensity.json",
+    "run_name": null,
+    "seed": null,
+    "block": "T"
+  },
+  {
+    "config": "configs/exp2_sf38_full_optuna_valuedensity.json",
+    "run_name": null,
+    "seed": null,
+    "block": "T"
+  },
+  {
+    "config": "configs/exp2_ana20_optuna_valuedensity.json",
+    "run_name": null,
+    "seed": null,
+    "block": "T"
+  },
+  {
+    "config": "configs/exp2_ana40_corridor_optuna_valuedensity.json",
+    "run_name": null,
+    "seed": null,
+    "block": "T"
+  },
+  {
+    "config": "configs/exp2_ana40_dispersed_optuna_valuedensity.json",
+    "run_name": null,
+    "seed": null,
+    "block": "T"
+  },
+  {
+    "config": "configs/exp2_ana80_optuna_valuedensity.json",
+    "run_name": null,
+    "seed": null,
+    "block": "T"
+  },
+  {
+    "config": "configs/exp2_ana150_optuna_valuedensity.json",
+    "run_name": null,
+    "seed": null,
+    "block": "T"
+  },
+  {
+    "config": "configs/exp2_sf20_noisy_ppo_surr.json",
+    "run_name": null,
+    "seed": null,
+    "block": "B"
+  },
+  {
+    "config": "configs/exp2_sf20_noisy_ppo_nosurr.json",
+    "run_name": null,
+    "seed": null,
+    "block": "B"
+  },
+  {
+    "config": "configs/exp2_sf20_noisy_dcl_h3.json",
+    "run_name": null,
+    "seed": null,
+    "block": "B"
+  },
+  {
+    "config": "configs/exp2_sf20_noisy_dcl_h5.json",
+    "run_name": null,
+    "seed": null,
+    "block": "B"
+  },
+  {
+    "config": "configs/exp2_sf20_noisy_dcl_h10.json",
+    "run_name": null,
+    "seed": null,
+    "block": "B"
+  },
+  {
+    "config": "configs/exp2_sf20_noisy_dcl_h20.json",
+    "run_name": null,
+    "seed": null,
+    "block": "B"
+  },
+  {
+    "config": "configs/exp2_sf20_noisy_dqn_look.json",
+    "run_name": null,
+    "seed": null,
+    "block": "B"
+  },
+  {
+    "config": "configs/exp2_sf20_noisy_dqn_nosurr.json",
+    "run_name": null,
+    "seed": null,
+    "block": "B"
+  },
+  {
+    "config": "configs/exp2_sf20_noisy_dcl_h5_surr_anneal.json",
+    "run_name": null,
+    "seed": null,
+    "block": "B"
+  },
+  {
+    "config": "configs/exp2_sf20_noisy_dcl_h10_surr_anneal.json",
+    "run_name": null,
+    "seed": null,
+    "block": "B"
+  },
+  {
+    "config": "configs/exp2_sf38_full_ppo_surr.json",
+    "run_name": null,
+    "seed": null,
+    "block": "B"
+  },
+  {
+    "config": "configs/exp2_sf38_full_ppo_nosurr.json",
+    "run_name": null,
+    "seed": null,
+    "block": "B"
+  },
+  {
+    "config": "configs/exp2_sf38_full_dcl_h3.json",
+    "run_name": null,
+    "seed": null,
+    "block": "B"
+  },
+  {
+    "config": "configs/exp2_sf38_full_dcl_h5.json",
+    "run_name": null,
+    "seed": null,
+    "block": "B"
+  },
+  {
+    "config": "configs/exp2_sf38_full_dcl_h10.json",
+    "run_name": null,
+    "seed": null,
+    "block": "B"
+  },
+  {
+    "config": "configs/exp2_sf38_full_dcl_h20.json",
+    "run_name": null,
+    "seed": null,
+    "block": "B"
+  },
+  {
+    "config": "configs/exp2_sf38_full_dqn_look.json",
+    "run_name": null,
+    "seed": null,
+    "block": "B"
+  },
+  {
+    "config": "configs/exp2_sf38_full_dqn_nosurr.json",
+    "run_name": null,
+    "seed": null,
+    "block": "B"
+  },
+  {
+    "config": "configs/exp2_sf38_full_dcl_h5_surr_anneal.json",
+    "run_name": null,
+    "seed": null,
+    "block": "B"
+  },
+  {
+    "config": "configs/exp2_sf38_full_dcl_h10_surr_anneal.json",
+    "run_name": null,
+    "seed": null,
+    "block": "B"
+  },
+  {
+    "config": "configs/exp2_ana20_ppo_surr.json",
+    "run_name": null,
+    "seed": null,
+    "block": "B"
+  },
+  {
+    "config": "configs/exp2_ana20_ppo_nosurr.json",
+    "run_name": null,
+    "seed": null,
+    "block": "B"
+  },
+  {
+    "config": "configs/exp2_ana20_dcl_h3.json",
+    "run_name": null,
+    "seed": null,
+    "block": "B"
+  },
+  {
+    "config": "configs/exp2_ana20_dcl_h5.json",
+    "run_name": null,
+    "seed": null,
+    "block": "B"
+  },
+  {
+    "config": "configs/exp2_ana20_dcl_h10.json",
+    "run_name": null,
+    "seed": null,
+    "block": "B"
+  },
+  {
+    "config": "configs/exp2_ana20_dcl_h20.json",
+    "run_name": null,
+    "seed": null,
+    "block": "B"
+  },
+  {
+    "config": "configs/exp2_ana20_dqn_look.json",
+    "run_name": null,
+    "seed": null,
+    "block": "B"
+  },
+  {
+    "config": "configs/exp2_ana20_dqn_nosurr.json",
+    "run_name": null,
+    "seed": null,
+    "block": "B"
+  },
+  {
+    "config": "configs/exp2_ana20_dcl_h5_surr_anneal.json",
+    "run_name": null,
+    "seed": null,
+    "block": "B"
+  },
+  {
+    "config": "configs/exp2_ana20_dcl_h10_surr_anneal.json",
+    "run_name": null,
+    "seed": null,
+    "block": "B"
+  },
+  {
+    "config": "configs/exp2_ana40_corridor_ppo_surr.json",
+    "run_name": null,
+    "seed": null,
+    "block": "B"
+  },
+  {
+    "config": "configs/exp2_ana40_corridor_ppo_nosurr.json",
+    "run_name": null,
+    "seed": null,
+    "block": "B"
+  },
+  {
+    "config": "configs/exp2_ana40_corridor_dcl_h3.json",
+    "run_name": null,
+    "seed": null,
+    "block": "B"
+  },
+  {
+    "config": "configs/exp2_ana40_corridor_dcl_h5.json",
+    "run_name": null,
+    "seed": null,
+    "block": "B"
+  },
+  {
+    "config": "configs/exp2_ana40_corridor_dcl_h10.json",
+    "run_name": null,
+    "seed": null,
+    "block": "B"
+  },
+  {
+    "config": "configs/exp2_ana40_corridor_dcl_h20.json",
+    "run_name": null,
+    "seed": null,
+    "block": "B"
+  },
+  {
+    "config": "configs/exp2_ana40_corridor_dqn_look.json",
+    "run_name": null,
+    "seed": null,
+    "block": "B"
+  },
+  {
+    "config": "configs/exp2_ana40_corridor_dqn_nosurr.json",
+    "run_name": null,
+    "seed": null,
+    "block": "B"
+  },
+  {
+    "config": "configs/exp2_ana40_corridor_dcl_h5_surr_anneal.json",
+    "run_name": null,
+    "seed": null,
+    "block": "B"
+  },
+  {
+    "config": "configs/exp2_ana40_corridor_dcl_h10_surr_anneal.json",
+    "run_name": null,
+    "seed": null,
+    "block": "B"
+  },
+  {
+    "config": "configs/exp2_ana40_dispersed_ppo_surr.json",
+    "run_name": null,
+    "seed": null,
+    "block": "B"
+  },
+  {
+    "config": "configs/exp2_ana40_dispersed_ppo_nosurr.json",
+    "run_name": null,
+    "seed": null,
+    "block": "B"
+  },
+  {
+    "config": "configs/exp2_ana40_dispersed_dcl_h3.json",
+    "run_name": null,
+    "seed": null,
+    "block": "B"
+  },
+  {
+    "config": "configs/exp2_ana40_dispersed_dcl_h5.json",
+    "run_name": null,
+    "seed": null,
+    "block": "B"
+  },
+  {
+    "config": "configs/exp2_ana40_dispersed_dcl_h10.json",
+    "run_name": null,
+    "seed": null,
+    "block": "B"
+  },
+  {
+    "config": "configs/exp2_ana40_dispersed_dcl_h20.json",
+    "run_name": null,
+    "seed": null,
+    "block": "B"
+  },
+  {
+    "config": "configs/exp2_ana40_dispersed_dqn_look.json",
+    "run_name": null,
+    "seed": null,
+    "block": "B"
+  },
+  {
+    "config": "configs/exp2_ana40_dispersed_dqn_nosurr.json",
+    "run_name": null,
+    "seed": null,
+    "block": "B"
+  },
+  {
+    "config": "configs/exp2_ana40_dispersed_dcl_h5_surr_anneal.json",
+    "run_name": null,
+    "seed": null,
+    "block": "B"
+  },
+  {
+    "config": "configs/exp2_ana40_dispersed_dcl_h10_surr_anneal.json",
+    "run_name": null,
+    "seed": null,
+    "block": "B"
+  },
+  {
+    "config": "configs/exp2_ana80_ppo_surr.json",
+    "run_name": null,
+    "seed": null,
+    "block": "B"
+  },
+  {
+    "config": "configs/exp2_ana80_ppo_nosurr.json",
+    "run_name": null,
+    "seed": null,
+    "block": "B"
+  },
+  {
+    "config": "configs/exp2_ana80_dcl_h3.json",
+    "run_name": null,
+    "seed": null,
+    "block": "B"
+  },
+  {
+    "config": "configs/exp2_ana80_dcl_h5.json",
+    "run_name": null,
+    "seed": null,
+    "block": "B"
+  },
+  {
+    "config": "configs/exp2_ana80_dcl_h10.json",
+    "run_name": null,
+    "seed": null,
+    "block": "B"
+  },
+  {
+    "config": "configs/exp2_ana80_dcl_h20.json",
+    "run_name": null,
+    "seed": null,
+    "block": "B"
+  },
+  {
+    "config": "configs/exp2_ana80_dqn_look.json",
+    "run_name": null,
+    "seed": null,
+    "block": "B"
+  },
+  {
+    "config": "configs/exp2_ana80_dqn_nosurr.json",
+    "run_name": null,
+    "seed": null,
+    "block": "B"
+  },
+  {
+    "config": "configs/exp2_ana80_dcl_h5_surr_anneal.json",
+    "run_name": null,
+    "seed": null,
+    "block": "B"
+  },
+  {
+    "config": "configs/exp2_ana80_dcl_h10_surr_anneal.json",
+    "run_name": null,
+    "seed": null,
+    "block": "B"
+  },
+  {
+    "config": "configs/exp2_ana150_ppo_surr.json",
+    "run_name": null,
+    "seed": null,
+    "block": "B"
+  },
+  {
+    "config": "configs/exp2_ana150_ppo_nosurr.json",
+    "run_name": null,
+    "seed": null,
+    "block": "B"
+  },
+  {
+    "config": "configs/exp2_ana150_dcl_h3.json",
+    "run_name": null,
+    "seed": null,
+    "block": "B"
+  },
+  {
+    "config": "configs/exp2_ana150_dcl_h5.json",
+    "run_name": null,
+    "seed": null,
+    "block": "B"
+  },
+  {
+    "config": "configs/exp2_ana150_dcl_h10.json",
+    "run_name": null,
+    "seed": null,
+    "block": "B"
+  },
+  {
+    "config": "configs/exp2_ana150_dcl_h20.json",
+    "run_name": null,
+    "seed": null,
+    "block": "B"
+  },
+  {
+    "config": "configs/exp2_ana150_dqn_look.json",
+    "run_name": null,
+    "seed": null,
+    "block": "B"
+  },
+  {
+    "config": "configs/exp2_ana150_dqn_nosurr.json",
+    "run_name": null,
+    "seed": null,
+    "block": "B"
+  },
+  {
+    "config": "configs/exp2_ana150_dcl_h5_surr_anneal.json",
+    "run_name": null,
+    "seed": null,
+    "block": "B"
+  },
+  {
+    "config": "configs/exp2_ana150_dcl_h10_surr_anneal.json",
+    "run_name": null,
+    "seed": null,
+    "block": "B"
+  },
+  {
+    "config": "configs/exp2_sf20_noisy_portfolio.json",
+    "run_name": null,
+    "seed": null,
+    "block": "C"
+  },
+  {
+    "config": "configs/exp2_sf20_noisy_seqroll_h20.json",
+    "run_name": null,
+    "seed": null,
+    "block": "C"
+  },
+  {
+    "config": "configs/exp2_sf38_full_portfolio.json",
+    "run_name": null,
+    "seed": null,
+    "block": "C"
+  },
+  {
+    "config": "configs/exp2_sf38_full_seqroll_h20.json",
+    "run_name": null,
+    "seed": null,
+    "block": "C"
+  },
+  {
+    "config": "configs/exp2_ana20_portfolio.json",
+    "run_name": null,
+    "seed": null,
+    "block": "C"
+  },
+  {
+    "config": "configs/exp2_ana20_seqroll_h20.json",
+    "run_name": null,
+    "seed": null,
+    "block": "C"
+  },
+  {
+    "config": "configs/exp2_ana40_corridor_portfolio.json",
+    "run_name": null,
+    "seed": null,
+    "block": "C"
+  },
+  {
+    "config": "configs/exp2_ana40_corridor_seqroll_h20.json",
+    "run_name": null,
+    "seed": null,
+    "block": "C"
+  },
+  {
+    "config": "configs/exp2_ana40_dispersed_portfolio.json",
+    "run_name": null,
+    "seed": null,
+    "block": "C"
+  },
+  {
+    "config": "configs/exp2_ana40_dispersed_seqroll_h20.json",
+    "run_name": null,
+    "seed": null,
+    "block": "C"
+  },
+  {
+    "config": "configs/exp2_ana80_portfolio.json",
+    "run_name": null,
+    "seed": null,
+    "block": "C"
+  },
+  {
+    "config": "configs/exp2_ana80_seqroll_h20.json",
+    "run_name": null,
+    "seed": null,
+    "block": "C"
+  },
+  {
+    "config": "configs/exp2_ana150_portfolio.json",
+    "run_name": null,
+    "seed": null,
+    "block": "C"
+  },
+  {
+    "config": "configs/exp2_ana150_seqroll_h20.json",
+    "run_name": null,
+    "seed": null,
+    "block": "C"
+  }
+]

@@ -1,0 +1,56 @@
+{
+  "network": "sioux_falls",
+  "tap_backend": "fast",
+  "seed": 42,
+  "run_name": "exp2b/sf38_full_dcl_h10_surr_anneal",
+  "instance": "instances/instance_sf38_full.json",
+  "training": {
+    "eval_interval": 1,
+    "n_eval_episodes": 50,
+    "time_budget": 172800,
+    "n_workers": 16,
+    "defer_eval": true,
+    "snapshot_interval_seconds": 3600,
+    "eval_seed": 42,
+    "n_episodes": 1000000,
+    "travel_surrogate": {
+      "enabled": true,
+      "min_labels": 100,
+      "refit_every": 100,
+      "label_every_episodes": 10,
+      "label_top_y": 5,
+      "fallback": "additive",
+      "feature_set": "engineered",
+      "target_transform": "symlog",
+      "promote_initial": 100,
+      "promote_decay": 0.5,
+      "promote_min": 1
+    }
+  },
+  "agent": {
+    "agent_type": "dcl",
+    "extra": {
+      "class_weight": "balanced_sqrt",
+      "action_search": "sequential",
+      "policy_type": "xgboost",
+      "n_rounds": 100,
+      "samples_per_round": 5000,
+      "collect_steps": 0,
+      "rollout_horizon": 10,
+      "n_rollouts": 40,
+      "rollout_selection": "fixed",
+      "action_threshold": 0.5,
+      "initial_action": "policy",
+      "use_global_context": true,
+      "heuristic_policy": {
+        "agent_type": "valuedensity",
+        "extra": {
+          "max_concurrent": 3,
+          "risk_weight": 1.3714960573698791,
+          "degrad_weight": 1.1662885615118013,
+          "threshold": 0.779630088003176
+        }
+      }
+    }
+  }
+}

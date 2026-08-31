@@ -141,6 +141,10 @@ def build_experiment(config: ExperimentConfig):
     if config.network == 'sioux_falls':
         network = load_sioux_falls(
             n_assets=inst['n_assets'], asset_links=inst.get('asset_links'))
+    elif config.network == 'anaheim':
+        from env.network import load_anaheim
+        network = load_anaheim(
+            n_assets=inst['n_assets'], asset_links=inst.get('asset_links'))
     elif config.network == 'amsterdam':
         network = load_amsterdam()
     else:
@@ -165,6 +169,9 @@ def build_experiment(config: ExperimentConfig):
         eta_ren=inst['eta_ren'],
         eta_load=inst['eta_load'],
         restrict_degrad_multiplier=float(inst.get('restrict_degrad_multiplier', 0.5)),
+        # Instance-level transition dynamics: 'gamma_wiener' (default) | 'markov'.
+        dynamics=str(inst.get('dynamics', 'gamma_wiener')),
+        markov_n_states=int(inst.get('markov_n_states', 10)),
         mu_h=_arr(inst['mu_h'], n_assets),
         sigma_h=_arr(inst['sigma_h'], n_assets),
         delta_repair=inst['delta_repair'],
@@ -186,7 +193,9 @@ def build_experiment(config: ExperimentConfig):
         from env.surrogate import SurrogateTAP
         tap = SurrogateTAP(network)
     else:
-        tap = make_tap(network, backend=config.tap_backend)
+        tap = make_tap(network, backend=config.tap_backend,
+                       rel_gap_tol=config.training.get('tap_rel_gap'),
+                       cache_size=config.training.get('tap_cache_size'))
 
     # 5. Environment
     env = InfraEnv(network, tap, env_config, rng_seed=config.seed)
@@ -226,7 +235,8 @@ def build_experiment(config: ExperimentConfig):
         _TS_KEYS = {'enabled', 'feature_set', 'target_transform', 'min_labels',
                     'refit_every', 'refit_growth', 'promote_after',
                     'label_every_episodes', 'label_top_y', 'fallback',
-                    'use_in_search', 'xgb_params', 'max_tracked_requests'}
+                    'use_in_search', 'xgb_params', 'max_tracked_requests',
+                    'promote_initial', 'promote_decay', 'promote_min'}
         _unknown = set(_ts_cfg) - _TS_KEYS
         if _unknown:
             raise ValueError(
@@ -266,6 +276,15 @@ def build_experiment(config: ExperimentConfig):
             seed=config.seed,
             xgb_params=_ts_cfg.get('xgb_params'),
         )
+        # Fidelity annealing (DCL rounds; 2026-08-24): when promote_initial is
+        # set, DCLTrainer decays the exact-promotion threshold per round,
+        # z_round = max(promote_min, promote_initial * promote_decay**round) —
+        # round 0 ~ pure F2 oracle, late rounds exact on every recurring
+        # closure config. Inert for non-DCL trainers and when unset.
+        travel_surrogate.promote_initial = (int(_ts_cfg['promote_initial'])
+                                            if _ts_cfg.get('promote_initial') is not None else None)
+        travel_surrogate.promote_decay = float(_ts_cfg.get('promote_decay', 0.5))
+        travel_surrogate.promote_min = int(_ts_cfg.get('promote_min', 1))
         _eye = np.eye(env_config.n_assets, dtype=np.uint8)
         for _i in range(env_config.n_assets):
             travel_surrogate.add_label(2 * _eye[_i], _exact_travel.evh_from_config(2 * _eye[_i]))
@@ -342,6 +361,7 @@ def build_experiment(config: ExperimentConfig):
         hbase_episodes=int(tc_dict.get('hbase_episodes', 20)),
         gated_updates=bool(tc_dict.get('gated_updates', False)),
         gate_episodes=int(tc_dict.get('gate_episodes', 16)),
+        eval_seed=(int(tc_dict['eval_seed']) if tc_dict.get('eval_seed') is not None else None),
     )
 
     # 8. Logger
@@ -541,6 +561,7 @@ def build_experiment(config: ExperimentConfig):
             # parallel batch when n_workers > 1.
             update_interval=int(tc_dict.get('update_interval', 1)),
             n_workers=_n_workers,
+            eval_seed=(int(tc_dict['eval_seed']) if tc_dict.get('eval_seed') is not None else None),
         )
 
         # Naive-additive curriculum travel (item 4): default on. The curriculum env keeps
@@ -619,6 +640,7 @@ def build_experiment(config: ExperimentConfig):
             time_budget=float(tc_dict.get('time_budget', 86400.0)),
             T_tail=_T_tail,
             seed=config.seed,
+            eval_seed=(int(tc_dict['eval_seed']) if tc_dict.get('eval_seed') is not None else None),
             config_hash=_config_hash,
             n_workers=_n_workers,
             snapshot_interval_seconds=float(tc_dict.get('snapshot_interval_seconds', 0.0)),
@@ -654,6 +676,7 @@ def build_experiment(config: ExperimentConfig):
             time_budget=float(tc_dict.get('time_budget', 86400.0)),
             T_tail=_T_tail,
             seed=config.seed,
+            eval_seed=(int(tc_dict['eval_seed']) if tc_dict.get('eval_seed') is not None else None),
             config_hash=_config_hash,
             n_workers=int(tc_dict.get('n_workers', 1)),
             tap_backend=config.tap_backend,

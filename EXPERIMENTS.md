@@ -52,7 +52,7 @@ single-change ablations on top. All numbers are 50 shared-CRN episodes, paired a
 | Run 4 (§9c) | 17–32 | 2026-07-27 | **dcl_h5 3375M — second RL win** (truncated-horizon policy iteration); PPO mechanism isolated: the F2 Phase-1 curriculum is causal |
 | Round 3 (§9d) | 33–49 | 2026-07-31 | Bootstrap horizon is THE value-based lever (ADP n=2 6898M; DQN TD(0) 5377M); QMC catastrophic; CPI hurt |
 | Round 4 (§9e) | 50–65 | 2026-08-03 | **seqroll_ppo 2733M — best policy overall** (rollout-at-eval on frozen ppo_surr, +5.3% paired, CV 0.03); policy iteration around a strong base is NOT monotone (dcl_h5_cont and dcl_ppo0 both degraded); dqn_look 5139M best value-based |
-| Round 5 (§9g) | 66–81 | 2026-08-06 | **adp_portfolio_ppo 2450M — new best overall, deployable** (learned selection over expert proposals); seqroll horizon ladder: **h20 2512M**, beats full-horizon (−8.4%) AND the champion (50/50 paired); ppo_surr seed-robust (2915/2936/2958M); ExIt null but under-trained (~3 h); DAgger stabilizes DCL without advancing it; all five VFA rescue mechanisms failed (thin catastrophic, 151G); dqn_gnn crashed; seqroll_dclh5 second no-show. **Exp-0 screening CLOSED** |
+| Round 5 (§9g) | 66–81 | 2026-08-06 (corrected 2026-08-14) | **adp_portfolio_ppo 2450M — new best overall, deployable** (learned selection over expert proposals); seqroll horizon ladder: **h20 2512M**, beats full-horizon (−8.4%) AND the champion (50/50 paired); ppo_surr seed-robust (2936/2973/3003M on shared scenarios, ≤2.3% spread); ExIt null but under-trained (~3 h); DAgger stabilizes DCL without advancing it; all five VFA rescue mechanisms failed (thin catastrophic, 151G); dqn_gnn crashed; seqroll_dclh5 second no-show. **Exp-0 screening CLOSED** |
 
 **Scoreboard (identical CRN episodes, 2026-08-06):** portfolio **2450M** > seqroll_h20
 **2512M** (best tail: cvar10 2725M, CV 0.04) > ppo_surr **2936M** > dcl_h5 **3375M** >
@@ -236,10 +236,12 @@ truncated-rollout VFA (`rollout_horizon`). Configs:
 <a id="roadmap--codingcompute-workstreams-2026-08-07-"></a>
 ## ROADMAP — coding/compute workstreams (2026-08-07 →)
 
-Exp-0 screening is CLOSED (round-5 results, §9g). What remains on the coding side is seven
-workstreams. Ordering: W0 gates everything; W1 and W2 are the critical path; W3–W5 run
-behind them; W6 starts now and finalizes after W1; W7 (GA planner, added 2026-08-10) is
-implemented and awaits its benchmark run.
+Exp-0 screening is CLOSED (round-5 results, §9g). **COURSE CHANGE 2026-08-31 (PAPER_PLAN
+decision #9): W8 — the PPO ablation ladder on the Anaheim gamma/Markov suite — is now the
+critical path.** W1's remaining items, W2's re-runs, W4's follow-ups, W5 and W7 are
+PARKED (their completed results stand as the method-comparison backdrop); W6 refocuses
+on the W8 table. Historical ordering note (pre-pivot): W0 gates everything; W1 and W2
+were the critical path; W3–W5 behind them; W6 alongside; W7 awaiting its benchmark run.
 
 ### W0 — Housekeeping (gates all paper claims)
 - [x] Commit `exp0-sf20-infra` (2026-08-07; ~3 weeks of work: travel_model, rounds 2–5
@@ -253,22 +255,37 @@ implemented and awaits its benchmark run.
 Champion set from §9g finding 7: **portfolio, seqroll_h20, ppo_surr, dcl_h5, valuedensity,
 clairvoyant** (+ dqn_look as value-based representative). 5 seeds × 50 shared-CRN episodes,
 rliable-style stratified-bootstrap CIs + paired Wilcoxon.
-- [ ] **Design decision (before any dispatch): what varies with "seed" per method.**
-  Learned methods (ppo_surr, dcl_h5, dqn_look): training seed (s42 exists; +4). Portfolio:
-  retrain the XGBoost VFA per seed; decide whether the PPO member stays the s42 actor
-  (isolates VFA variance) or matches the seed (measures full-pipeline variance) — leaning
-  full-pipeline (reviewers read "seed" as end-to-end). seqroll_h20: wrap each seed's PPO
-  actor (needs the 5 ppo_surr actors first → **train ppo_surr seeds before seqroll cells**).
-  Heuristic + clairvoyant: deterministic given CRN — 1 run each, reused across comparisons.
-- [ ] **Logging check BEFORE dispatch** (figure pipeline W6 needs): per-episode cost
-  decomposition (travel/maint/risk), per-asset per-epoch actions (`eval_episodes.csv`
-  already carries both — verify for snapshot-eval'd methods too), wall-clock per phase,
-  surrogate diagnostics (ranking accuracy vs labels) where enabled.
-- [ ] Config generator `configs/gen_sf20_exp1.py` + registry `hpc/registries/sf20_exp1.json`
-  (~5 seeds × 4 trained methods + 3 seqroll wraps + 2 single runs ≈ **25–30 arms**).
-  Naming: `exp1/sf20e1_<method>_s<seed>`.
+- [x] **Design decision (2026-08-14, user-approved): full-pipeline seeding, 5 seeds/method.**
+  Learned methods (ppo_surr, dcl_h5, dqn_look): training seed (s42 exists; ppo s43/s44 from
+  round 5). Portfolio + seqroll_h20: the PPO member/base actor MATCHES the arm's seed
+  (end-to-end variance). Heuristic + clairvoyant: deterministic given CRN — 1 run each.
+- [x] **Eval protocol fix (2026-08-14) — `training.eval_seed = 42` on every Exp-1 arm.**
+  Two bugs found while building this: (1) evaluation scenarios were keyed on the RUN's own
+  seed, so round-5's s43/s44 "paired" stats compared different scenario sets — invalid as
+  paired tests (means and the seed-robustness conclusion stand); (2) the parallel eval
+  path returned episodes in COMPLETION order, so snapshot `eval_summary.csv` episode
+  indices were arrival order, not CRN indices — pairings from them were approximately
+  aligned only. Both fixed: `eval_seed` threaded through all four trainers
+  (`tests/test_eval_seed.py`), parallel evals now return CRN-ordered episodes; round-5
+  snapshot arms re-evaluated with corrected indexing; s43/s44 re-scored on the shared
+  scenarios via the new `evaluate_checkpoints.py --agent-dir ... --eval-seed 42`.
+- [x] **Logging check** — `evaluate_checkpoints.py --save-episodes` writes full per-asset
+  state + action traces per snapshot (`utils.logging.write_episode_csv`, same schema as
+  the online CSV) — figure F6 input for snapshot-eval'd arms.
+- [x] Config generator `configs/gen_sf20_exp1.py` + registry
+  `hpc/registries/sf20_exp1.json` — **21 arms**, build-canaried (block B's 4 fail only on
+  the not-yet-existing s45/s46 actor dirs, by design). Naming `exp1/sf20e1_<method>_s<seed>`.
+  - Block A (0–16, dispatch now): ppo_surr s45/s46 · dcl_h5 s43–46 · dqn_look s43–46 ·
+    portfolio s43/s44 · seqroll_h20 s43/s44 · clairvoyant @ 50 eps · seqroll_dclh5 3rd
+    attempt · exit_ppo retry.
+  - Block B (17–20, after s45/s46 finish + sync back): portfolio s45/s46 · seqroll_h20 s45/s46.
+  ```
+  bash hpc/submit.sh hpc/registries/sf20_exp1.json 0-16     # block A
+  bash hpc/submit.sh hpc/registries/sf20_exp1.json 17-20    # block B, later
+  ```
 - [ ] Budget: 24 h/training arm (unchanged); seqroll_h20 completes 50 eps within 24 h
-  (round-5 evidence). Post-mortem eval stays `evaluate_checkpoints.py --only-final`.
+  (round-5 evidence). Post-mortem eval: `evaluate_checkpoints.py --only-final
+  --save-episodes` (eval_seed comes from the config).
 - [ ] Analysis script: `experiments/analyze_exp1.py` — IQM + stratified bootstrap over
   seeds × episodes, paired tests, tuning-fairness table (0A budgets vs learner budgets —
   reviewers will ask), runtime/hardware table.
@@ -277,15 +294,26 @@ rliable-style stratified-bootstrap CIs + paired Wilcoxon.
 PAPER_PLAN.
 
 ### W2 — Bug fixes & re-runs (before Exp-1 freeze; PAPER_PLAN "next steps" item 2)
-- [ ] **dqn_gnn crash**: died ~57 min in; one checkpoint (ep 924) with 0-byte
-  `agent/theta_prev.pkl`, no snapshots. Get the Snellius job log; suspect crash mid-
-  checkpoint-write (torch state under the atomic-write path) or GAT memory blow-up.
-  Fix + re-dispatch — it is the only architecture that sees topology (§9f-Q gap 1).
-- [ ] **exit_ppo early termination**: 6 snapshots, last at t=10837s (~3 h of 24 h);
-  statistically null vs its seed (p=0.68) but under-trained. Diagnose (walltime kill?
-  crash in the gate loop? plateau stop misfiring?), fix, re-run before declaring §9f-A dead.
-- [ ] **seqroll_dclh5 second no-show**: no run dir in the round-5 tarball. Check the
-  dispatch array actually included it and the `pretrained/sf20surr_dcl_h5` upload landed.
+**All three mysteries closed 2026-08-17/18 (Snellius logs pulled):**
+- [x] **dqn_gnn — DIAGNOSED + FIXED, re-dispatch ready.** Job 25199216_76: the GAT `Net`/
+  `GATLayer` classes were local to `GNNValueFn._build()`, so the first checkpoint's
+  `pickle.dump(theta_prev)` raised "Can't pickle local object" and killed the run at
+  ~57 min (hence the 0-byte `theta_prev.pkl`). The GNN itself was LEARNING (in-sample
+  rank error 0.049 → 0.034 over its 5 fits). Fixed: classes hoisted to module level
+  (`agents/fn/gnn_value_fn.py`), regression test added
+  (`test_round5_features.py::test_gnn_value_fn_survives_deepcopy_and_pickle`).
+  → re-dispatch `sf20surr_dqn_gnn` with the fixed code (add to the next batch).
+- [x] **exit_ppo — NOT a crash: iteration-capped by design.** The retry reproduced the
+  ~3 h / 6-snapshot pattern exactly because `n_iterations=6` completes in ~3 h and the
+  trainer exits; 21 h of the 24 h budget are unused by construction. The null result is
+  real at 6 iterations. A meaningful retry = `n_iterations≈40` or a time-budget-driven
+  loop — design decision, park until the paper needs it.
+- [x] **seqroll_dclh5 — infeasible as configured, recommend DROP.** Job log: builds fine,
+  loads the pretrained classifier, then completes 0/50 episodes in 48 h (full-horizon
+  sequential rollout around the DCL classifier: > 48 h/episode). All three "no-shows"
+  were this. Full-horizon rollout is dominated anyway (§9g finding 2); a respec to h=20
+  would still be ~5 h/episode. Scientific question (does rollout lift DCL like PPO)
+  answerable later at h=5 with a small episode set if a reviewer asks.
 - [ ] **0B rollout-planner verification** (blocks any paper mention): on-disk 0B artifacts
   show `seq_rollout_empty` 2617M (49 eps) / `rollout_policy` 2618M (32 eps) etc. — below the
   recorded "no 0B learner beat the heuristic" verdict's implication. Reconcile: eval-only
@@ -302,16 +330,152 @@ PAPER_PLAN.
 - [ ] Pessimistic ensemble VFA / distributional head (§9f-Q gaps 3–4) — backlog, only as
   rebuttal ammunition.
 
-### W4 — Instance ladder: Anaheim → Amsterdam (PAPER_PLAN decision #4, gate G1)
-- [ ] `env/network.py::load_anaheim` from TNTP data (same pattern as `load_sioux_falls`;
-  Anaheim = 416 nodes / 914 links — the middle rung: "hybrid network complexity").
-- [ ] **Re-benchmark TAP solve times** (`experiments/benchmark_tap.py`) on all three
-  networks — the remembered ladder is ~0.1 s (SF) / ~0.25 s (Anaheim) / ~2 s (Amsterdam),
-  quoted as approximate in the interim note; replace with measured numbers.
-- [ ] Anaheim instance design (`build_synergy_instance.py` generalizes: synergy matrix is
-  network-agnostic); N and concurrency target to be decided with the G1 outcome.
-- [ ] `load_amsterdam`: implement ONLY if G1 says Amsterdam is in (data engineering with
-  unknown lead time — do not start on spec).
+### W4 — Multi-instance evaluation: the Exp-2 family (decided 2026-08-18, user-approved)
+
+**Design invariants** (every instance): horizon 80 y at dt=0.5 (T=160), γ=0.97/y,
+renovation ≈ 3 y, **target concurrency ≈ 3.5 simultaneous renovations** (the sf20 level),
+staggered-uniform `d_init`, predictable degradation α₀=0.8 (CV≈0.22) unless noted,
+`eval_seed=42`, 50 shared-CRN eval episodes per instance. Holding concurrency constant
+makes lifespan a DERIVED quantity, `life ≈ N·dur/3.5 − dur` — so **realistic lifespans
+emerge at scale** — and fixes the renovation flow at ≈ 93 starts/episode family-wide
+(constant decision density; the per-asset-cycles rationale reframes to portfolio level).
+Evaluation tail: 20 y (40 epochs) for the new instances (slower degradation needs longer
+for end-of-horizon neglect to be charged); the sf20↔ana20 pair keeps 14 y for pairing.
+
+| instance | network | N | lifespan | conc. | placement / note | question |
+|---|---|---|---|---|---|---|
+| `sf20` (exists) | SF 38 links | 20 | 14 y | 3.5 | max-synergy | anchor (5-seed) |
+| `sf20_noisy` | SF | 20 | 14 y | 3.5 | = sf20, α₀→0.2 (CV≈0.45) | predictability axis; CVaR story under noise |
+| `sf38_full` | SF | 38 | **30 y** | 3.5 | all links | saturated network; no placement-selection critique |
+| `ana20` | Anaheim ~457 links | 20 | 14 y | 3.5 | max-synergy, sf20 time-params CLONE | network-size isolation (pair with sf20) |
+| `ana40_corridor` | Anaheim | 40 | **31 y** | 3.5 | clustered on 2–3 corridors | concentrated synergy |
+| `ana40_dispersed` | Anaheim | 40 | **31 y** | 3.5 | spread out | matched control for corridor |
+| `ana80` | Anaheim | 80 | **65 y** | 3.5 | max-synergy | headline scale (4^80); realistic civil-asset lifespans |
+| `ana150` | Anaheim | 150 | **120 y** (user cap, 2026-08-19) | ~3.7 realized | top-v/c congestion-weighted | practical frontier; infeasibility is a finding |
+
+**Run plan** (compute approved): full method set × **1 seed** per new instance (sf20 stays
+the 5-seed anchor); champion set only where a method is structurally infeasible (expect
+rollout arms to need runtime guards at ana80+ — sequential rollout cost ∝ N per decision;
+give seqroll h=20 + adaptive budgets and accept a paired episode subset rather than
+letting arms die like seqroll_dclh5). Log surrogate-vs-exact wall-clock explicitly on all
+ana instances — that is the F2 claim finally measured.
+
+Prerequisites (ALL DONE 2026-08-19 except Amsterdam):
+- [x] `env/network.py::load_anaheim` — TNTP data bundled (`env/data/Anaheim_*.tntp`,
+  bstabler/TransportationNetworks), REAL TNTP OD matrix (38 zones, ~105k trips),
+  416 nodes / 914 directed edges = **634 bidirectional links (incl. ~354 one-way —
+  capacity code is duplicate-safe by design)**. TNTP first-thru-node honoured: centroids
+  never carry through-traffic (`env/tap.py` Dijkstra skip; SF behaviour unchanged).
+- [x] **TAP measured** (warm FastTAP): SF ≈ 1.6 ms, Anaheim ≈ 15 ms per solve — the
+  remembered ~0.1/0.25 s ladder was ~10× pessimistic. Update the paper claim accordingly.
+- [x] `build_synergy_instance.py` generalized: `--candidate-k` pruned pairwise sweep,
+  `--select-rule {synergy,vol2cap,corridor,dispersed,all}`, synergy-matrix cache
+  (`instances/_synergy_cache/`, gitignored), one-way v2c double-count fix, and a
+  **cycle-aware `proxy_avgsim`** (the old single-failure proxy undercounted workload and
+  inflated renovation durations ~3× on long-lifespan instances — caught on sf38_full).
+- [x] All 7 instances generated + verified: durations ≈ 3 y, workload avg-sim 3.3–3.75,
+  lifespans 14/30/31/65/120 y per the family table; `sf20_noisy` is a paired alpha0
+  transform of `instance_sf20.json` (links/d_init/lengths byte-identical).
+- [x] `configs/gen_exp2_instances.py` + `hpc/registries/exp2_instances.json`: **49 arms,
+  contiguous stages T 0–6 / B 7–34 / C 35–48**, all build-canaried (35 OK now; the 14
+  stage-C wraps correctly wait for stage-B PPO actors). Every embedded valuedensity node
+  is re-tuned per instance from stage-T output on regeneration (sf20 fallback until then).
+- [ ] `load_amsterdam`: still gated on G1/paper-type (unchanged — do not start on spec).
+
+**Stage-T round trip (2026-08-20).** First tuning results came back and taught three things:
+1. **Centroid-connector leak (FIXED):** 4 of 5 Anaheim instances had assets on TNTP
+   zone-connector links (up to 18/40 on ana40_dispersed), inflating baselines by orders of
+   magnitude (3.2e12 M). The builder now excludes all 66 connector links from candidacy;
+   the 4 instances were regenerated (synergy cache made this minutes). ana20 was clean.
+2. **Exact-fidelity Anaheim episodes are ~60× SF** (fresh-capacity TAP ~0.1–0.3 s vs the
+   15 ms warm-cache figure): the sf20 tuning protocol got only 8–56 trials in 24 h.
+   Anaheim tuning arms now use 30 tuning episodes + 48 h budgets (~hundreds of trials).
+   Paper note: the F2 wall-clock argument is REAL at Anaheim scale for anything that
+   can't reuse warm TAP caches — quote fresh-solve times, not warm-cache times.
+3. **SF tuning stands:** sf20_noisy 3,681M and sf38_full 3,395M held-out (≈3.8k trials
+   each), params baked into their stage-B/C configs (with `best_value` filtered out of
+   the param dict — it is Optuna metadata, not a heuristic parameter).
+
+**Re-dispatch: stage T indices 2–6 only** (the five Anaheim tuning arms — regenerated
+instances + cheaper protocol; indices 0–1 are done). Then the normal pipeline:
+regenerate → B (7–34) → C (35–48).
+
+**Tuning-TAP acceleration (2026-08-20, follow-up).** The tuner already reuses one env/TAP
+across all trials (FW warm start + exact-capacity memo cache were always active). Two
+knobs added for the Anaheim tuning arms (`training.tap_rel_gap: 1e-2`,
+`training.tap_cache_size: 50_000` — plumbed through `make_tap`): parameter RANKING
+tolerates a loose FW gap, and the bigger cache holds the fixed CRN episode set across
+trials. The held-out evaluation always restores rel_gap 1e-3 (`FastTAP.set_rel_gap`
+clears the memo cache on the switch — loose flows can never serve the paper-facing
+number). Root cause of the slow tuning is now understood as **congestion stiffness**,
+not network size: high-synergy closures push detours into the BPR^4 stiff regime where
+FW hits its 100-iteration cap (~0.5–1 s/solve) — hence 8 trials on ana20 (top-synergy
+assets) vs 3,418 on the old dispersed instance, same network. The loose gap cuts exactly
+those stiff solves; mild-congestion solves are ~11 ms and were never the problem.
+
+**Re-tune round trip (2026-08-21).** The five Anaheim arms re-ran under the new protocol:
+trial counts 993–7,591 (ana20: 8 → 7,591 — the stiffness diagnosis was right). **Bug found:**
+the re-runs reused their run dirs, and the Optuna runner's held-out evaluation *resumed*
+the OLD 50-episode `eval_episodes.csv` as already complete — so the new tuned params were
+never evaluated held-out (stale CSVs dated 08-20, new `best_params.json` dated 08-21).
+The params themselves are valid and are baked into stage B/C. Fixes: (1) new tool
+`experiments/eval_tuned_heuristic.py` re-evaluates a tuned heuristic from an optuna dir on
+the shared-CRN episodes at strict tolerance (used locally for the five arms); (2) the
+runner now treats an `eval_episodes.csv` older than `best_params.json` as stale (renamed
+aside, fresh evaluation) instead of resuming it. SF arms: same mechanism, but identical
+instance + identical re-tuned params ⇒ their stale CSVs are still valid.
+
+**⚠️ Anaheim cost degeneracy (2026-08-21) — HOLD Anaheim stage B (indices 15–34).** Corrected
+held-out baselines: ana20 71,072M · ana40_corridor 1,271,262M · ana40_dispersed 1,134,611M ·
+ana80 1,794,925M · ana150 645,132M — with **travel = 98–99.9 % of cost** (SF family: 57–68 %).
+Construction/risk are rounding errors, the tuned heuristics collapse to run-to-failure
+(thresholds 0.97–1.0), and the three-way trade-off vanishes. Cause: real TNTP demand on a
+congested grid — an arterial at eta_ren=0.05 gridlocks its detours (BPR^4), EVH/closure
+10–100× SF, while €/m costs stayed at sf20 scale. Levers + probe: paper workspace
+`notes\exp2-stageT-2026-08-21.md`. **SF stage B (indices 7–14: sf20_noisy, sf38_full) is
+healthy and may dispatch now.** Anaheim instances will be recalibrated (likely eta_ren) and
+their stage T re-run before B.
+
+**Stage-B v2 (2026-08-24, user directive).** Stage B regenerated after the 24 h round's
+analysis (results: paper workspace `notes\exp2-results-2026-08-24.md`): default training
+budget **48 h**, DCL horizon ladder **h3/h5/h10/h20** restored (optimal lookahead unknown
+off-sf20), and a **`_nosurr` twin for every surrogate-carrying config** (ppo, dqn — the
+F2-vs-F3 ablation on every instance; DCL is exact-oracle already). 56 stage-B arms, fresh
+`exp2b/` namespace (no collision with the completed 24 h runs; those remain the "24 h
+budget" data point), stage C rebuilt on exp2b actors at 48 h. Registry: T 0–6 (done),
+**B 7–62, C 63–76**. All 56 B-configs build-canaried; C waits on exp2b actors by design.
+NOT included: clairvoyant re-runs (floors need a per-episode budget fix on Anaheim — open).
+
+**+ Fidelity-annealed surrogate-DCL (2026-08-24, user-approved; z0=100, delta=0.5).**
+`dcl_h5_surr_anneal` + `dcl_h10_surr_anneal` per instance (+14 arms → **B 7–76, C 77–90**,
+91 total): the DCL oracle runs on the F2 surrogate with the exact-promotion threshold
+halving each round (z = max(1, 100·0.5^round)) — round 0 ≈ pure F2 (cheap early iterations,
+where surrogate-DCL was historically strongest), late rounds exact on every recurring
+closure config (the label quality that won on sf20), attacking both historical
+surrogate-DCL failure modes at Anaheim exact-solve prices. Mechanism:
+`travel_surrogate.promote_initial/promote_decay/promote_min` (configs.py) applied per round
+in `DCLTrainer.train` ([fidelity-anneal] log lines); tests `tests/test_fidelity_anneal.py`.
+
+**Stage-B v2 results (2026-08-31, analyzed; paper note `RL Paper\notes\exp2b-results-2026-08-31.md`).**
+A learner beats the tuned heuristic on all 7 instances (dcl_h20 flips sf38_full: 2,902M vs
+3,395M); DCL optimal lookahead grows with saturation (sf20_noisy h3–h5 → sf38 h20 → ana80 h10,
+but h20 labeling infeasible beyond SF-scale); **fidelity annealing = negative result** (schedule
+executed exactly as designed, bought feasibility — only DCL policies at ana150 — but round-0 F2
+labels are garbage at scale: ana80 800G vs plain 73G; runs died rounds 1–2 before z decayed;
+do not iterate); PPO surr ≫ nosurr 5/7 (F2 warm-starts policy search, can't label an oracle);
+DQN plateau-stopped everywhere, uniformly last, family closed. 9 arms died at the 50 h wall
+pre-snapshot (ana150 plain DCL ≈10 h/labeling-episode at h3). Forward fixes already in the
+generator: n_episodes=1M (sf PPO was iteration-capped at ~26 h), early_stop_tol=0 (2026-08-27).
+Stage C (77–90, PPO-based wraps) dispatched 2026-08-27; sf38 wrap sits on the wrong base
+(PPO 9,815 vs dcl_h20 2,902) — DCL-h20-based wrap is the one follow-up arm the table motivates.
+
+Dispatch (resync + re-run the generator between stages):
+```
+bash hpc/submit.sh hpc/registries/exp2_instances.json 0-6     # T: tuning (7 × 24 h)
+python configs/gen_exp2_instances.py                          # bake tuned params
+bash hpc/submit.sh hpc/registries/exp2_instances.json 7-34    # B: training + floors
+bash hpc/submit.sh hpc/registries/exp2_instances.json 35-48   # C: wraps
+```
 
 ### W5 — Non-anticipative (SDP) lower bound (action-plan item 8; paper F7 defence)
 - [ ] Per-asset SDP relaxation ignoring congestion coupling (valid LB since travel ≥ 0);
@@ -352,6 +516,89 @@ Design + full rationale: [agents/ga/DESIGN.md](agents/ga/DESIGN.md); config sche
 - [ ] 50-ep shared-CRN eval on Snellius (non-learner pattern, `n_workers: 16`,
   resumable) → compare against the §9g scoreboard; paper consequences (candidate
   benchmark method / decision #5 champion set) log in PAPER_PLAN.md — **user's call**.
+
+### W8 — Exp-3: PPO ablation ladder on the Anaheim gamma/Markov suite (COURSE CHANGE 2026-08-31 — critical path)
+
+Supervisor-meeting outcome (PAPER_PLAN decision #9): the paper's narrative is **PPO and
+its variants**; the Exp-2b champion rotation showed no single-method story, but ppo_surr
+was the all-rounder (1.45× of per-instance best, only method with full coverage and no
+feasibility failures). Each measure gets isolated in an ablation ladder. This workstream
+SUPERSEDES the pending follow-ups of W1/W2/W4 (Exp-1 block B, dqn_gnn re-run, sf38
+DCL-h20 wrap, remaining exp2b stamps/wrap re-runs — all PARKED; the exp2b table survives
+as the method-comparison backdrop). W5 (SDP bound) and W7 (GA) stay parked.
+
+**Stage nomenclature** (run-name grammar; a config is the ordered stage list it runs):
+- **HT** — heuristic tuning: Optuna valuedensity on the instance. Budget **4 h**.
+- **PT** — PPO warmstart: BC/imitation of the HT-tuned heuristic. Stop when the
+  **training loss** has not improved for **1 h** (NEW criterion — current curriculum
+  gates phase 0 on an episode count, phase 1 on eval-cost plateau; needs code).
+- **TS** — PPO training with F2 surrogate travel. Same 1 h train-loss plateau stop.
+- **T** — PPO training on the exact instance (F3). Uses the **remaining** budget of the
+  48 h training wall.
+- **R[h]** — rollout-on-eval wrap around the finished actor, rollout horizon h epochs,
+  h ∈ {5, 20, 240} (240 ≥ T=200 ⇒ effectively full-horizon). Eval-time only — R arms
+  re-use the `HT/PT/TS/T` actor of the same seed, no new training.
+
+**Config ladder per instance × seed** (4 trained arms feed 3 eval wraps):
+1. `T` — PPO from scratch, no curriculum (the "no-measures" anchor).
+2. `HT/PT/T` — warmstart, no surrogate phase.
+3. `HT/PT/TS/T` — the full curriculum (the exp2b champion recipe under the new budgets).
+4. `HT/PT/TS/T/R5`, `.../R20`, `.../R240` — decision-time planning on top of 3.
+Isolation axes: **curriculum** (1 vs 2 vs 3) and **decision structure** — all-at-once
+(the plain PPO head, arms 1–3) vs sequential vs local-search (both exist in
+`agents/rollout.py`: `SequentialMCRolloutAgent` / `action_gen: local_search`).
+**Decided 2026-08-31 (user):** R{5,20,240} run sequential (matches exp2b seqroll) plus
+ONE local-search twin at h=20 (`R20ls`) → 4 R-cells per instance × seed.
+
+**Instance suite (NEW, replaces the Exp-2 mixed family for the main table):**
+Anaheim-only, **N ∈ {20, 40, 80, 150} × degradation ∈ {gamma-Wiener ("normal"), markov}**
+= 8 instances. Generation changes vs Exp-2:
+- **Asset selection (decided 2026-08-31, user — replaces the Exp-2 synergy/corridor/
+  dispersed rules for ALL instances):** rank all bi-directional links by baseline
+  **(traffic volume)² / capacity** (volume from the UE assignment on the unclosed
+  network) and take the top N down the list. **First merge chains: wherever two links
+  border each other in a node with only those two links (degree-2 pass-through), merge
+  them into one asset** (they share their flow; build detail: merged asset scored with
+  the common chain flow and the bottleneck (min) capacity — confirm at implementation).
+- **Remove the variance in expected life upon renovation** (post-renovation lifespan
+  parameters set to their mean, not drawn).
+- Same concurrency/lifespan scaling rules as Exp-2 otherwise.
+**Markov process (code to build):** escalating-hazard chain — transition probability from
+state y to y+1 is **x · 2^y** (i.e. x / 2x / 4x / 8x over a 4-state ladder before
+failure), with x calibrated per asset so the expected lifetime matches the instance's
+target: E[life] = dt · Σ_y 1/(x·2^y) = 1.875·dt/x ⇒ **x = 1.875·dt / e_fail**. Extends
+the existing `dynamics: markov` variant (uniform-rate chain, added 2026-08-24); keep the
+uniform variant available, add e.g. `markov_hazard: escalating` + generalize
+`markov_n_states`. Renovation under markov: existing geometric `markov_renovation_step`,
+now with the de-variance change above.
+
+**Protocol:** **5 seeds per algo per instance** (full-pipeline seeding, eval_seed 42,
+50 shared-CRN episodes, exact fidelity — Exp-1 protocol, decision #7). Trained arms:
+3 × 5 × 8 = **120 training jobs**; R wraps: eval-only jobs on the seed-matched actors.
+**Decided 2026-08-31 (user): HT runs INSIDE the 48 h wall, PER SEED** — every seed of
+every HT-carrying arm spends its own 4 h tune (fully end-to-end pipeline variance; the
+tuned-heuristic baseline row gets 5 seed observations per instance for free; arm 1 `T`
+has no HT and spends all 48 h training). **R240 (decided 2026-08-31, user): cap the
+episode count** — run a reduced shared-CRN prefix (10–15 episodes) inside a generous
+walltime and report with its smaller n (round-5 evidence: full-horizon sequential
+rollout >48 h for 50 eps on sf20; Anaheim TAP ~10× dearer).
+
+**Pipeline changes (code to build):**
+- [ ] Escalating-hazard Markov chain + calibration + tests (`env/degradation.py`, EnvConfig).
+- [ ] Suite generator `configs/gen_exp3_instances.py` (8 instances, de-varianced
+  renovation, configs + registry, 5 seeds).
+- [ ] PT/TS **train-loss plateau stop** (1 h no-improvement) in the PPO curriculum.
+- [ ] **In-job post-hoc eval**: after training, the same Snellius task runs the
+  snapshot/final CRN eval (evaluate_checkpoints logic) before exiting; walltime
+  48 h + 10 h eval ⇒ `#SBATCH --time=58:00:00` in `hpc/submit_array.sh`.
+- [ ] **Standardized results processor** `experiments/process_results.py`: walks a
+  results namespace, groups (instance × config × seed), emits one tidy CSV + workbook —
+  mean over seeds, seed-std + 95% CI, pooled episode P50/P90/CVaR10, n_seeds/n_episodes,
+  paired-vs-baseline deltas on shared CRN. Replaces the ad-hoc per-round analysis
+  scripts (analyze_exp1.py stays for the sf20 archive).
+
+**Exit:** every cell of the 8-instance × ladder table has 5-seed mean ± CI from the
+standardized processor; PPO-narrative §5 built from it.
 
 ---
 

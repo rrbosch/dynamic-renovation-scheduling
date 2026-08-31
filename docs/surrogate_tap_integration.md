@@ -1375,9 +1375,9 @@ paper workspace `notes\round5-results-2026-08-06.md`.
 | 2 | seqroll_ppo_h20 | 2512M | 2485M | 2637M | 2725M | 0.04 | best tail everywhere; 50/50 wins vs champion |
 | 3 | seqroll_ppo_h10 | 2536M | 2529M | 2719M | 2776M | 0.05 | |
 | 4 | seqroll_ppo_h5 | 2656M | 2620M | 2944M | 3105M | 0.08 | |
-| 5 | ppo_surr_s43 | 2915M | 2843M | 3119M | 3526M | 0.10 | seed replicate — tie with champion (p=0.53) |
-| 6 | exit_ppo | 2936M | 2886M | 3183M | 3580M | 0.11 | ≈ its seed champion (p=0.68); ran only ~3 h of 24 h (6 snapshots, last t=10837s) — under-trained, re-run before verdict |
-| 7 | ppo_surr_s44 | 2958M | 2929M | 3203M | 3334M | 0.06 | seed replicate — tie (p=0.072) |
+| 5 | exit_ppo | 2936M | 2886M | 3183M | 3580M | 0.11 | ≈ its seed champion (p=0.28); ran only ~3 h of 24 h (6 snapshots, last t=10837s) — under-trained, re-run before verdict |
+| 6 | ppo_surr_s43 | 2973M | 2916M | 3323M | 3570M | 0.09 | seed replicate, re-scored 2026-08-14 on the SHARED seed-42 scenarios (see correction below): tie with s42 (p=0.31) |
+| 7 | ppo_surr_s44 | 3003M | 2939M | 3201M | 3616M | 0.09 | seed replicate, re-scored: +2.3% vs s42, wins 17/50 (p=0.028) — small but nominally significant |
 | 8 | dcl_h5_dagger | 3458M | 3257M | 4923M | 5386M | 0.26 | stable across rounds (no round-4-style collapse) but ≈ dcl_h5 3375M |
 | 9 | dqn_look_gated | 5600M | 5369M | 7023M | 7632M | 0.18 | gate does not rescue: worse than plain dqn_look 5139M |
 | 10 | dqn_look_mono | 8548M | 8022M | 11461M | 13456M | 0.25 | monotone constraint hurts badly |
@@ -1389,10 +1389,23 @@ paper workspace `notes\round5-results-2026-08-06.md`.
 | — | dqn_gnn | — | — | — | — | — | **no result**: died ~57 min in; single checkpoint (ep 924) with 0-byte `agent/theta_prev.pkl` (crash mid-checkpoint-write), no snapshots — diagnose Snellius job log |
 | — | seqroll_dclh5 | — | — | — | — | — | **no run dir in the returned tarball — second consecutive no-show** despite the pretrained upload note above; check dispatch/registry on Snellius |
 
-Paired (shared-CRN, Wilcoxon): portfolio vs ppo_surr **−16.5%** (47/50, p=2.1e-9);
-portfolio vs seqroll_h20 **−2.5%** (40/50, p=2.1e-5); h20/h10/h5 vs ppo_surr −14.4%/−13.6%/−9.5%
-(50/50, 49/50, 47/50; p ≤ 6.3e-11); h20/h10/h5 vs round-4 full-horizon seqroll on its 30 eps
-−8.4%/−8.0%/−3.9% (29/30, 27/30, 22/30); s43/s44 vs champion: statistical ties.
+Paired (shared-CRN, Wilcoxon; values CORRECTED 2026-08-14, see below): portfolio vs
+ppo_surr **−16.5%** (47/50, p=2.8e-10); portfolio vs seqroll_h20 **−2.5%** (42/50,
+p=6.7e-6); h20/h10/h5 vs ppo_surr −14.4%/−13.6%/−9.5% (50/50, 49/50, 47/50; p ≤ 6.3e-11);
+h20/h10/h5 vs round-4 full-horizon seqroll on its 30 eps −8.4%/−8.0%/−3.9% (29/30, 27/30,
+22/30); s43 vs s42: tie (p=0.31); s44 vs s42: +2.3% (p=0.028).
+
+**Correction (2026-08-14).** Two evaluation-protocol bugs were found while designing Exp 1
+and are fixed in code (see EXPERIMENTS.md W1 + `tests/test_eval_seed.py`): (a) evaluation
+scenarios were keyed on the run's own seed, so the original s43/s44 "paired" stats compared
+DIFFERENT scenario sets (their own-scenario means, 2915M/2958M, were valid but unpaired);
+(b) the parallel eval path returned episodes in completion order, so snapshot-arm
+`eval_summary.csv` episode indices were only approximately CRN-aligned. All snapshot arms
+were re-evaluated with corrected indexing (all means reproduced exactly) and s43/s44 were
+re-scored on the shared seed-42 scenarios via `evaluate_checkpoints.py --agent-dir`.
+The table and paired lines above show the corrected values; every qualitative conclusion
+survives, with one nuance — on shared scenarios the seed spread is 2936/2973/3003M and s44
+is nominally (not just noisily) slightly worse than s42.
 
 Findings:
 1. **New champion: adp_portfolio_ppo (2450M), and it is deployable.** Learned selection over
@@ -1402,7 +1415,9 @@ Findings:
 2. **Short-horizon + VFA tail strictly dominates full-horizon rollout** (§9f-B confirmed):
    every h-variant beats the round-4 full-horizon run on its own episodes while finishing
    50/50 within the same wall; monotone in h with diminishing returns (h10→h20: −0.9%).
-3. **The champion is seed-robust** (2915/2936/2958M) — round-3's headline is not a lucky seed.
+3. **The champion is seed-robust** — on shared scenarios (corrected 2026-08-14):
+   2936/2973/3003M for s42/s43/s44, a ≤2.3% spread; s42 is nominally best (s44 worse at
+   p=0.028) but the effect is small — round-3's headline is not a lucky seed.
 4. **ExIt: null so far, but under-trained** — the actor changed (per-episode deltas up to
    17.6%) with zero net effect (p=0.68); only ~3 h of budget consumed. Re-run before
    declaring §9f-A dead.

@@ -33,6 +33,7 @@ parameters do **not** live here — they come from the **instance JSON** named b
 | `buffer_capacity` | int | `200_000` | Max transitions in replay buffer |
 | `buffer_strategy` | string | `"fifo"` | `"fifo"`, `"lowest_error"`, or `"stochastic_knockout"` |
 | `n_eval_episodes` | int | `10` | Episodes per evaluation pass |
+| `eval_seed` | int/null | `null` | CRN base seed of the reporting `"evaluation"` phase. `null` (legacy) ties eval scenarios to the run's own `seed`; set explicitly (Exp-1 convention: `42`) so runs with different training seeds are evaluated on identical scenarios — required for paired cross-seed comparisons |
 | `n_warmstart_episodes` | int | `0` | Heuristic warm-start episodes before RL training |
 | `warmstart` | object/null | `null` | Agent config dict for the warm-start agent (same schema as `agent`) |
 | `checkpoint_interval` | int | `0` | Checkpoint every N episodes (`0` = disabled, use time-based) |

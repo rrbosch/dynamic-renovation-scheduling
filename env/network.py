@@ -25,6 +25,10 @@ class NetworkData:
     # capacity of all of them. asset_indices = asset_edges[:, 0] (forward dir).
     asset_edges: np.ndarray | None = None    # (N, K) int — directed edges per asset
     link_edges: np.ndarray | None = None     # (L, K) int — all bidirectional links
+    # TNTP "first thru node": nodes < first_thru_node are zone centroids that may
+    # start/end trips but never carry through-traffic (env/tap.py honours this in
+    # the shortest-path search). 0 = every node is a thru node (Sioux Falls).
+    first_thru_node: int = 0
 
 
 def _pair_bidirectional_links(edge_list: np.ndarray) -> np.ndarray:
@@ -165,6 +169,111 @@ def load_sioux_falls(n_assets: int = 20, asset_links=None) -> NetworkData:
         asset_indices=asset_indices,
         asset_edges=asset_edges,
         link_edges=link_edges,
+    )
+
+
+def _parse_tntp_net(path) -> tuple[np.ndarray, np.ndarray, np.ndarray, int, int, int]:
+    """Parse a TNTP _net.tntp file.
+
+    Returns (edge_list (E,2) 0-indexed, free_flow_tt (E,) minutes,
+    capacities (E,) veh/h, n_nodes, n_zones, first_thru_node (0-indexed)).
+    Assumes the standard column order: init_node, term_node, capacity, length,
+    free_flow_time, b, power, speed, toll, link_type.
+    """
+    n_zones = n_nodes = first_thru = 0
+    rows = []
+    with open(path) as f:
+        for line in f:
+            line = line.strip()
+            if line.startswith('<NUMBER OF ZONES>'):
+                n_zones = int(line.split('>')[1].split()[0])
+            elif line.startswith('<NUMBER OF NODES>'):
+                n_nodes = int(line.split('>')[1].split()[0])
+            elif line.startswith('<FIRST THRU NODE>'):
+                first_thru = int(line.split('>')[1].split()[0]) - 1  # to 0-indexed
+            elif not line or line.startswith('<') or line.startswith('~'):
+                continue
+            else:
+                parts = line.rstrip(';').split()
+                if len(parts) >= 5:
+                    rows.append((int(parts[0]), int(parts[1]),
+                                 float(parts[2]), float(parts[4])))
+    edge_list = np.array([(a - 1, b - 1) for a, b, _, _ in rows], dtype=int)
+    caps = np.array([c for _, _, c, _ in rows], dtype=float)
+    fft = np.array([t for _, _, _, t in rows], dtype=float)
+    return edge_list, fft, caps, n_nodes, n_zones, first_thru
+
+
+def _parse_tntp_trips(path, n_zones: int) -> np.ndarray:
+    """Parse a TNTP _trips.tntp file into an (n_zones, n_zones) OD matrix."""
+    od = np.zeros((n_zones, n_zones))
+    orig = None
+    with open(path) as f:
+        for line in f:
+            line = line.strip()
+            if line.startswith('Origin'):
+                orig = int(line.split()[1]) - 1
+            elif ':' in line and orig is not None and not line.startswith('<'):
+                for part in line.split(';'):
+                    part = part.strip()
+                    if ':' in part:
+                        d, v = part.split(':')
+                        od[orig, int(d) - 1] = float(v)
+    np.fill_diagonal(od, 0.0)
+    return od
+
+
+def load_anaheim(n_assets: int = 20, asset_links=None) -> NetworkData:
+    """Anaheim network from the bundled TNTP files (env/data/Anaheim_*.tntp).
+
+    416 nodes (first 38 = zone centroids, honoured via first_thru_node), 914
+    directed edges = 457 bidirectional links, real TNTP OD demand (38 zones,
+    ~105k trips). Asset semantics identical to load_sioux_falls: each asset is
+    one bidirectional link; ``asset_links`` selects specific links (instances
+    pick high-synergy / corridor / dispersed sets), else the first n_assets.
+    """
+    from pathlib import Path
+    data = Path(__file__).resolve().parent / 'data'
+    edge_list, free_flow_tt, nominal_capacities, n_nodes, n_zones, first_thru = \
+        _parse_tntp_net(data / 'Anaheim_net.tntp')
+    od_matrix = _parse_tntp_trips(data / 'Anaheim_trips.tntp', n_zones)
+    n_edges = len(edge_list)
+
+    link_edges = _pair_bidirectional_links(edge_list)
+    n_links = len(link_edges)
+
+    if asset_links is None:
+        if not (1 <= n_assets <= n_links):
+            raise ValueError(
+                f"n_assets must be between 1 and {n_links} (bidirectional links), "
+                f"got {n_assets}")
+        sel = np.arange(n_assets, dtype=int)
+    else:
+        sel = np.asarray(asset_links, dtype=int)
+        if sel.ndim != 1 or len(sel) == 0:
+            raise ValueError("asset_links must be a non-empty 1-D list of link indices")
+        if sel.min() < 0 or sel.max() >= n_links:
+            raise ValueError(
+                f"asset_links out of range [0, {n_links}): got "
+                f"min={sel.min()}, max={sel.max()}")
+        if len(set(sel.tolist())) != len(sel):
+            raise ValueError("asset_links must not contain duplicate link indices")
+
+    asset_edges = link_edges[sel]
+    asset_indices = asset_edges[:, 0].copy()
+
+    return NetworkData(
+        n_edges=n_edges,
+        n_nodes=n_nodes,
+        n_assets=len(sel),
+        edge_list=edge_list,
+        od_matrix=od_matrix,
+        free_flow_tt=free_flow_tt,
+        nominal_capacities=nominal_capacities,
+        asset_indices=asset_indices,
+        asset_edges=asset_edges,
+        link_edges=link_edges,
+        first_thru_node=first_thru,
     )
 
 

@@ -76,12 +76,19 @@ except ImportError:
 # ---------------------------------------------------------------------------
 
 @njit(cache=True)
-def _dijkstra_numba(source: int, row_ptr, col_idx, edge_id, costs, n_nodes: int):
+def _dijkstra_numba(source: int, row_ptr, col_idx, edge_id, costs, n_nodes: int,
+                    first_thru: int = 0):
     """
     O(V²) scan-based Dijkstra with predecessor tracking.
 
     Optimal for small V (e.g. Sioux Falls V=24): no heap allocation, tight
     inner loop of V comparisons compiled to native code.
+
+    ``first_thru`` implements the TNTP "first thru node" convention: nodes
+    < first_thru are zone centroids that may START or END a path but never
+    carry through-traffic (their outgoing edges are only relaxed when the
+    centroid is the origin). 0 (default) = every node is a thru node, which
+    reproduces the historical Sioux Falls behaviour exactly.
 
     Returns pred_edge: (n_nodes,) int32, pred_edge[v] = edge index on the
     shortest path from source to v (-1 if unreachable).
@@ -102,6 +109,10 @@ def _dijkstra_numba(source: int, row_ptr, col_idx, edge_id, costs, n_nodes: int)
         if u == -1:
             break
         visited[u] = True
+
+        # Centroids (nodes < first_thru) never carry through-traffic.
+        if u != source and u < first_thru:
+            continue
 
         # Relax outgoing edges
         for k in range(row_ptr[u], row_ptr[u + 1]):
@@ -167,7 +178,8 @@ def _fw_line_search(flows, direction, capacities, tt0, beta, nu, n_iter=30):
 
 @njit(cache=True)
 def _aon_numba(od_matrix, row_ptr, col_idx, edge_id, costs,
-               n_nodes: int, n_zones: int, n_edges: int, edge_tails):
+               n_nodes: int, n_zones: int, n_edges: int, edge_tails,
+               first_thru: int = 0):
     """
     All-or-nothing assignment, fully JIT-compiled.
 
@@ -184,7 +196,8 @@ def _aon_numba(od_matrix, row_ptr, col_idx, edge_id, costs,
         if row_sum <= 0.0:
             continue
 
-        pred_edge = _dijkstra_numba(orig, row_ptr, col_idx, edge_id, costs, n_nodes)
+        pred_edge = _dijkstra_numba(orig, row_ptr, col_idx, edge_id, costs, n_nodes,
+                                    first_thru)
 
         for dest in range(n_zones):
             demand = od_matrix[orig, dest]
@@ -217,7 +230,8 @@ class FastTAP:
     Expected speedup: 10–30× over a pure-Python FW solver on Sioux Falls (V=24, E=76).
     """
 
-    def __init__(self, network: NetworkData, rel_gap_tol: float = 1e-3):
+    def __init__(self, network: NetworkData, rel_gap_tol: float = 1e-3,
+                 cache_size: int = 10_000):
         if not _NUMBA_AVAILABLE:
             raise ImportError(
                 "FastTAP requires numba. Install with: pip install numba"
@@ -226,7 +240,8 @@ class FastTAP:
         self.network = network
         self.rel_gap_tol = rel_gap_tol
         self._last_flows: np.ndarray | None = None
-        self._cache = _BoundedCache(10_000)
+        self._cache = _BoundedCache(cache_size)
+        self._cache_size = cache_size
 
         # Build CSR representation from edge_list
         el = network.edge_list          # (E, 2) int, column 0 = tail, column 1 = head
@@ -267,6 +282,18 @@ class FastTAP:
             0.15, 4.0,
         )
 
+    def set_rel_gap(self, rel_gap_tol: float) -> None:
+        """Change the FW convergence tolerance mid-run.
+
+        Clears the exact-capacity memo cache — cached flows solved at a looser
+        tolerance must never be served to a stricter caller (the Optuna tuner
+        runs trials loose and restores the reference tolerance for its held-out
+        evaluation). `_last_flows` is kept: it only seeds the warm start.
+        """
+        if rel_gap_tol != self.rel_gap_tol:
+            self.rel_gap_tol = float(rel_gap_tol)
+            self._cache = _BoundedCache(self._cache_size)
+
     def solve(self, capacities: np.ndarray) -> np.ndarray:
         key = capacities.tobytes()
         cached = self._cache.get(key)
@@ -286,12 +313,13 @@ class FastTAP:
         ci = self._col_idx
         ei = self._edge_id
         et = self._edge_tails
+        ft = int(getattr(net, 'first_thru_node', 0))
 
         # Warm start or free-flow AoN
         if self._last_flows is not None:
             flows = self._last_flows.copy()
         else:
-            flows = _aon_numba(od, rp, ci, ei, tt0, n_nodes, n_zones, n_edges, et)
+            flows = _aon_numba(od, rp, ci, ei, tt0, n_nodes, n_zones, n_edges, et, ft)
 
         tt = _bpr_times(flows, capacities, tt0, beta, nu)
 
@@ -299,7 +327,7 @@ class FastTAP:
         rel_gap_tol = self.rel_gap_tol
 
         for _ in range(max_iter):
-            aon_flows = _aon_numba(od, rp, ci, ei, tt, n_nodes, n_zones, n_edges, et)
+            aon_flows = _aon_numba(od, rp, ci, ei, tt, n_nodes, n_zones, n_edges, et, ft)
 
             total_demand = od.sum()
             if total_demand > 0:
@@ -337,7 +365,9 @@ class NullTAP:
 # Factory
 # ---------------------------------------------------------------------------
 
-def make_tap(network: NetworkData, backend: str = 'fast') -> TAPSolver:
+def make_tap(network: NetworkData, backend: str = 'fast',
+             rel_gap_tol: float | None = None,
+             cache_size: int | None = None) -> TAPSolver:
     """
     Returns the requested TAP backend.
 
@@ -345,7 +375,12 @@ def make_tap(network: NetworkData, backend: str = 'fast') -> TAPSolver:
     backend='null'   NullTAP — zero flows, for curriculum pre-training.
     """
     if backend == 'fast':
-        return FastTAP(network)
+        kw = {}
+        if rel_gap_tol is not None:
+            kw['rel_gap_tol'] = float(rel_gap_tol)
+        if cache_size is not None:
+            kw['cache_size'] = int(cache_size)
+        return FastTAP(network, **kw)
     if backend == 'null':
         return NullTAP()
     raise ValueError(

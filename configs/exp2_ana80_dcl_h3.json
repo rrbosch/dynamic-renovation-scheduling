@@ -1,0 +1,43 @@
+{
+  "network": "anaheim",
+  "tap_backend": "fast",
+  "seed": 42,
+  "run_name": "exp2b/ana80_dcl_h3",
+  "instance": "instances/instance_ana80.json",
+  "training": {
+    "eval_interval": 1,
+    "n_eval_episodes": 50,
+    "time_budget": 172800,
+    "n_workers": 16,
+    "defer_eval": true,
+    "snapshot_interval_seconds": 3600,
+    "eval_seed": 42,
+    "n_episodes": 1000000
+  },
+  "agent": {
+    "agent_type": "dcl",
+    "extra": {
+      "class_weight": "balanced_sqrt",
+      "action_search": "sequential",
+      "policy_type": "xgboost",
+      "n_rounds": 100,
+      "samples_per_round": 5000,
+      "collect_steps": 0,
+      "rollout_horizon": 3,
+      "n_rollouts": 40,
+      "rollout_selection": "fixed",
+      "action_threshold": 0.5,
+      "initial_action": "policy",
+      "use_global_context": true,
+      "heuristic_policy": {
+        "agent_type": "valuedensity",
+        "extra": {
+          "max_concurrent": 28,
+          "risk_weight": 0.7914233754822292,
+          "degrad_weight": 1.8954993843603534,
+          "threshold": 0.9989619107011659
+        }
+      }
+    }
+  }
+}

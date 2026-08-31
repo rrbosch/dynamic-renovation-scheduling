@@ -28,10 +28,61 @@ References
 from __future__ import annotations
 
 import numpy as np
+import torch
+import torch.nn as nn
 
 from agents.fn.value_fn import ValueFn
 from env.mdp import State
 from env.network import NetworkData
+
+
+class GATLayer(nn.Module):
+    """Dense masked multi-head graph attention (module-level so the whole value
+    function pickles — checkpointing deep-copies and pickles it; a nested class
+    here killed the round-5 dqn_gnn run at its first checkpoint)."""
+
+    def __init__(self, in_dim: int, out_dim: int, heads: int, adj: torch.Tensor):
+        super().__init__()
+        assert out_dim % heads == 0
+        self.dh = out_dim // heads
+        self.heads = heads
+        self.W = nn.Linear(in_dim, out_dim, bias=False)
+        self.a_src = nn.Parameter(torch.empty(heads, self.dh))
+        self.a_dst = nn.Parameter(torch.empty(heads, self.dh))
+        nn.init.xavier_uniform_(self.W.weight)
+        nn.init.xavier_uniform_(self.a_src)
+        nn.init.xavier_uniform_(self.a_dst)
+        self.register_buffer('mask', torch.where(adj, 0.0, -torch.inf))
+
+    def forward(self, x):                      # x: (B, L, in_dim)
+        B = x.shape[0]
+        h = self.W(x).view(B, -1, self.heads, self.dh)      # (B,L,K,dh)
+        e_src = (h * self.a_src).sum(-1)                    # (B,L,K)
+        e_dst = (h * self.a_dst).sum(-1)
+        # e[b,i,j,k] = leakyrelu(e_src[b,i,k] + e_dst[b,j,k])
+        e = torch.nn.functional.leaky_relu(
+            e_src.unsqueeze(2) + e_dst.unsqueeze(1), 0.2)   # (B,L,L,K)
+        att = torch.softmax(e + self.mask[None, :, :, None], dim=2)
+        out = torch.einsum('bijk,bjkd->bikd', att, h)       # (B,L,K,dh)
+        return out.reshape(B, -1, self.heads * self.dh)
+
+
+class _GNNNet(nn.Module):
+    """GAT stack + pooled value head (module-level for picklability, see above)."""
+
+    def __init__(self, gats: nn.ModuleList, asset_link: np.ndarray, hidden_dim: int):
+        super().__init__()
+        self.gats = gats
+        self.register_buffer('al', torch.tensor(asset_link, dtype=torch.long))
+        self.head = nn.Sequential(nn.Linear(2 * hidden_dim, hidden_dim), nn.ReLU(),
+                                  nn.Linear(hidden_dim, 1))
+
+    def forward(self, x):
+        for g in self.gats:
+            x = torch.nn.functional.elu(g(x))
+        pooled = torch.cat([x[:, self.al, :].sum(dim=1),
+                            x.mean(dim=1)], dim=-1)          # (B, 2H)
+        return self.head(pooled).squeeze(-1)
 
 
 def build_link_graph(network: NetworkData) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
@@ -137,61 +188,17 @@ class GNNValueFn(ValueFn):
 
     # ---- model -----------------------------------------------------------
     def _build(self) -> None:
-        import torch
-        import torch.nn as nn
-
         L, H, K = self._L, self.hidden_dim, self.n_heads
         adj = torch.tensor(self._adj)
-
-        class GATLayer(nn.Module):
-            def __init__(self, in_dim, out_dim, heads):
-                super().__init__()
-                assert out_dim % heads == 0
-                self.dh = out_dim // heads
-                self.heads = heads
-                self.W = nn.Linear(in_dim, out_dim, bias=False)
-                self.a_src = nn.Parameter(torch.empty(heads, self.dh))
-                self.a_dst = nn.Parameter(torch.empty(heads, self.dh))
-                nn.init.xavier_uniform_(self.W.weight)
-                nn.init.xavier_uniform_(self.a_src)
-                nn.init.xavier_uniform_(self.a_dst)
-                self.register_buffer('mask', torch.where(adj, 0.0, -torch.inf))
-
-            def forward(self, x):                      # x: (B, L, in_dim)
-                B = x.shape[0]
-                h = self.W(x).view(B, -1, self.heads, self.dh)      # (B,L,K,dh)
-                e_src = (h * self.a_src).sum(-1)                    # (B,L,K)
-                e_dst = (h * self.a_dst).sum(-1)
-                # e[b,i,j,k] = leakyrelu(e_src[b,i,k] + e_dst[b,j,k])
-                e = torch.nn.functional.leaky_relu(
-                    e_src.unsqueeze(2) + e_dst.unsqueeze(1), 0.2)   # (B,L,L,K)
-                att = torch.softmax(e + self.mask[None, :, :, None], dim=2)
-                out = torch.einsum('bijk,bjkd->bikd', att, h)       # (B,L,K,dh)
-                return out.reshape(B, -1, self.heads * self.dh)
 
         layers = []
         in_dim = 9
         for _ in range(self.n_layers):
-            layers.append(GATLayer(in_dim, H, K))
+            layers.append(GATLayer(in_dim, H, K, adj))
             in_dim = H
         self._gat_layers = nn.ModuleList(layers)
 
-        class Net(nn.Module):
-            def __init__(self, gats, asset_link):
-                super().__init__()
-                self.gats = gats
-                self.register_buffer('al', torch.tensor(asset_link, dtype=torch.long))
-                self.head = nn.Sequential(nn.Linear(2 * H, H), nn.ReLU(),
-                                          nn.Linear(H, 1))
-
-            def forward(self, x):
-                for g in self.gats:
-                    x = torch.nn.functional.elu(g(x))
-                pooled = torch.cat([x[:, self.al, :].sum(dim=1),
-                                    x.mean(dim=1)], dim=-1)          # (B, 2H)
-                return self.head(pooled).squeeze(-1)
-
-        self._model = Net(self._gat_layers, self._asset_link).float()
+        self._model = _GNNNet(self._gat_layers, self._asset_link, H).float()
         self._optimizer = torch.optim.Adam(self._model.parameters(), lr=self.lr)
 
     # ---- fit / predict ---------------------------------------------------

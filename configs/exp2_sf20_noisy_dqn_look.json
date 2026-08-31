@@ -1,0 +1,60 @@
+{
+  "network": "sioux_falls",
+  "tap_backend": "fast",
+  "seed": 42,
+  "run_name": "exp2b/sf20_noisy_dqn_look",
+  "instance": "instances/instance_sf20_noisy.json",
+  "training": {
+    "time_budget": 172800,
+    "update_interval": 50,
+    "truncation_mode": "none",
+    "buffer_capacity": 200000,
+    "buffer_strategy": "stochastic_knockout",
+    "n_eval_episodes": 50,
+    "n_workers": 1,
+    "n_warmstart_states": 200000,
+    "warmstart": {
+      "agent_type": "explore_flip",
+      "extra": {
+        "base": {
+          "agent_type": "valuedensity",
+          "extra": {
+            "max_concurrent": 1,
+            "risk_weight": 1.642850797073399,
+            "degrad_weight": 1.5916820743351874,
+            "threshold": 0.8912871701201985
+          }
+        }
+      }
+    },
+    "defer_eval": true,
+    "snapshot_interval_seconds": 3600,
+    "early_stop_patience": 4,
+    "early_stop_tol": 0.0,
+    "early_stop_min_seconds": 14400,
+    "early_stop_episodes": 10,
+    "early_stop_interval_seconds": 3600,
+    "travel_surrogate": {
+      "enabled": true,
+      "min_labels": 100,
+      "refit_every": 100,
+      "label_every_episodes": 10,
+      "label_top_y": 5,
+      "promote_after": 0,
+      "fallback": "additive",
+      "feature_set": "engineered",
+      "target_transform": "symlog"
+    },
+    "eval_seed": 42,
+    "n_episodes": 1000000
+  },
+  "agent": {
+    "agent_type": "dqn",
+    "value_fn": "xgboost",
+    "action_gen": "local_search",
+    "extra": {
+      "surrogate_features": "lookahead",
+      "lookahead_K": 8
+    }
+  }
+}

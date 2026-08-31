@@ -193,6 +193,30 @@ def test_gnn_rejects_flat_augmenter_and_hstate_baseline():
         vf.set_baseline_mode('heuristic_state')
 
 
+def test_gnn_value_fn_survives_deepcopy_and_pickle():
+    """Regression for the round-5 dqn_gnn crash (job 25199216_76): the GAT
+    classes were local to _build(), so DQNAgent._save_checkpoint's
+    pickle.dump(theta_prev) failed at the FIRST checkpoint ("Can't pickle local
+    object 'GNNValueFn._build.<locals>.Net'") and killed the run ~57 min in.
+    Module-level classes must survive the exact deepcopy -> pickle path."""
+    pytest.importorskip("torch")
+    import copy
+    import pickle
+    from agents.fn.gnn_value_fn import GNNValueFn
+
+    network = load_sioux_falls(n_assets=6)
+    states, y = _training_set(n=80)
+    vf = GNNValueFn(network, finite_horizon=True, hidden_dim=16, n_heads=2,
+                    n_layers=1, epochs=2, batch_size=64)
+    vf.fit_targets(states, y[:80])
+    preds = vf.predict(states[:8])
+
+    theta_prev = copy.deepcopy(vf)          # what DQNAgent.update() snapshots
+    blob = pickle.dumps(theta_prev)         # what _save_checkpoint() pickles
+    vf2 = pickle.loads(blob)
+    np.testing.assert_allclose(vf2.predict(states[:8]), preds, rtol=1e-5)
+
+
 # ---------------------------------------------------------------------------
 # Gated VFA promotion
 # ---------------------------------------------------------------------------

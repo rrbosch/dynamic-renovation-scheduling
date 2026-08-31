@@ -1,0 +1,23 @@
+{
+  "network": "anaheim",
+  "tap_backend": "fast",
+  "seed": 42,
+  "instance": "instances/instance_ana40_corridor.json",
+  "training": {
+    "time_budget": 172800,
+    "n_eval_episodes": 50,
+    "early_stopping_seconds": 7200,
+    "n_workers": 1,
+    "eval_seed": 42,
+    "tap_rel_gap": 0.01,
+    "tap_cache_size": 50000
+  },
+  "agent": {
+    "agent_type": "optuna_heuristic",
+    "extra": {
+      "heuristic_type": "valuedensity",
+      "n_tuning_episodes": 30
+    }
+  },
+  "run_name": "exp2/ana40_corridor_optuna_valuedensity"
+}
