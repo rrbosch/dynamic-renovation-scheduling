@@ -646,6 +646,7 @@ def build_experiment(config: ExperimentConfig):
                 'param_space': _ht_space,
                 'factory': _ht_factory,
                 'tap_rel_gap': _ht_cfg.get('tap_rel_gap'),
+                'plateau_seconds': float(_ht_cfg.get('plateau_seconds', 0.0)),
             }
 
         trainer = PPOTrainer(agent, env, ppo_config, logger,

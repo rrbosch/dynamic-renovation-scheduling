@@ -46,7 +46,8 @@
       "agent_type": "valuedensity",
       "seconds": 14400,
       "n_episodes": 10,
-      "tap_rel_gap": 0.01
+      "tap_rel_gap": 0.01,
+      "plateau_seconds": 3600
     },
     "phase_loss_plateau_seconds": 3600
   },

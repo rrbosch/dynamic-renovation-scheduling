@@ -528,7 +528,7 @@ DCL-h20 wrap, remaining exp2b stamps/wrap re-runs — all PARKED; the exp2b tabl
 as the method-comparison backdrop). W5 (SDP bound) and W7 (GA) stay parked.
 
 **Stage nomenclature** (run-name grammar; a config is the ordered stage list it runs):
-- **HT** — heuristic tuning: Optuna valuedensity on the instance. Budget **4 h**.
+- **HT** — heuristic tuning: Optuna valuedensity on the instance. Budget **4 h**, stopping early after **1 h without a new best parameter set** (user, 2026-08-31).
 - **PT** — PPO warmstart: BC/imitation of the HT-tuned heuristic. Stop when the
   **training loss** has not improved for **1 h** (NEW criterion — current curriculum
   gates phase 0 on an episode count, phase 1 on eval-cost plateau; needs code).

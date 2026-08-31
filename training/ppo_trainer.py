@@ -196,10 +196,12 @@ class PPOTrainer:
             env.tap_fn.set_rel_gap(float(rel))
         n_eps = int(spec.get('n_episodes', 10))
         deadline = t_start + float(spec['seconds']) - already_elapsed
+        plateau_s = float(spec.get('plateau_seconds', 0.0))   # 0 = off
         gamma = env.config.gamma
         print(f"[HT] tuning {spec.get('agent_type', 'heuristic')} for "
               f"{spec['seconds']:.0f}s in-budget ({n_eps} CRN eps/trial"
-              f"{f', tap_rel_gap={rel}' if rel is not None else ''})")
+              f"{f', tap_rel_gap={rel}' if rel is not None else ''}"
+              f"{f', plateau={plateau_s:.0f}s' if plateau_s > 0 else ''})")
 
         def _suggest(trial, name, sp):
             t = sp['type']
@@ -212,7 +214,12 @@ class PPOTrainer:
             return trial.suggest_categorical(name, sp['choices'])
 
         n_done = 0
+        best_val, t_best = float('inf'), time.monotonic()
         while time.monotonic() < deadline:
+            if plateau_s > 0 and n_done > 0 and                     time.monotonic() - t_best > plateau_s:
+                print(f"[HT] plateau: no better parameter set for "
+                      f"{plateau_s:.0f}s ({n_done} trials) — stopping early.")
+                break
             trial = study.ask()
             params = {k: _suggest(trial, k, sp)
                       for k, sp in spec['param_space'].items()}
@@ -234,8 +241,11 @@ class PPOTrainer:
             if aborted:
                 study.tell(trial, state=optuna.trial.TrialState.PRUNED)
                 break
-            study.tell(trial, total / n_eps)
+            val = total / n_eps
+            study.tell(trial, val)
             n_done += 1
+            if val < best_val:
+                best_val, t_best = val, time.monotonic()
 
         if n_done == 0:
             print("[HT] no completed trial inside the HT window — keeping the "

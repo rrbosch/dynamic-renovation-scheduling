@@ -83,6 +83,7 @@ def _arm_HT_PT_T(inst: str, seed: int) -> dict:
     tr['curriculum_heuristic_tune'] = {
         'agent_type': 'valuedensity', 'seconds': HT_SECONDS,
         'n_episodes': 10, 'tap_rel_gap': 0.01,
+        'plateau_seconds': PLATEAU_S,     # stop HT after 1 h without a new best
     }
     tr['curriculum_phase0_episodes'] = 1_000_000  # plateau-governed
     tr['phase_loss_plateau_seconds'] = PLATEAU_S
@@ -97,6 +98,7 @@ def _arm_HT_PT_TS_T(inst: str, seed: int) -> dict:
     tr['curriculum_heuristic_tune'] = {
         'agent_type': 'valuedensity', 'seconds': HT_SECONDS,
         'n_episodes': 10, 'tap_rel_gap': 0.01,
+        'plateau_seconds': PLATEAU_S,     # stop HT after 1 h without a new best
     }
     tr['curriculum_phase0_episodes'] = 1_000_000
     tr['phase_loss_plateau_seconds'] = PLATEAU_S
