@@ -642,9 +642,15 @@ solves per run → bias%, MAPE%, Spearman; shell rebuilt via build_experiment so
 additive-LUT feature column matches training exactly) and `--probe-critic`
 (expected −V(s_t) vs realized discounted future cost over every eval-episode state
 → bias%, MAE%, Pearson, first/second-half-of-horizon bias split). Integration test
-in tests/test_exp3_suite.py. NOTE: block-A runs predate the pickling — their
-surrogate accuracy is unmeasurable post hoc (label counts from SLURM logs only);
-blocks B+C carry the data.
+in tests/test_exp3_suite.py. **Both probes also run ON-NODE** at the end of every
+posthoc_eval job (training.run_probes, default on; training.probe_solves, default
+1000) — the complete pipeline (train → eval → surrogate accuracy → critic
+calibration) happens on Snellius, writing per-run `surrogate_probe.json` /
+`critic_probe.json`; process_results.py then only AGGREGATES those (source
+column 'in-job' vs 'local'), recomputing locally only for legacy runs. NOTE:
+block-A runs predate all of this — their surrogate accuracy is unmeasurable post
+hoc (label counts from SLURM logs only); their critic probe runs locally;
+blocks B+C carry everything on-node.
 
 **Exit:** every cell of the 8-instance × ladder table has 5-seed mean ± CI from the
 standardized processor; PPO-narrative §5 built from it.

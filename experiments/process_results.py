@@ -252,6 +252,75 @@ def _eval_episode_frames(run_dir: Path):
     return out
 
 
+def probe_surrogate_one(ts, max_solves: int = 1000,
+                        fallback_kappas=None) -> dict:
+    """Per-run core: raw F2 predictions vs exact TAP on the most-demanded
+    UNLABELED closure configs from the surrogate's own demand tracker
+    (fallback_kappas used when the tracker is empty). Works on a live
+    surrogate (in-job, run.py) or a .load()ed one (local). Needs ts._exact."""
+    if not ts.fitted:
+        return {'n_labels': ts.n_labels, 'n_probe': 0, 'bias_pct': '',
+                'mape_pct': '', 'spearman': '', 'note': 'not fitted'}
+    reqs = getattr(ts, '_requests', {})
+    order_bits = getattr(ts, '_ORDER_BITS')
+    ranked = sorted(reqs.items(), key=lambda kv: -(kv[1] >> order_bits))
+    kappas = [np.frombuffer(k, dtype=np.uint8) for k, _ in ranked
+              if k not in ts._labels]
+    if not kappas and fallback_kappas is not None:
+        kappas = [k for k in fallback_kappas if k.tobytes() not in ts._labels]
+    kappas = kappas[:max_solves]
+    if not kappas:
+        return {'n_labels': ts.n_labels, 'n_probe': 0, 'bias_pct': '',
+                'mape_pct': '', 'spearman': '', 'note': 'no held-out configs'}
+    K = np.stack(kappas)
+    pred = ts.predict_evh(K)
+    assert ts._exact is not None, 'probe needs the exact travel model wired'
+    truth = np.array([ts._exact.evh_from_config(k) for k in K])
+    eps_ = np.maximum(np.abs(truth), 1e-9)
+    bias = float(100.0 * (pred - truth).mean() / max(truth.mean(), 1e-9))
+    mape = float(100.0 * np.mean(np.abs(pred - truth) / eps_))
+    try:
+        from scipy.stats import spearmanr
+        rho = float(spearmanr(pred, truth).statistic)
+    except Exception:
+        rho = ''
+    return {'n_labels': ts.n_labels, 'n_probe': len(K), 'bias_pct': bias,
+            'mape_pct': mape, 'spearman': rho, 'note': ''}
+
+
+def probe_critic_one(agent, gamma: float, frames) -> dict:
+    """Per-run core: expected future cost (-V(s_t), raw euros) vs realized
+    discounted future cost over every eval-episode state. `agent` must expose
+    predict_value (PPO); `frames` from _eval_episode_frames."""
+    from env.mdp import State
+    exp_all, real_all, t_all = [], [], []
+    T = None
+    for fr in frames:
+        c = fr['cost']
+        T = len(c)
+        real = np.zeros(T)
+        acc = 0.0
+        for j in range(T - 1, -1, -1):
+            acc = c[j] + gamma * acc
+            real[j] = acc
+        for j in range(T):
+            st = State(d=fr['d'][j], h=fr['h'][j], ell=fr['ell'][j],
+                       r=fr['r'][j], n_fail=fr['n_fail'][j],
+                       t=int(fr['t'][j]))
+            exp_all.append(-agent.predict_value(st))
+            real_all.append(real[j])
+            t_all.append(int(fr['t'][j]))
+    e = np.array(exp_all); r_ = np.array(real_all); t_ = np.array(t_all)
+    mr = max(float(r_.mean()), 1e-9)
+    half = (T or 2) // 2
+    return {'n_states': len(e),
+            'bias_pct': float(100.0 * (e - r_).mean() / mr),
+            'mae_pct': float(100.0 * np.abs(e - r_).mean() / mr),
+            'pearson': (float(np.corrcoef(e, r_)[0, 1]) if len(e) > 2 else ''),
+            'bias_pct_1st_half': float(100.0 * (e[t_ < half] - r_[t_ < half]).mean() / mr),
+            'bias_pct_2nd_half': float(100.0 * (e[t_ >= half] - r_[t_ >= half]).mean() / mr)}
+
+
 def probe_surrogate(namespace: str, max_solves: int = 1000,
                     out: str | None = None):
     """Held-out surrogate accuracy per run: raw F2 predictions vs exact TAP on
@@ -267,6 +336,16 @@ def probe_surrogate(namespace: str, max_solves: int = 1000,
         if not pkl.exists():
             continue
         instance, arm, seed = _parse_run(run_dir)
+        injob = run_dir / 'surrogate_probe.json'
+        if injob.exists():                      # computed on-node by run.py
+            m = json.loads(injob.read_text())
+            m.setdefault('note', '')
+            rows.append({'instance': instance, 'arm': arm, 'seed': seed,
+                         **{k: m.get(k, '') for k in
+                            ('n_labels', 'n_probe', 'bias_pct', 'mape_pct',
+                             'spearman', 'note')}, 'source': 'in-job'})
+            print(f'  {run_dir.name}: in-job probe -> {m}')
+            continue
         cfg = json.loads((run_dir / 'config.json').read_text())
         key = cfg['instance']
         if key not in shells:
@@ -280,57 +359,23 @@ def probe_surrogate(namespace: str, max_solves: int = 1000,
             print(f'  {run_dir.name}: config has no surrogate block — skipped')
             continue
         ts.load(str(pkl))
-        if not ts.fitted:
-            rows.append({'instance': instance, 'arm': arm, 'seed': seed,
-                         'n_labels': ts.n_labels, 'n_probe': 0,
-                         'bias_pct': '', 'mape_pct': '', 'spearman': '',
-                         'note': 'not fitted'})
-            continue
-        # held-out set: most-demanded unlabeled configs (tracker drops labeled)
-        reqs = getattr(ts, '_requests', {})
-        order_bits = getattr(ts, '_ORDER_BITS')
-        ranked = sorted(reqs.items(), key=lambda kv: -(kv[1] >> order_bits))
-        kappas = [np.frombuffer(k, dtype=np.uint8) for k, _ in ranked
-                  if k not in ts._labels]
-        if not kappas:   # fallback: eval-visited unlabeled configs
-            frames = _eval_episode_frames(run_dir) or []
-            seen = {}
-            for fr in frames:
-                if 'h' not in fr or 'ell' not in fr:
-                    break
-                for j in range(len(fr['t'])):
-                    kap = ((fr['h'][j] > 0) * 2 + ((fr['ell'][j] > 0) &
-                           (fr['h'][j] <= 0)) * 1).astype(np.uint8)
-                    if kap.any() and kap.tobytes() not in ts._labels:
-                        seen.setdefault(kap.tobytes(), kap)
-            kappas = list(seen.values())
-        kappas = kappas[:max_solves]
-        if not kappas:
-            rows.append({'instance': instance, 'arm': arm, 'seed': seed,
-                         'n_labels': ts.n_labels, 'n_probe': 0,
-                         'bias_pct': '', 'mape_pct': '', 'spearman': '',
-                         'note': 'no held-out configs'})
-            continue
-        K = np.stack(kappas)
-        pred = ts.predict_evh(K)
-        exact = ts._exact if ts._exact is not None else None
-        assert exact is not None, 'shell must carry the exact travel model'
-        truth = np.array([exact.evh_from_config(k) for k in K])
-        eps_ = np.maximum(np.abs(truth), 1e-9)
-        bias = float(100.0 * (pred - truth).mean() / max(truth.mean(), 1e-9))
-        mape = float(100.0 * np.mean(np.abs(pred - truth) / eps_))
-        try:
-            from scipy.stats import spearmanr
-            rho = float(spearmanr(pred, truth).statistic)
-        except Exception:
-            rho = ''
-        rows.append({'instance': instance, 'arm': arm, 'seed': seed,
-                     'n_labels': ts.n_labels, 'n_probe': len(K),
-                     'bias_pct': bias, 'mape_pct': mape, 'spearman': rho,
-                     'note': ''})
-        print(f'  {run_dir.name}: n_labels={ts.n_labels} probe={len(K)} '
-              f'bias={bias:+.1f}% mape={mape:.1f}% '
-              f'rho={rho if rho == "" else f"{rho:.3f}"}')
+        # fallback held-out set: closure configs visited in the eval episodes
+        fb = []
+        frames = _eval_episode_frames(run_dir) or []
+        seen = {}
+        for fr in frames:
+            if 'h' not in fr or 'ell' not in fr:
+                break
+            for j in range(len(fr['t'])):
+                kap = ((fr['h'][j] > 0) * 2 + ((fr['ell'][j] > 0) &
+                       (fr['h'][j] <= 0)) * 1).astype(np.uint8)
+                if kap.any():
+                    seen.setdefault(kap.tobytes(), kap)
+        fb = list(seen.values())
+        m = probe_surrogate_one(ts, max_solves, fallback_kappas=fb)
+        rows.append({'instance': instance, 'arm': arm, 'seed': seed, **m,
+                     'source': 'local'})
+        print(f'  {run_dir.name}: {m}')
     if rows:
         out_p = Path(out) if out else ns_dir / 'surrogate_probe.csv'
         with io.open(out_p, 'w', newline='') as f:
@@ -348,7 +393,6 @@ def probe_critic(namespace: str, out: str | None = None):
     (-V(s_t), raw euro units) vs realized discounted future cost, per state
     of every eval episode. Reports bias (signed, % of mean realized), MAE%,
     Pearson correlation, and the first-/second-half-of-horizon bias split."""
-    from env.mdp import State
     ns_dir = _ROOT / 'results' / namespace
     rows = []
     shells: dict[str, tuple] = {}
@@ -359,46 +403,26 @@ def probe_critic(namespace: str, out: str | None = None):
         if not frames or 'r' not in frames[0] or 'n_fail' not in frames[0]:
             continue
         instance, arm, seed = _parse_run(run_dir)
+        injob = run_dir / 'critic_probe.json'
+        if injob.exists():                      # computed on-node by run.py
+            m = json.loads(injob.read_text())
+            rows.append({'instance': instance, 'arm': arm, 'seed': seed,
+                         **{k: m.get(k, '') for k in
+                            ('n_states', 'bias_pct', 'mae_pct', 'pearson',
+                             'bias_pct_1st_half', 'bias_pct_2nd_half')},
+                         'source': 'in-job'})
+            print(f'  {run_dir.name}: in-job probe -> {m}')
+            continue
         cfg = json.loads((run_dir / 'config.json').read_text())
         key = (cfg['instance'], cfg['agent'].get('extra') is not None)
         if key not in shells:
             shells[key] = _build_shell(run_dir, null_tap=True)
         env, agent, trainer = shells[key]
         agent.load(str(run_dir / 'agent'))
-        gamma = env.config.gamma          # per-epoch (config.gamma is per-epoch)
-        exp_all, real_all, t_all = [], [], []
-        T = None
-        for fr in frames:
-            c = fr['cost']
-            T = len(c)
-            # realized discounted future cost from t: reverse recursion
-            real = np.zeros(T)
-            acc = 0.0
-            for j in range(T - 1, -1, -1):
-                acc = c[j] + gamma * acc
-                real[j] = acc
-            for j in range(T):
-                st = State(d=fr['d'][j], h=fr['h'][j], ell=fr['ell'][j],
-                           r=fr['r'][j], n_fail=fr['n_fail'][j],
-                           t=int(fr['t'][j]))
-                exp_all.append(-agent.predict_value(st))
-                real_all.append(real[j])
-                t_all.append(int(fr['t'][j]))
-        e = np.array(exp_all); r_ = np.array(real_all); t_ = np.array(t_all)
-        mr = max(float(r_.mean()), 1e-9)
-        bias = float(100.0 * (e - r_).mean() / mr)
-        mae = float(100.0 * np.abs(e - r_).mean() / mr)
-        corr = float(np.corrcoef(e, r_)[0, 1]) if len(e) > 2 else ''
-        half = (T or 2) // 2
-        b1 = float(100.0 * (e[t_ < half] - r_[t_ < half]).mean() / mr)
-        b2 = float(100.0 * (e[t_ >= half] - r_[t_ >= half]).mean() / mr)
-        rows.append({'instance': instance, 'arm': arm, 'seed': seed,
-                     'n_states': len(e), 'bias_pct': bias, 'mae_pct': mae,
-                     'pearson': corr, 'bias_pct_1st_half': b1,
-                     'bias_pct_2nd_half': b2})
-        print(f'  {run_dir.name}: n={len(e)} bias={bias:+.1f}% mae={mae:.1f}% '
-              f'corr={corr if corr == "" else f"{corr:.3f}"} '
-              f'(bias 1st/2nd half {b1:+.1f}/{b2:+.1f}%)')
+        m = probe_critic_one(agent, env.config.gamma, frames)
+        rows.append({'instance': instance, 'arm': arm, 'seed': seed, **m,
+                     'source': 'local'})
+        print(f'  {run_dir.name}: {m}')
     if rows:
         out_p = Path(out) if out else ns_dir / 'critic_probe.csv'
         with io.open(out_p, 'w', newline='') as f:

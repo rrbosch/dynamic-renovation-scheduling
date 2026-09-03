@@ -233,22 +233,38 @@ def test_surrogate_pickle_and_probes(tmp_path):
         assert (run_dir / 'travel_surrogate.pkl').exists()
         assert (run_dir / 'agent' / 'ppo_critic.pt').exists()
         assert (run_dir / 'posthoc_eval' / 'eval_episodes.csv').exists()
+        # in-job probes ran on-node (the full Snellius pipeline shape)
+        assert (run_dir / 'surrogate_probe.json').exists()
+        assert (run_dir / 'critic_probe.json').exists()
+        sj = json.loads((run_dir / 'surrogate_probe.json').read_text())
+        assert sj['n_labels'] >= 10
 
+        # namespace probes AGGREGATE the in-job JSONs (no recomputation)
         from experiments.process_results import probe_surrogate, probe_critic
         srows = probe_surrogate(ns, max_solves=25)
         assert len(srows) == 1
         r = srows[0]
+        assert r['source'] == 'in-job'
         assert r['n_labels'] >= 10
         if r['note'] == '':                       # fitted + held-out found
             assert np.isfinite(r['bias_pct']) and np.isfinite(r['mape_pct'])
-            assert 0 < r['n_probe'] <= 25
         crows = probe_critic(ns)
         assert len(crows) == 1
         c = crows[0]
+        assert c['source'] == 'in-job'
         assert c['n_states'] >= 3 * 100           # 3 episodes x T epochs
         assert np.isfinite(c['bias_pct']) and np.isfinite(c['mae_pct'])
         assert (ns_dir / 'surrogate_probe.csv').exists()
         assert (ns_dir / 'critic_probe.csv').exists()
+
+        # legacy path: remove the in-job JSONs -> local recomputation works
+        (run_dir / 'surrogate_probe.json').unlink()
+        (run_dir / 'critic_probe.json').unlink()
+        srows = probe_surrogate(ns, max_solves=10)
+        assert srows[0]['source'] == 'local'
+        crows = probe_critic(ns)
+        assert crows[0]['source'] == 'local'
+        assert np.isfinite(crows[0]['bias_pct'])
     finally:
         cfgp.unlink(missing_ok=True)
         shutil.rmtree(ns_dir, ignore_errors=True)

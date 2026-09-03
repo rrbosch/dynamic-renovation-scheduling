@@ -226,6 +226,28 @@ def _run_one(config_path: str, args, auto_resume: bool = False) -> None:
         from experiments.evaluate_checkpoints import posthoc_eval
         posthoc_eval(trainer=trainer, agent=agent, n_episodes=_n_pe,
                      save_episodes=True)
+
+        # W8 on-node probes (training.run_probes, default on with posthoc_eval):
+        # the complete pipeline — train, eval, surrogate accuracy, critic
+        # calibration — happens in the job; per-run JSONs feed
+        # process_results.py, which then only aggregates.
+        if bool((raw.get('training') or {}).get('run_probes', True)):
+            from experiments.process_results import (
+                probe_surrogate_one, probe_critic_one, _eval_episode_frames)
+            _rd = trainer.logger.run_dir
+            if _ts is not None:
+                _m = probe_surrogate_one(
+                    _ts, int((raw.get('training') or {}).get('probe_solves', 1000)))
+                with open(os.path.join(_rd, 'surrogate_probe.json'), 'w') as f:
+                    json.dump(_m, f, indent=2)
+                print(f"[probe] surrogate: {_m}")
+            if hasattr(agent, 'predict_value'):
+                _frames = _eval_episode_frames(Path(_rd))
+                if _frames:
+                    _m = probe_critic_one(agent, env.config.gamma, _frames)
+                    with open(os.path.join(_rd, 'critic_probe.json'), 'w') as f:
+                        json.dump(_m, f, indent=2)
+                    print(f"[probe] critic: {_m}")
     elif _defer:
         trainer.logger.save_agent(agent)
         print("\ndefer_eval=True: skipped in-line final eval. Evaluate the snapshots with:")
