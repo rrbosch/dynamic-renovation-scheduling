@@ -1918,5 +1918,53 @@
   "run_name": null,
   "seed": null,
   "block": "C"
+ },
+ {
+  "config": "configs/exp3_ana20_clairvoyant.json",
+  "run_name": null,
+  "seed": null,
+  "block": "D"
+ },
+ {
+  "config": "configs/exp3_ana20_mk_clairvoyant.json",
+  "run_name": null,
+  "seed": null,
+  "block": "D"
+ },
+ {
+  "config": "configs/exp3_ana40_clairvoyant.json",
+  "run_name": null,
+  "seed": null,
+  "block": "D"
+ },
+ {
+  "config": "configs/exp3_ana40_mk_clairvoyant.json",
+  "run_name": null,
+  "seed": null,
+  "block": "D"
+ },
+ {
+  "config": "configs/exp3_ana80_clairvoyant.json",
+  "run_name": null,
+  "seed": null,
+  "block": "D"
+ },
+ {
+  "config": "configs/exp3_ana80_mk_clairvoyant.json",
+  "run_name": null,
+  "seed": null,
+  "block": "D"
+ },
+ {
+  "config": "configs/exp3_ana150_clairvoyant.json",
+  "run_name": null,
+  "seed": null,
+  "block": "D"
+ },
+ {
+  "config": "configs/exp3_ana150_mk_clairvoyant.json",
+  "run_name": null,
+  "seed": null,
+  "block": "D"
  }
 ]

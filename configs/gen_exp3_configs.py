@@ -119,6 +119,28 @@ def _arm_TS_T(inst: str, seed: int) -> dict:
     return cfg
 
 
+    # Per-episode BCD budget for the clairvoyant floors (block D). BCD stops
+    # EARLY at its local optimum (max_sweeps=None), so these are caps, not
+    # spends — sized so 50 episodes / 16 workers fit the 58 h wall with slack.
+    # exp2's 1,200 s starved Anaheim (0 converged sweeps -> invalid bounds).
+
+
+CLAIR_BUDGET_S = {20: 7_200, 40: 7_200, 80: 14_400, 150: 28_800}
+
+
+def _arm_clairvoyant(inst: str) -> dict:
+    n = int(inst.split('ana')[1].split('_')[0])
+    return {
+        'network': 'anaheim', 'tap_backend': 'fast', 'seed': 42,
+        'instance': f'instances/instance_{inst}.json',
+        'training': {'n_episodes': 1, 'n_eval_episodes': 50, 'n_workers': 16,
+                     'eval_seed': 42},
+        'agent': {'agent_type': 'clairvoyant',
+                  'extra': {'use_dp': True,
+                            'time_budget_s': CLAIR_BUDGET_S[n]}},
+    }
+
+
 def _arm_R(inst: str, seed: int, horizon: int, local_search: bool) -> dict:
     cfg = copy.deepcopy(SEQ_TMPL)
     cfg['network'] = 'anaheim'
@@ -174,15 +196,28 @@ def main():
     for inst in INSTANCES:
         for seed in SEEDS:
             emit(inst, 'TS_T', _arm_TS_T(inst, seed), 'C')
+    n_c = len(reg)
+    # block D (appended 2026-09-03): clairvoyant floors, deterministic given
+    # CRN -> one run per instance; dispatchable any time (no dependencies).
+    for inst in INSTANCES:
+        cfg = _arm_clairvoyant(inst)
+        name = f'exp3_{_short(inst)}_clairvoyant'
+        cfg['run_name'] = f'exp3/{_short(inst)}_clairvoyant'
+        (HERE / f'{name}.json').write_text(json.dumps(cfg, indent=2) + '\n')
+        reg.append({'config': f'configs/{name}.json', 'run_name': None,
+                    'seed': None, 'block': 'D'})
 
     out = ROOT / 'hpc' / 'registries' / 'exp3.json'
     out.write_text(json.dumps(reg, indent=1) + '\n')
     print(f'wrote {len(reg)} configs -> {out.name}: '
           f'block A (trained) 0-{n_a - 1}, block B (R wraps) {n_a}-{n_b - 1}, '
-          f'block C (TS_T) {n_b}-{len(reg) - 1}')
+          f'block C (TS_T) {n_b}-{n_c - 1}, block D (clairvoyant) '
+          f'{n_c}-{len(reg) - 1}')
     print(f'dispatch A:    bash hpc/submit.sh hpc/registries/exp3.json 0-{n_a - 1}')
     print(f'dispatch B+C:  bash hpc/submit.sh hpc/registries/exp3.json '
-          f'{n_a}-{len(reg) - 1}   # after block A completes')
+          f'{n_a}-{n_c - 1}   # after block A completes')
+    print(f'dispatch D:    bash hpc/submit.sh hpc/registries/exp3.json '
+          f'{n_c}-{len(reg) - 1}   # anytime, parallel to B/C')
 
 
 if __name__ == '__main__':
