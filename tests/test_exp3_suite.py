@@ -190,3 +190,65 @@ def test_phase_loss_plateau_graduates_pt_and_ts(monkeypatch, capsys):
     assert 'Phase 0 graduation: training loss not improved' in out
     assert 'Phase 1 graduation: training objective' in out
     assert 'Phase 2: full environment training' in out
+
+
+def test_surrogate_pickle_and_probes(tmp_path):
+    """W8 probes: a surrogate-carrying PPO run persists travel_surrogate.pkl,
+    and process_results' surrogate + critic probes produce finite bias/accuracy
+    metrics from its artifacts (real sf20 TAP, tiny budget)."""
+    import shutil
+    from types import SimpleNamespace
+    ns = '_exp3_probe_test'
+    ns_dir = ROOT / 'results' / ns
+    shutil.rmtree(ns_dir, ignore_errors=True)
+    cfgd = {
+        'network': 'sioux_falls', 'tap_backend': 'fast', 'seed': 42,
+        'run_name': f'{ns}/sf20_TS_T_s42',
+        'instance': 'instances/instance_sf20.json',
+        'agent': {'agent_type': 'ppo'},
+        'training': {
+            'n_episodes': 60, 'eval_interval': 10**9, 'n_eval_episodes': 2,
+            'time_budget': 70.0, 'update_interval': 4, 'n_workers': 1,
+            'eval_seed': 42,
+            'curriculum_phase0_episodes': 0,
+            'curriculum_ts_only': True,
+            'phase_loss_plateau_seconds': 8.0,
+            'posthoc_eval': True, 'posthoc_eval_episodes': 3,
+            'travel_surrogate': {'enabled': True, 'min_labels': 10,
+                                 'refit_every': 10, 'label_every_episodes': 1,
+                                 'label_top_y': 3, 'promote_after': 0,
+                                 'fallback': 'additive',
+                                 'feature_set': 'engineered',
+                                 'target_transform': 'symlog'},
+        },
+    }
+    cfgp = ROOT / 'configs' / '_probe_test.json'
+    cfgp.write_text(json.dumps(cfgd))
+    try:
+        from experiments.run import _run_one
+        _run_one(str(cfgp),
+                 SimpleNamespace(run_name=None, resume=None, workers=None),
+                 auto_resume=True)
+        run_dir = ns_dir / 'sf20_TS_T_s42'
+        assert (run_dir / 'travel_surrogate.pkl').exists()
+        assert (run_dir / 'agent' / 'ppo_critic.pt').exists()
+        assert (run_dir / 'posthoc_eval' / 'eval_episodes.csv').exists()
+
+        from experiments.process_results import probe_surrogate, probe_critic
+        srows = probe_surrogate(ns, max_solves=25)
+        assert len(srows) == 1
+        r = srows[0]
+        assert r['n_labels'] >= 10
+        if r['note'] == '':                       # fitted + held-out found
+            assert np.isfinite(r['bias_pct']) and np.isfinite(r['mape_pct'])
+            assert 0 < r['n_probe'] <= 25
+        crows = probe_critic(ns)
+        assert len(crows) == 1
+        c = crows[0]
+        assert c['n_states'] >= 3 * 100           # 3 episodes x T epochs
+        assert np.isfinite(c['bias_pct']) and np.isfinite(c['mae_pct'])
+        assert (ns_dir / 'surrogate_probe.csv').exists()
+        assert (ns_dir / 'critic_probe.csv').exists()
+    finally:
+        cfgp.unlink(missing_ok=True)
+        shutil.rmtree(ns_dir, ignore_errors=True)

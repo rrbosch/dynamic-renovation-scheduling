@@ -643,6 +643,16 @@ class SurrogateTravel(TravelCostModel):
             out[need_model] = [self._evh_to_cost(float(v)) for v in evh]
         return out
 
+    def predict_evh(self, kappas: np.ndarray) -> np.ndarray:
+        """RAW model predictions (extra veh-hours) for (B, N) closure configs
+        — no label / nominal / promotion short-circuits, no demand counting.
+        The held-out accuracy probe's entry point (requires a fitted model)."""
+        if self._model is None:
+            raise RuntimeError("predict_evh requires a fitted model")
+        kappas = np.atleast_2d(np.asarray(kappas, dtype=np.uint8))
+        X = self._features(kappas)
+        return self._inverse_transform(self._model.predict(X).astype(np.float64))
+
     # ------------------------------------------------------------------
     # Checkpointing
     # ------------------------------------------------------------------

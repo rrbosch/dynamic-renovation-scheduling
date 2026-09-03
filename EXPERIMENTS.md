@@ -633,6 +633,18 @@ phase without HT/PT (`training.curriculum_ts_only` builds the F2 curriculum env 
 phase 0 disabled; surrogate warms up through the demand-labeling schedule alone),
 isolating TS against plain T. 40 arms, registry **280–319**; blocks B+C dispatch
 together: `bash hpc/submit.sh hpc/registries/exp3.json 120-319`.
+**+ Probes (2026-09-03, user-directed):** every run now persists its trained
+surrogate (`travel_surrogate.pkl`: model + label store + demand tracker, saved by
+run.py after training), and `process_results.py` gained two post-hoc probes —
+`--probe-surrogate` (raw F2 predictions vs exact TAP on the most-demanded UNLABELED
+closure configs from the run's own tracker, ≤ `--probe-solves` (default 1000) exact
+solves per run → bias%, MAPE%, Spearman; shell rebuilt via build_experiment so the
+additive-LUT feature column matches training exactly) and `--probe-critic`
+(expected −V(s_t) vs realized discounted future cost over every eval-episode state
+→ bias%, MAE%, Pearson, first/second-half-of-horizon bias split). Integration test
+in tests/test_exp3_suite.py. NOTE: block-A runs predate the pickling — their
+surrogate accuracy is unmeasurable post hoc (label counts from SLURM logs only);
+blocks B+C carry the data.
 
 **Exit:** every cell of the 8-instance × ladder table has 5-seed mean ± CI from the
 standardized processor; PPO-narrative §5 built from it.

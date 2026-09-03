@@ -201,6 +201,16 @@ def _run_one(config_path: str, args, auto_resume: bool = False) -> None:
     print("Training...")
     trainer.train(start_ep=start_ep, already_elapsed=already_elapsed)
 
+    # W8 surrogate probe input: persist the trained surrogate (model + label
+    # store + demand tracker) so its accuracy can be measured post-hoc
+    # (process_results.py --probe-surrogate).
+    _ts = getattr(trainer, 'travel_surrogate', None)
+    if _ts is not None:
+        _sp = os.path.join(trainer.logger.run_dir, 'travel_surrogate.pkl')
+        _ts.save(_sp)
+        print(f"[surrogate] saved (n_labels={_ts.n_labels}, "
+              f"fitted={_ts.fitted}) -> {_sp}")
+
     # Final evaluation. Precedence:
     #   training.posthoc_eval  — W8 in-job eval: the task runs the shared-CRN
     #     snapshot/final eval itself right after training (58 h walltime =
