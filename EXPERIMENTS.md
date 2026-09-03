@@ -620,6 +620,15 @@ rollout >48 h for 50 eps on sf20; Anaheim TAP ~10× dearer).
   on the seed-matched HT_PT_TS_T actors) = **120–279**, dispatch after A + resync.
   All arm types build-canaried (R arms fail only on the not-yet-existing actor dirs).
 
+**Block A results (2026-09-03; paper note `RL Paper` -> `notes/exp3-blockA-results-2026-09-03.md`).**
+120/120 runs completed with the in-job HT tune + eval (first zero-local-eval campaign);
+processor output `results/exp3/summary.csv`. Headline: **plain T is co-champion** — the
+full ladder helps modestly on 5/8 (−1..−7.5%), ties ana80, loses ana20 (+10%) and
+ana150_mk (+24%); **HT_PT_T is harmful at scale** (+31..+57%, seed-σ up to 55%) → TS
+mostly repairs PT's instability rather than adding on top of scratch. Markov twins
+1.35× (N=20) → 3.24× (N=150) costlier than gamma twins. Block B (R wraps, 120–279)
+is the remaining axis — dispatch next.
+
 **Exit:** every cell of the 8-instance × ladder table has 5-seed mean ± CI from the
 standardized processor; PPO-narrative §5 built from it.
 
