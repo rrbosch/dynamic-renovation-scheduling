@@ -651,6 +651,13 @@ column 'in-job' vs 'local'), recomputing locally only for legacy runs. NOTE:
 block-A runs predate all of this — their surrogate accuracy is unmeasurable post
 hoc (label counts from SLURM logs only); their critic probe runs locally;
 blocks B+C carry everything on-node.
+**+ Block D: clairvoyant floors (2026-09-03, user-directed)** — the exp3 suite had
+NO valid floors (exp2's Anaheim clairvoyants were budget-starved at 1,200 s/episode).
+8 configs (one per instance, deterministic given CRN), registry **320–327**,
+dispatchable parallel to B/C. Per-episode BCD caps 2 h/2 h/4 h/8 h for N=20/40/80/150
+(BCD stops early at its local optimum; check `bcd_converged` per episode before
+citing a floor). Markov twins valid as-is: BCD + evaluation run through
+env.stochastic_transition; the Gamma-assuming DP warm start affects tightness only.
 
 **Exit:** every cell of the 8-instance × ladder table has 5-seed mean ± CI from the
 standardized processor; PPO-narrative §5 built from it.
