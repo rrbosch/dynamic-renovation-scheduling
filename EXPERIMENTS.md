@@ -628,6 +628,11 @@ ana150_mk (+24%); **HT_PT_T is harmful at scale** (+31..+57%, seed-σ up to 55%)
 mostly repairs PT's instability rather than adding on top of scratch. Markov twins
 1.35× (N=20) → 3.24× (N=150) costlier than gamma twins. Block B (R wraps, 120–279)
 is the remaining axis — dispatch next.
+**+ Block C: TS_T (2026-09-03, user-directed after the HT_PT finding)** — surrogate
+phase without HT/PT (`training.curriculum_ts_only` builds the F2 curriculum env with
+phase 0 disabled; surrogate warms up through the demand-labeling schedule alone),
+isolating TS against plain T. 40 arms, registry **280–319**; blocks B+C dispatch
+together: `bash hpc/submit.sh hpc/registries/exp3.json 120-319`.
 
 **Exit:** every cell of the 8-instance × ladder table has 5-seed mean ± CI from the
 standardized processor; PPO-narrative §5 built from it.

@@ -574,7 +574,11 @@ def build_experiment(config: ExperimentConfig):
 
         curriculum_env = None
         heuristic_agent = None
-        if ppo_config.curriculum_phase0_episodes > 0:
+        # curriculum_ts_only (W8 TS_T arm): build the surrogate curriculum env
+        # even with Phase 0 disabled — Phase 1 (TS) then runs without any BC
+        # warmstart; the surrogate starts on the additive fallback and warms up
+        # through the demand-driven labeling schedule.
+        if ppo_config.curriculum_phase0_episodes > 0 or                 bool(tc_dict.get('curriculum_ts_only')):
             if travel_surrogate is not None:
                 # F2 curriculum (report §3.3): Phase 1 trains on the surrogate
                 # travel model (supersedes the F1 additive rung). NullTAP as

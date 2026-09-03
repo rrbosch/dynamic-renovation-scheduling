@@ -106,6 +106,19 @@ def _arm_HT_PT_TS_T(inst: str, seed: int) -> dict:
     return cfg
 
 
+def _arm_TS_T(inst: str, seed: int) -> dict:
+    # Surrogate phase WITHOUT heuristic tune or BC warmstart (added 2026-09-03
+    # after block A showed HT_PT harmful): isolates TS against plain T.
+    cfg = _base_ppo(inst, seed)
+    tr = cfg['training']
+    tr['curriculum_phase0_episodes'] = 0          # no HT, no PT
+    tr.pop('curriculum_heuristic', None)
+    tr['curriculum_ts_only'] = True               # F2 curriculum env anyway
+    tr['phase_loss_plateau_seconds'] = PLATEAU_S  # TS ends on 1 h plateau
+    # travel_surrogate: champion block stays (TS phase on F2)
+    return cfg
+
+
 def _arm_R(inst: str, seed: int, horizon: int, local_search: bool) -> dict:
     cfg = copy.deepcopy(SEQ_TMPL)
     cfg['network'] = 'anaheim'
@@ -154,14 +167,21 @@ def main():
             for h in R_HORIZONS:
                 emit(inst, f'HT_PT_TS_T_R{h}', _arm_R(inst, seed, h, False), 'B')
             emit(inst, 'HT_PT_TS_T_R20ls', _arm_R(inst, seed, 20, True), 'B')
+    n_b = len(reg)
+    # block C (appended 2026-09-03, AFTER block B so indices 0-279 stay
+    # stable): TS_T — dispatchable simultaneously with block B (trains from
+    # scratch, no actor dependency).
+    for inst in INSTANCES:
+        for seed in SEEDS:
+            emit(inst, 'TS_T', _arm_TS_T(inst, seed), 'C')
 
     out = ROOT / 'hpc' / 'registries' / 'exp3.json'
     out.write_text(json.dumps(reg, indent=1) + '\n')
     print(f'wrote {len(reg)} configs -> {out.name}: '
-          f'block A (trained) 0-{n_a - 1}, block B (R wraps) {n_a}-{len(reg) - 1}')
-    print('dispatch A:  bash hpc/submit.sh hpc/registries/exp3.json '
-          f'0-{n_a - 1}')
-    print(f'dispatch B:  bash hpc/submit.sh hpc/registries/exp3.json '
+          f'block A (trained) 0-{n_a - 1}, block B (R wraps) {n_a}-{n_b - 1}, '
+          f'block C (TS_T) {n_b}-{len(reg) - 1}')
+    print(f'dispatch A:    bash hpc/submit.sh hpc/registries/exp3.json 0-{n_a - 1}')
+    print(f'dispatch B+C:  bash hpc/submit.sh hpc/registries/exp3.json '
           f'{n_a}-{len(reg) - 1}   # after block A completes')
 
 

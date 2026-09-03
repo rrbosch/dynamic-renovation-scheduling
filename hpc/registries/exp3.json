@@ -1678,5 +1678,245 @@
   "run_name": null,
   "seed": null,
   "block": "B"
+ },
+ {
+  "config": "configs/exp3_ana20_TS_T_s42.json",
+  "run_name": null,
+  "seed": null,
+  "block": "C"
+ },
+ {
+  "config": "configs/exp3_ana20_TS_T_s43.json",
+  "run_name": null,
+  "seed": null,
+  "block": "C"
+ },
+ {
+  "config": "configs/exp3_ana20_TS_T_s44.json",
+  "run_name": null,
+  "seed": null,
+  "block": "C"
+ },
+ {
+  "config": "configs/exp3_ana20_TS_T_s45.json",
+  "run_name": null,
+  "seed": null,
+  "block": "C"
+ },
+ {
+  "config": "configs/exp3_ana20_TS_T_s46.json",
+  "run_name": null,
+  "seed": null,
+  "block": "C"
+ },
+ {
+  "config": "configs/exp3_ana20_mk_TS_T_s42.json",
+  "run_name": null,
+  "seed": null,
+  "block": "C"
+ },
+ {
+  "config": "configs/exp3_ana20_mk_TS_T_s43.json",
+  "run_name": null,
+  "seed": null,
+  "block": "C"
+ },
+ {
+  "config": "configs/exp3_ana20_mk_TS_T_s44.json",
+  "run_name": null,
+  "seed": null,
+  "block": "C"
+ },
+ {
+  "config": "configs/exp3_ana20_mk_TS_T_s45.json",
+  "run_name": null,
+  "seed": null,
+  "block": "C"
+ },
+ {
+  "config": "configs/exp3_ana20_mk_TS_T_s46.json",
+  "run_name": null,
+  "seed": null,
+  "block": "C"
+ },
+ {
+  "config": "configs/exp3_ana40_TS_T_s42.json",
+  "run_name": null,
+  "seed": null,
+  "block": "C"
+ },
+ {
+  "config": "configs/exp3_ana40_TS_T_s43.json",
+  "run_name": null,
+  "seed": null,
+  "block": "C"
+ },
+ {
+  "config": "configs/exp3_ana40_TS_T_s44.json",
+  "run_name": null,
+  "seed": null,
+  "block": "C"
+ },
+ {
+  "config": "configs/exp3_ana40_TS_T_s45.json",
+  "run_name": null,
+  "seed": null,
+  "block": "C"
+ },
+ {
+  "config": "configs/exp3_ana40_TS_T_s46.json",
+  "run_name": null,
+  "seed": null,
+  "block": "C"
+ },
+ {
+  "config": "configs/exp3_ana40_mk_TS_T_s42.json",
+  "run_name": null,
+  "seed": null,
+  "block": "C"
+ },
+ {
+  "config": "configs/exp3_ana40_mk_TS_T_s43.json",
+  "run_name": null,
+  "seed": null,
+  "block": "C"
+ },
+ {
+  "config": "configs/exp3_ana40_mk_TS_T_s44.json",
+  "run_name": null,
+  "seed": null,
+  "block": "C"
+ },
+ {
+  "config": "configs/exp3_ana40_mk_TS_T_s45.json",
+  "run_name": null,
+  "seed": null,
+  "block": "C"
+ },
+ {
+  "config": "configs/exp3_ana40_mk_TS_T_s46.json",
+  "run_name": null,
+  "seed": null,
+  "block": "C"
+ },
+ {
+  "config": "configs/exp3_ana80_TS_T_s42.json",
+  "run_name": null,
+  "seed": null,
+  "block": "C"
+ },
+ {
+  "config": "configs/exp3_ana80_TS_T_s43.json",
+  "run_name": null,
+  "seed": null,
+  "block": "C"
+ },
+ {
+  "config": "configs/exp3_ana80_TS_T_s44.json",
+  "run_name": null,
+  "seed": null,
+  "block": "C"
+ },
+ {
+  "config": "configs/exp3_ana80_TS_T_s45.json",
+  "run_name": null,
+  "seed": null,
+  "block": "C"
+ },
+ {
+  "config": "configs/exp3_ana80_TS_T_s46.json",
+  "run_name": null,
+  "seed": null,
+  "block": "C"
+ },
+ {
+  "config": "configs/exp3_ana80_mk_TS_T_s42.json",
+  "run_name": null,
+  "seed": null,
+  "block": "C"
+ },
+ {
+  "config": "configs/exp3_ana80_mk_TS_T_s43.json",
+  "run_name": null,
+  "seed": null,
+  "block": "C"
+ },
+ {
+  "config": "configs/exp3_ana80_mk_TS_T_s44.json",
+  "run_name": null,
+  "seed": null,
+  "block": "C"
+ },
+ {
+  "config": "configs/exp3_ana80_mk_TS_T_s45.json",
+  "run_name": null,
+  "seed": null,
+  "block": "C"
+ },
+ {
+  "config": "configs/exp3_ana80_mk_TS_T_s46.json",
+  "run_name": null,
+  "seed": null,
+  "block": "C"
+ },
+ {
+  "config": "configs/exp3_ana150_TS_T_s42.json",
+  "run_name": null,
+  "seed": null,
+  "block": "C"
+ },
+ {
+  "config": "configs/exp3_ana150_TS_T_s43.json",
+  "run_name": null,
+  "seed": null,
+  "block": "C"
+ },
+ {
+  "config": "configs/exp3_ana150_TS_T_s44.json",
+  "run_name": null,
+  "seed": null,
+  "block": "C"
+ },
+ {
+  "config": "configs/exp3_ana150_TS_T_s45.json",
+  "run_name": null,
+  "seed": null,
+  "block": "C"
+ },
+ {
+  "config": "configs/exp3_ana150_TS_T_s46.json",
+  "run_name": null,
+  "seed": null,
+  "block": "C"
+ },
+ {
+  "config": "configs/exp3_ana150_mk_TS_T_s42.json",
+  "run_name": null,
+  "seed": null,
+  "block": "C"
+ },
+ {
+  "config": "configs/exp3_ana150_mk_TS_T_s43.json",
+  "run_name": null,
+  "seed": null,
+  "block": "C"
+ },
+ {
+  "config": "configs/exp3_ana150_mk_TS_T_s44.json",
+  "run_name": null,
+  "seed": null,
+  "block": "C"
+ },
+ {
+  "config": "configs/exp3_ana150_mk_TS_T_s45.json",
+  "run_name": null,
+  "seed": null,
+  "block": "C"
+ },
+ {
+  "config": "configs/exp3_ana150_mk_TS_T_s46.json",
+  "run_name": null,
+  "seed": null,
+  "block": "C"
  }
 ]
