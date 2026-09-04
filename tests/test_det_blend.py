@@ -199,10 +199,25 @@ def _stub_trainer(monkeypatch, training_overrides, rewards=-1.0):
 
 
 def test_phase2_rung_ladder_and_eval_isolation(monkeypatch):
+    import time as _time
+    from types import SimpleNamespace
     trainer, seen = _stub_trainer(monkeypatch, {
         'time_budget': 8.0, 'det_blend_rungs': 5,
-        'det_blend_plateau_seconds': 0.15,     # constant rewards -> plateau fires
+        'det_blend_plateau_seconds': 0.15,
     })
+    # STRICTLY DECLINING rewards: the EMA never makes a new best, so the
+    # plateau fires deterministically. (Exactly-constant rewards are flaky:
+    # the EMA update 0.9*x + 0.1*x drifts by +-1 ulp, and an upward drift
+    # counts as strict improvement and resets the timer forever.)
+    state = {'v': 0.0}
+
+    def declining_collect(collect_env, phase, start_ep, n_batch):
+        seen.append(trainer.env.config.det_blend)
+        state['v'] -= 0.01
+        _time.sleep(0.002)
+        return SimpleNamespace(rewards=[-1.0 + state['v']] * 12)
+
+    monkeypatch.setattr(trainer, '_collect_batch', declining_collect)
     base_cfg = trainer.env.config
     trainer.train()
     assert trainer.env.config is base_cfg                # restored, same object
