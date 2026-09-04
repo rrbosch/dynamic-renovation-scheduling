@@ -662,8 +662,10 @@ env.stochastic_transition; the Gamma-assuming DP warm start affects tightness on
 curriculum: per-asset degradation increment = det_blend·E[increment] +
 (1−det_blend)·sampled (gamma: mean a/beta with restriction-scaled a; wiener: diffusion
 scaled by 1−det_blend; markov: det_blend·min(p,1)/K + (1−det_blend)·advance/K —
-lifespan-preserving at every det_blend, off-grid d during blended training accepted;
-markov renovation unblended). Rung ladder in PPO Phase 2 (`training.det_blend_rungs=5`
+lifespan-preserving at every det_blend, off-grid d during blended training accepted,
+escalating hazard via the analytic continuation p(d) = x·2^min(d·K, K−1) (user,
+2026-09-04 — smooth doubling per stage, exact at grid points); markov renovation
+unblended). Rung ladder in PPO Phase 2 (`training.det_blend_rungs=5`
 → α ∈ {1,.75,.5,.25,0}; advance on `det_blend_plateau_seconds` (1 h) EMA-reward plateau
 or the deadline cap remaining/(rungs remaining) — the α=0 rung is guaranteed ≥1/5 of
 phase-2 time). The blended config exists ONLY around `_collect_batch`

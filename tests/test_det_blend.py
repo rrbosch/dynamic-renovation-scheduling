@@ -117,6 +117,34 @@ def test_markov_blend_partial_is_off_grid_and_clamps():
     assert np.all(out_hi <= 1.0)
 
 
+def test_markov_blend_hazard_is_analytic():
+    """Under blending, the escalating hazard is p(d) = x*2^min(d*K, K-1) —
+    smooth between tiers (two d values with the SAME rounded tier get
+    DIFFERENT increments), exact at grid points, capped at the last state."""
+    e_fail, dt, K = 14.0, 0.5, 4
+    x = (2.0 - 2.0 ** (1 - K)) * dt / e_fail
+    alpha0 = np.full(3, 0.8); beta = np.full(3, 0.8 * e_fail); ell = np.zeros(3)
+    d = np.array([0.30, 0.45, 0.95])   # tiers round to 1, 2, 3
+    out = markov_degrade_step(d, alpha0, beta, ell, dt, np.ones(3) * 0.999,
+                              n_states=K, hazard='escalating', det_blend=1.0)
+    expo = np.minimum(d * K, K - 1)    # cap at the last pre-failure state
+    expected = np.minimum(1.0, d + np.minimum(x * 2.0 ** expo, 1.0) / K)
+    np.testing.assert_allclose(out, expected, rtol=0, atol=1e-15)
+    # smoothness: d=0.30 and d=0.20 both round to tier 1, but analytic p differs
+    d2 = np.array([0.20, 0.30])
+    out2 = markov_degrade_step(d2, alpha0[:2], beta[:2], ell[:2], dt,
+                               np.ones(2) * 0.999, n_states=K,
+                               hazard='escalating', det_blend=1.0)
+    inc2 = out2 - d2
+    assert inc2[1] > inc2[0]           # doubling with d, not with the tier
+    # grid point: analytic == tier ladder exactly
+    d3 = np.array([0.5])
+    out3 = markov_degrade_step(d3, alpha0[:1], beta[:1], ell[:1], dt,
+                               np.zeros(1), n_states=K,
+                               hazard='escalating', det_blend=1.0)
+    np.testing.assert_allclose(out3 - d3, (x * 2.0 ** 2) / K, rtol=0, atol=1e-15)
+
+
 def test_stochastic_transition_threads_det_blend():
     from env.mdp import EnvConfig, InfraEnv
     from env.network import load_sioux_falls

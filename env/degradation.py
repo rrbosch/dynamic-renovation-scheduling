@@ -100,10 +100,11 @@ def markov_degrade_step(
     of gamma_step's mean blend (lifespan-preserving at every det_blend). At
     det_blend > 0 fractional increments push d OFF the 1/K grid during blended
     TRAINING episodes (accepted: episodes reset from d_init, evaluation always
-    runs at det_blend=0); the hazard state y = round(d*K) then reads the
-    nearest tier. det_blend=0 (default) is bit-identical to the historical
-    chain; u is consumed regardless, keeping the CRN stream position
-    blend-independent.
+    runs at det_blend=0); the escalating hazard then uses the ANALYTIC
+    continuation p(d) = x * 2^min(d*K, K-1) — doubling per stage, equal to the
+    tier ladder at grid points, smooth between them. det_blend=0 (default) is
+    bit-identical to the historical chain (tier lookup y = round(d*K)); u is
+    consumed regardless, keeping the CRN stream position blend-independent.
 
     Classic discrete-state MR&R deterioration model: each epoch the asset
     advances one condition state (d += 1/n_states) with probability p, else
@@ -137,10 +138,20 @@ def markov_degrade_step(
         p = n_states * dt / e_fail
     elif hazard == 'escalating':
         x = (2.0 - 2.0 ** (1 - n_states)) * dt / e_fail
-        # current state index from the condition grid (d_init off-grid rounds
-        # to the nearest state; failed assets are handled by the advance clamp)
-        y = np.clip(np.round(d * n_states), 0, n_states - 1)
-        p = x * 2.0 ** y
+        if det_blend > 0.0:
+            # Blended trajectories live off the 1/K grid: use the ANALYTIC
+            # continuation of the doubling ladder (user, 2026-09-04),
+            # p(d) = x * 2^(d*K) — doubling per stage, so the exponent is
+            # d*K; equals the tier ladder exactly at grid points and is
+            # smooth between them. Exponent capped at the last pre-failure
+            # state (mirror of the tier clip below).
+            p = x * 2.0 ** np.minimum(d * n_states, n_states - 1)
+        else:
+            # current state index from the condition grid (d_init off-grid
+            # rounds to the nearest state; failed assets are handled by the
+            # advance clamp)
+            y = np.clip(np.round(d * n_states), 0, n_states - 1)
+            p = x * 2.0 ** y
     else:
         raise ValueError(f"unknown markov hazard {hazard!r} "
                          f"(expected 'uniform' | 'escalating')")
