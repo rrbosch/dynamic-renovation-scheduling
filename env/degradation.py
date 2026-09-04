@@ -25,6 +25,7 @@ def gamma_step(
     dt: float,
     u: np.ndarray,
     restrict_degrad_multiplier: float = 0.5,
+    det_blend: float = 0.0,
 ) -> np.ndarray:
     """
     Vectorized Gamma increment over N assets via inverse-CDF of given uniforms.
@@ -32,6 +33,13 @@ def gamma_step(
     u: (N,) uniforms in [0, 1) — the shared random quantiles.
     restrict_degrad_multiplier: fraction of alpha0 active under load restriction.
       0.5 = rate halved, 1.0 = no effect, 0.0 = degradation fully stopped.
+    det_blend: semi-deterministic blend weight (W8 CV curriculum): the applied
+      increment is det_blend * E[increment] + (1 - det_blend) * sampled, with
+      E = a/beta computed from the SAME restriction-scaled shape (so restriction
+      still halves the mean rate at det_blend=1). 0.0 (default) = fully
+      stochastic — bit-identical to the historical transition. The raw
+      increment is blended BEFORE the clamp; u is consumed regardless of
+      det_blend so the CRN stream position is blend-independent.
 
     Returns updated d, shape (N,).
     """
@@ -41,6 +49,8 @@ def gamma_step(
     # a standard Gamma(shape=a, scale=1) variate at quantile u. Scale by 1/beta.
     delta = gammaincinv(np.maximum(a, 1e-12), u) / beta
     delta = np.where(a > 0.0, delta, 0.0)   # a==0 (degradation stopped) -> no increment
+    if det_blend > 0.0:
+        delta = det_blend * (a / beta) + (1.0 - det_blend) * delta
     return np.minimum(1.0, d + delta)
 
 
@@ -50,16 +60,20 @@ def wiener_step(
     sigma_h: float | np.ndarray,
     dt: float,
     eps: np.ndarray,
+    det_blend: float = 0.0,
 ) -> np.ndarray:
     """
     Vectorized Wiener step over N assets using given standard-normal draws.
 
     eps: (N,) standard normal draws — the shared random increments.
     Only advances assets where h > 0 (under active renovation).
+    det_blend (W8 CV curriculum) scales the DIFFUSION by (1 - det_blend); the
+    drift is the mean, so the blend is mean-preserving and det_blend=1 equals
+    the sigma_h=0 deterministic path. Default 0.0 = unchanged behavior.
     Returns updated h, shape (N,).
     """
     under_renovation = h > 0
-    h_new = h - mu_h * dt + sigma_h * np.sqrt(dt) * eps
+    h_new = h - mu_h * dt + (1.0 - det_blend) * sigma_h * np.sqrt(dt) * eps
     return np.where(under_renovation, h_new, h)
 
 
@@ -77,8 +91,19 @@ def markov_degrade_step(
     restrict_degrad_multiplier: float = 0.5,
     n_states: int = 10,
     hazard: str = 'uniform',
+    det_blend: float = 0.0,
 ) -> np.ndarray:
     """Advance-one-state Markov deterioration chain on a 1/n_states grid.
+
+    det_blend (W8 CV curriculum): the applied increment is the convex blend
+    det_blend * min(p,1)/K + (1-det_blend) * advance/K — the discrete analogue
+    of gamma_step's mean blend (lifespan-preserving at every det_blend). At
+    det_blend > 0 fractional increments push d OFF the 1/K grid during blended
+    TRAINING episodes (accepted: episodes reset from d_init, evaluation always
+    runs at det_blend=0); the hazard state y = round(d*K) then reads the
+    nearest tier. det_blend=0 (default) is bit-identical to the historical
+    chain; u is consumed regardless, keeping the CRN stream position
+    blend-independent.
 
     Classic discrete-state MR&R deterioration model: each epoch the asset
     advances one condition state (d += 1/n_states) with probability p, else
@@ -120,8 +145,13 @@ def markov_degrade_step(
         raise ValueError(f"unknown markov hazard {hazard!r} "
                          f"(expected 'uniform' | 'escalating')")
     p = (1.0 - (1.0 - restrict_degrad_multiplier) * ell) * p
-    advance = u < np.minimum(p, 1.0)
-    d_new = np.minimum(1.0, d + advance * (1.0 / n_states))
+    pc = np.minimum(p, 1.0)
+    advance = u < pc
+    if det_blend > 0.0:
+        inc = (det_blend * pc + (1.0 - det_blend) * advance) * (1.0 / n_states)
+    else:
+        inc = advance * (1.0 / n_states)
+    d_new = np.minimum(1.0, d + inc)
     # Snap to the absorbing state within float tolerance: 1/n_states summed
     # n_states times lands at 0.999... < 1.0, which would silently demand an
     # extra transition (+1/p epochs of lifespan, ~+10% at sf20 values).

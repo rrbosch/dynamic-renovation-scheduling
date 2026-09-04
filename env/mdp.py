@@ -63,6 +63,14 @@ class EnvConfig:
     # Markov hazard shape: 'uniform' (same advance probability in every state)
     # or 'escalating' (probability doubles per state: x/2x/4x/... — Exp-3, W8).
     markov_hazard: str = 'uniform'
+    # Semi-deterministic dynamics blend (W8 CV curriculum): per-asset
+    # degradation increment = det_blend * E[increment] + (1-det_blend) *
+    # sampled increment (Wiener diffusion scaled by 1-det_blend).
+    # TRAINER-INTERNAL AND TRANSIENT: set only by PPOTrainer via
+    # dataclasses.replace around Phase-2 collection batches. Never set this in
+    # an instance JSON; every evaluation phase must see 0.0 (real dynamics —
+    # PPOTrainer.evaluate asserts it).
+    det_blend: float = 0.0
     eta_ren: float = 0.05
     eta_load: float = 0.50
     restrict_degrad_multiplier: float = 0.5   # degradation rate multiplier reduction under restriction
@@ -400,14 +408,17 @@ class InfraEnv:
 
         if cfg.dynamics == 'gamma_wiener':
             d_new = gamma_step(s_post.d, cfg.alpha0, cfg.beta, s_post.ell, cfg.dt, u,
-                               restrict_degrad_multiplier=cfg.restrict_degrad_multiplier)
-            h_new = wiener_step(s_post.h, cfg.mu_h, cfg.sigma_h, cfg.dt, eps)
+                               restrict_degrad_multiplier=cfg.restrict_degrad_multiplier,
+                               det_blend=cfg.det_blend)
+            h_new = wiener_step(s_post.h, cfg.mu_h, cfg.sigma_h, cfg.dt, eps,
+                                det_blend=cfg.det_blend)
         elif cfg.dynamics == 'markov':
             d_new = markov_degrade_step(s_post.d, cfg.alpha0, cfg.beta, s_post.ell,
                                         cfg.dt, u,
                                         restrict_degrad_multiplier=cfg.restrict_degrad_multiplier,
                                         n_states=cfg.markov_n_states,
-                                        hazard=cfg.markov_hazard)
+                                        hazard=cfg.markov_hazard,
+                                        det_blend=cfg.det_blend)
             if np.all(np.asarray(cfg.sigma_h) == 0.0):
                 # De-varianced instances (Exp-3, W8: sigma_h = 0 removes
                 # renovation-duration variance): deterministic drift progress.
@@ -415,6 +426,8 @@ class InfraEnv:
                 # generation explicitly removed.
                 h_new = wiener_step(s_post.h, cfg.mu_h, 0.0, cfg.dt, eps)
             else:
+                # NOTE: geometric completion has no meaningful det_blend
+                # (Bernoulli event; h carries no progress signal) — unblended.
                 h_new = markov_renovation_step(s_post.h, cfg.mu_h, cfg.dt, eps)
         else:
             raise ValueError(f"unknown dynamics {cfg.dynamics!r} "

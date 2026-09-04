@@ -132,6 +132,14 @@ class PPOConfig:
     phase_loss_plateau_seconds: float = 0.0
     # Phase 2
     curriculum_reset_critic: bool = False
+    # W8 CV curriculum: semi-deterministic dynamics rung ladder in Phase 2.
+    # det_blend_rungs = r > 1 activates alpha_i = 1 - i/(r-1) (r=5 ->
+    # {1, .75, .5, .25, 0}); each rung advances on a det_blend_plateau_seconds
+    # plateau of the training objective (EMA batch reward, reset per rung) or
+    # its deadline cap (remaining budget / rungs remaining). 0 = off (legacy).
+    # Collection-only: every evaluate() sees det_blend=0 (asserted).
+    det_blend_rungs: int = 0
+    det_blend_plateau_seconds: float = 3600.0
 
 
 class PPOTrainer:
@@ -447,30 +455,97 @@ class PPOTrainer:
         print("[Curriculum] Phase 2: full environment training.")
         n_episodes = cfg.n_episodes if cfg.n_episodes else sys.maxsize
         phase2_eps = 0
-        while phase2_eps < n_episodes:
-            if _budget_exceeded():
-                print(f"Time budget reached after {global_ep} total episodes.")
-                break
-            n_batch = min(cfg.update_interval, n_episodes - phase2_eps)
-            rollout = self._collect_batch(self.env, "training", global_ep, n_batch)
-            stats = self.agent.update_ppo(rollout)
-            _prev_ge = global_ep
-            global_ep += n_batch
-            phase2_eps += n_batch
 
-            if global_ep // cfg.eval_interval > _prev_ge // cfg.eval_interval:
-                results = self.evaluate(cfg.n_eval_episodes)
-                elapsed = time.monotonic() - t_start
-                self.logger.log_step(global_ep, {
-                    **stats,
-                    'mean_cost': results['mean_cost'],
-                    'std_cost': results['std_cost'],
-                    'phase': 2,
-                })
-                print(f"[Phase 2] ep {global_ep:5d} | {elapsed:6.0f}s | "
-                      f"mean_cost={results['mean_cost']:.2f} "
-                      f"± {results['std_cost']:.2f} | "
-                      f"l_clip={stats['l_clip']:.4f} entropy={stats['entropy']:.4f}")
+        # W8 CV curriculum (det_blend rung ladder): alpha_i = 1 - i/(rungs-1),
+        # e.g. rungs=5 -> {1, .75, .5, .25, 0}. A rung advances when its
+        # training objective (EMA(0.9) of batch mean reward, reset per rung —
+        # the reward scale shifts as alpha drops) has not strictly improved for
+        # det_blend_plateau_seconds, OR when the rung exceeds its deadline cap:
+        # (remaining budget at rung entry) / (rungs remaining). The final rung
+        # (alpha=0) has neither exit — plain exact training to budget end, and
+        # the cap guarantees it >= 1/rungs of the phase-2 budget. The blended
+        # config exists ONLY around _collect_batch (restore in finally), so
+        # update_ppo / logging / evaluate always see real dynamics.
+        import dataclasses
+        base_env_cfg = self.env.config
+        assert base_env_cfg.det_blend == 0.0, \
+            "Phase 2 must start on real dynamics (det_blend=0)"
+        _db_rungs = int(cfg.det_blend_rungs)
+        _db_on = _db_rungs > 1
+        _db_i = 0
+        _db_deadline = (t_start - already_elapsed + cfg.time_budget
+                        if use_budget else None)
+
+        def _db_alpha(i):
+            return max(0.0, 1.0 - i / (_db_rungs - 1)) if _db_on else 0.0
+
+        def _db_enter_rung(i):
+            nonlocal _db_entry_t, _db_cap, _db_ema, _db_best, _db_best_t
+            _db_entry_t = time.monotonic()
+            _db_ema = _db_best = None
+            _db_best_t = _db_entry_t
+            remaining = ((_db_deadline - _db_entry_t) if _db_deadline is not None
+                         else float('inf'))
+            _db_cap = remaining / max(1, _db_rungs - i)
+            print(f"[det-blend] rung {i}: alpha={_db_alpha(i):.2f} "
+                  f"(cap {_db_cap:.0f}s, plateau {cfg.det_blend_plateau_seconds:.0f}s)")
+
+        _db_entry_t = _db_cap = _db_ema = _db_best = _db_best_t = None
+        if _db_on:
+            _db_enter_rung(0)
+
+        try:
+            while phase2_eps < n_episodes:
+                if _budget_exceeded():
+                    print(f"Time budget reached after {global_ep} total episodes.")
+                    break
+                n_batch = min(cfg.update_interval, n_episodes - phase2_eps)
+                _alpha = _db_alpha(_db_i)
+                if _alpha > 0.0:
+                    self.env.config = dataclasses.replace(base_env_cfg,
+                                                          det_blend=_alpha)
+                try:
+                    rollout = self._collect_batch(self.env, "training",
+                                                  global_ep, n_batch)
+                finally:
+                    self.env.config = base_env_cfg
+                stats = self.agent.update_ppo(rollout)
+                _prev_ge = global_ep
+                global_ep += n_batch
+                phase2_eps += n_batch
+
+                if _db_on and _alpha > 0.0:
+                    _ret = float(np.sum(rollout.rewards)) / n_batch
+                    _db_ema = (_ret if _db_ema is None
+                               else 0.9 * _db_ema + 0.1 * _ret)
+                    if _db_best is None or _db_ema > _db_best:
+                        _db_best, _db_best_t = _db_ema, time.monotonic()
+                    _now = time.monotonic()
+                    _plateau = (_now - _db_best_t > cfg.det_blend_plateau_seconds)
+                    _capped = (_now - _db_entry_t > _db_cap)
+                    if _plateau or _capped:
+                        _db_i += 1
+                        print(f"[det-blend] rung {_db_i - 1} -> {_db_i}: "
+                              f"alpha {_alpha:.2f} -> {_db_alpha(_db_i):.2f} "
+                              f"({'plateau' if _plateau else 'cap'})")
+                        _db_enter_rung(_db_i)
+
+                if global_ep // cfg.eval_interval > _prev_ge // cfg.eval_interval:
+                    results = self.evaluate(cfg.n_eval_episodes)
+                    elapsed = time.monotonic() - t_start
+                    self.logger.log_step(global_ep, {
+                        **stats,
+                        'mean_cost': results['mean_cost'],
+                        'std_cost': results['std_cost'],
+                        'phase': 2,
+                        'det_blend': _alpha,
+                    })
+                    print(f"[Phase 2] ep {global_ep:5d} | {elapsed:6.0f}s | "
+                          f"mean_cost={results['mean_cost']:.2f} "
+                          f"± {results['std_cost']:.2f} | "
+                          f"l_clip={stats['l_clip']:.4f} entropy={stats['entropy']:.4f}")
+        finally:
+            self.env.config = base_env_cfg      # train() always exits clean
 
     # ------------------------------------------------------------------
     # Rollout collection
@@ -594,6 +669,11 @@ class PPOTrainer:
         if n_episodes is None:
             n_episodes = self.config.n_eval_episodes
         env = env or self.env
+        # W8 CV curriculum tripwire: evaluation must run on the REAL dynamics.
+        # det_blend != 0 here means a leaked blended config (or someone set the
+        # trainer-internal field in an instance/EnvConfig) — fail loudly.
+        assert getattr(env.config, 'det_blend', 0.0) == 0.0, \
+            "evaluate() must run on real dynamics (det_blend=0)"
 
         # Full env → shared-CRN "evaluation" namespace (paired with ADP/rollout/
         # optuna). Curriculum (NullTAP simplified) env → internal diagnostic.

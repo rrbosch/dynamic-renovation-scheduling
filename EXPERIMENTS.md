@@ -658,6 +658,24 @@ dispatchable parallel to B/C. Per-episode BCD caps 2 h/2 h/4 h/8 h for N=20/40/8
 (BCD stops early at its local optimum; check `bcd_converged` per episode before
 citing a floor). Markov twins valid as-is: BCD + evaluation run through
 env.stochastic_transition; the Gamma-assuming DP warm start affects tightness only.
+**+ Block CV: exp3-cv-alpha (2026-09-04, user-designed)** — semi-deterministic dynamics
+curriculum: per-asset degradation increment = det_blend·E[increment] +
+(1−det_blend)·sampled (gamma: mean a/beta with restriction-scaled a; wiener: diffusion
+scaled by 1−det_blend; markov: det_blend·min(p,1)/K + (1−det_blend)·advance/K —
+lifespan-preserving at every det_blend, off-grid d during blended training accepted;
+markov renovation unblended). Rung ladder in PPO Phase 2 (`training.det_blend_rungs=5`
+→ α ∈ {1,.75,.5,.25,0}; advance on `det_blend_plateau_seconds` (1 h) EMA-reward plateau
+or the deadline cap remaining/(rungs remaining) — the α=0 rung is guaranteed ≥1/5 of
+phase-2 time). The blended config exists ONLY around `_collect_batch`
+(restore-in-finally); `evaluate()` asserts det_blend==0; noise draws are
+blend-independent so CRN stream positions are preserved. Arm `CV_T` (no HT/PT/TS) × 8
+instances × 5 seeds; run names in the exp3/ namespace → summary + probes join block A's
+`T` baseline automatically. Registry `hpc/registries/exp3_cv_alpha.json`: **CV 0–39,
+clairvoyant 40–47** (the block-D configs folded in; ⚠ do NOT also dispatch exp3.json
+320–327 — same run dirs). Tests: `tests/test_det_blend.py` (12). Literature framing:
+noise/randomization curricula (ADR), continuation/graduated optimization,
+certainty-equivalent control; in-DB anchor Cutler/Walsh/How 2015 [69DUAIEM] —
+multifidelity extended from the cost model to the transition model.
 
 **Exit:** every cell of the 8-instance × ladder table has 5-seed mean ± CI from the
 standardized processor; PPO-narrative §5 built from it.

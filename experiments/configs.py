@@ -555,6 +555,8 @@ def build_experiment(config: ExperimentConfig):
             curriculum_phase_budget_frac=float(tc_dict.get('curriculum_phase_budget_frac', 0.5)),
             curriculum_phase1_max_episodes=int(tc_dict.get('curriculum_phase1_max_episodes', 0)),
             phase_loss_plateau_seconds=float(tc_dict.get('phase_loss_plateau_seconds', 0.0)),
+            det_blend_rungs=int(tc_dict.get('det_blend_rungs', 0)),
+            det_blend_plateau_seconds=float(tc_dict.get('det_blend_plateau_seconds', 3600.0)),
             # Surrogate curriculum (report §3.3): Phase 0 collects on the REAL
             # env by default so its exact solves seed the label store.
             curriculum_phase0_on_real_env=bool(tc_dict.get(
