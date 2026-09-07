@@ -32,6 +32,8 @@ from pathlib import Path
 import numpy as np
 
 _ROOT = Path(__file__).resolve().parent.parent
+if str(_ROOT) not in sys.path:
+    sys.path.insert(0, str(_ROOT))   # env./experiments. imports when run as a script
 
 # t-distribution 97.5% quantiles for df = 1..9 (enough for <=10 seeds; falls
 # back to 1.96 beyond) — avoids a hard scipy dependency for the CI itself.
@@ -113,6 +115,77 @@ def _parse_run(run_dir: Path):
     return instance, arm, seed
 
 
+_SECONDARY_KEYS = ('HT_trials', 'PT_eps_per_h', 'TS_eps_per_h', 'T_eps_per_h',
+                   'T_hours', 'critic_bias_pct', 'critic_mae_pct', 'critic_corr',
+                   'actor_entropy', 'train_entropy_last', 'critic_ev_last',
+                   'renov_per_ep', 'repair_per_ep', 'restrict_per_ep',
+                   'mean_closures', 'mean_restricted')
+
+
+def _secondary_metrics(inst, arm, seed_dirs: dict, critic_csv: dict) -> dict:
+    """Seed-mean secondary metrics for one (instance, arm) cell, from
+    per-run artifacts written in-job (phase_timing.json, critic_probe.json,
+    training_log.csv, eval episode traces). Missing sources -> blank."""
+    acc: dict[str, list] = {k: [] for k in _SECONDARY_KEYS}
+    for seed, rd in seed_dirs.items():
+        pt = rd / 'phase_timing.json'
+        if pt.exists():
+            try:
+                for ev in json.loads(pt.read_text()):
+                    ph = ev.get('phase')
+                    if ph == 'HT' and ev.get('n_trials') is not None:
+                        acc['HT_trials'].append(float(ev['n_trials']))
+                    elif ph in ('PT', 'TS', 'T') and ev.get('eps_per_h') is not None:
+                        acc[f'{ph}_eps_per_h'].append(float(ev['eps_per_h']))
+                        if ph == 'T':
+                            acc['T_hours'].append(
+                                (float(ev['end_s']) - float(ev['start_s'])) / 3600.0)
+            except Exception:
+                pass
+        cj = rd / 'critic_probe.json'
+        crow = None
+        if cj.exists():
+            try:
+                crow = json.loads(cj.read_text())
+            except Exception:
+                crow = None
+        if crow is None:
+            crow = critic_csv.get((inst, arm, seed))
+        if crow:
+            for src, dst in (('bias_pct', 'critic_bias_pct'), ('mae_pct', 'critic_mae_pct'),
+                             ('pearson', 'critic_corr'), ('actor_entropy', 'actor_entropy'),
+                             ('renov_per_ep', 'renov_per_ep'), ('repair_per_ep', 'repair_per_ep'),
+                             ('restrict_per_ep', 'restrict_per_ep'),
+                             ('mean_closures', 'mean_closures'),
+                             ('mean_restricted', 'mean_restricted')):
+                v = crow.get(src, '')
+                if v not in ('', None):
+                    try:
+                        acc[dst].append(float(v))
+                    except (TypeError, ValueError):
+                        pass
+        # action mix straight from the eval traces when no probe carried it
+        if not acc['renov_per_ep'] or len(acc['renov_per_ep']) < len(seed_dirs):
+            frames = _eval_episode_frames(rd)
+            if frames:
+                st = action_stats(frames)
+                for k in ('renov_per_ep', 'repair_per_ep', 'restrict_per_ep',
+                          'mean_closures', 'mean_restricted'):
+                    if k in st and (not crow or crow.get(k, '') in ('', None)):
+                        acc[k].append(float(st[k]))
+        tl = rd / 'training_log.csv'
+        if tl.exists():
+            try:
+                last = list(csv.DictReader(io.open(tl, newline='')))[-1]
+                if last.get('entropy', '') != '':
+                    acc['train_entropy_last'].append(float(last['entropy']))
+                if last.get('critic_ev', '') != '':
+                    acc['critic_ev_last'].append(float(last['critic_ev']))
+            except Exception:
+                pass
+    return {k: (float(np.mean(v)) if v else '') for k, v in acc.items()}
+
+
 def process(namespace: str, baseline: str | None = None,
             out: str | None = None, cvar_alpha: float = 0.1):
     ns_dir = _ROOT / 'results' / namespace
@@ -121,6 +194,7 @@ def process(namespace: str, baseline: str | None = None,
 
     # (instance, arm) -> {seed: per-episode costs}
     cells: dict[tuple[str, str], dict[int, np.ndarray]] = {}
+    run_dirs: dict[tuple[str, str], dict[int, Path]] = {}
     skipped = []
     for run_dir in sorted(d for d in ns_dir.iterdir() if d.is_dir()):
         costs = _episode_costs(run_dir)
@@ -129,6 +203,13 @@ def process(namespace: str, baseline: str | None = None,
             continue
         instance, arm, seed = _parse_run(run_dir)
         cells.setdefault((instance, arm), {})[seed] = costs
+        run_dirs.setdefault((instance, arm), {})[seed] = run_dir
+    # namespace-level critic probe CSV (legacy runs without per-run JSON)
+    critic_csv: dict[tuple[str, str, int], dict] = {}
+    cp = ns_dir / 'critic_probe.csv'
+    if cp.exists():
+        for r in csv.DictReader(io.open(cp, newline='')):
+            critic_csv[(r['instance'], r['arm'], int(r['seed']))] = r
     if skipped:
         print(f'skipped (no eval_summary): {", ".join(skipped)}')
 
@@ -177,6 +258,8 @@ def process(namespace: str, baseline: str | None = None,
             'p90': float(np.percentile(pooled, 90)),
             f'cvar{int(cvar_alpha*100)}': cvar,
             'd_vs_base_pct': d_pct, 'wilcoxon_p': wp,
+            **_secondary_metrics(inst, arm, run_dirs.get((inst, arm), {}),
+                                 critic_csv),
         })
 
     out_p = Path(out) if out else ns_dir / 'summary.csv'
@@ -185,6 +268,22 @@ def process(namespace: str, baseline: str | None = None,
         w.writeheader()
         w.writerows(rows)
     print(f'wrote {out_p} ({len(rows)} cells)')
+
+    fmt2 = '{:14s} {:16s} {:>7s} {:>7s} {:>6s} {:>7s} {:>7s} {:>6s} {:>6s} {:>6s} {:>6s}'
+    print('\nsecondary metrics (seed means; blank = not logged for these runs):')
+    print(fmt2.format('instance', 'arm', 'T ep/h', 'TS ep/h', 'HT tr', 'V bias%',
+                      'V mae%', 'V corr', 'pi H', 'ren/ep', 'closr'))
+
+    def _f(v, d=1):
+        return '' if v in ('', None) else f'{v:.{d}f}'
+
+    for r in rows:
+        print(fmt2.format(r['instance'][:14], r['arm'][:16],
+                          _f(r.get('T_eps_per_h'), 0), _f(r.get('TS_eps_per_h'), 0),
+                          _f(r.get('HT_trials'), 0), _f(r.get('critic_bias_pct')),
+                          _f(r.get('critic_mae_pct')), _f(r.get('critic_corr'), 2),
+                          _f(r.get('actor_entropy'), 2), _f(r.get('renov_per_ep')),
+                          _f(r.get('mean_closures'), 2)))
 
     fmt = '{:16s} {:22s} {:>2s} {:>10s} {:>9s} {:>10s} {:>8s} {:>9s}'
     print(fmt.format('instance', 'arm', 'ns', 'mean(M)', 'std(M)',
@@ -228,6 +327,27 @@ def _eval_episode_frames(run_dir: Path):
             break
     else:
         return None
+    # pandas' C parser is ~20x faster than row-wise float() on these wide
+    # (5N+ columns x T*episodes rows) traces; csv fallback keeps the
+    # dependency optional.
+    try:
+        import pandas as pd
+        df = pd.read_csv(cand)
+        hdr = list(df.columns)
+        n = sum(1 for h in hdr if h.startswith('d_'))
+        out = []
+        for e, g in df.groupby('episode', sort=True):
+            g = g.sort_values('t')
+            fr = {'t': g['t'].to_numpy(dtype=int),
+                  'cost': g['cost'].to_numpy(dtype=float)}
+            for f_ in ('d', 'h', 'ell', 'n_fail', 'r', 'a'):
+                cols = [f'{f_}_{i}' for i in range(n)]
+                if cols[0] in df.columns:
+                    fr[f_] = g[cols].to_numpy(dtype=float)
+            out.append(fr)
+        return out
+    except ImportError:
+        pass
     with io.open(cand, newline='') as f:
         rd = csv.reader(f)
         hdr = next(rd)
@@ -243,7 +363,7 @@ def _eval_episode_frames(run_dir: Path):
         rs = sorted(eps[e], key=lambda r: int(r[col['t']]))
         fr = {'t': np.array([int(r[col['t']]) for r in rs]),
               'cost': np.array([float(r[col['cost']]) for r in rs])}
-        for f_ in ('d', 'h', 'ell', 'n_fail', 'r'):
+        for f_ in ('d', 'h', 'ell', 'n_fail', 'r', 'a'):
             key0 = f'{f_}_0'
             if key0 in col:
                 fr[f_] = np.array([[float(r[col[f'{f_}_{i}']]) for i in range(n)]
@@ -288,6 +408,55 @@ def probe_surrogate_one(ts, max_solves: int = 1000,
             'mape_pct': mape, 'spearman': rho, 'note': ''}
 
 
+def action_stats(frames) -> dict:
+    """Actor behaviour on the eval episodes (data-only, no agent needed):
+    renovate / repair / restrict decisions per episode, mean concurrent
+    closures (assets under renovation) and restrictions per epoch."""
+    from env.mdp import InfraEnv
+    if not frames or 'a' not in frames[0]:
+        return {}
+    ren = rep_ = res = clos = restr = 0.0
+    n_ep = len(frames)
+    n_epochs = 0
+    for fr in frames:
+        a = fr['a']
+        ren += float((a == InfraEnv.ACTION_RENOVATE).sum())
+        rep_ += float((a == InfraEnv.ACTION_REPAIR).sum())
+        res += float((a == InfraEnv.ACTION_RESTRICT).sum())
+        if 'h' in fr:
+            clos += float((fr['h'] > 0).sum(axis=1).sum())
+        if 'ell' in fr:
+            restr += float((fr['ell'] > 0).sum(axis=1).sum())
+        n_epochs += len(fr['t'])
+    return {'renov_per_ep': ren / n_ep, 'repair_per_ep': rep_ / n_ep,
+            'restrict_per_ep': res / n_ep,
+            'mean_closures': clos / max(n_epochs, 1),
+            'mean_restricted': restr / max(n_epochs, 1)}
+
+
+def actor_entropy(agent, frames) -> float | None:
+    """Mean per-asset entropy (nats) of the stochastic policy on the eval
+    states — the actor's residual uncertainty after training (0 = fully
+    deterministic per asset; ln 4 = uniform over the 4 actions)."""
+    from env.mdp import State
+    if not hasattr(agent, 'actor') or not hasattr(agent, '_state_to_tensor'):
+        return None
+    import torch
+    ents = []
+    with torch.no_grad():
+        for fr in frames:
+            for j in range(len(fr['t'])):
+                st = State(d=fr['d'][j], h=fr['h'][j], ell=fr['ell'][j],
+                           r=fr['r'][j], n_fail=fr['n_fail'][j],
+                           t=int(fr['t'][j]))
+                logits = agent.actor.forward(agent._state_to_tensor(st))[0]
+                mask = torch.as_tensor(agent._env.feasible_actions(st))
+                logits = logits.masked_fill(~mask, -1e9)
+                logp = torch.log_softmax(logits, dim=-1)
+                ents.append(float(-(logp.exp() * logp).sum(dim=-1).mean()))
+    return float(np.mean(ents)) if ents else None
+
+
 def probe_critic_one(agent, gamma: float, frames) -> dict:
     """Per-run core: expected future cost (-V(s_t), raw euros) vs realized
     discounted future cost over every eval-episode state. `agent` must expose
@@ -313,12 +482,18 @@ def probe_critic_one(agent, gamma: float, frames) -> dict:
     e = np.array(exp_all); r_ = np.array(real_all); t_ = np.array(t_all)
     mr = max(float(r_.mean()), 1e-9)
     half = (T or 2) // 2
-    return {'n_states': len(e),
-            'bias_pct': float(100.0 * (e - r_).mean() / mr),
-            'mae_pct': float(100.0 * np.abs(e - r_).mean() / mr),
-            'pearson': (float(np.corrcoef(e, r_)[0, 1]) if len(e) > 2 else ''),
-            'bias_pct_1st_half': float(100.0 * (e[t_ < half] - r_[t_ < half]).mean() / mr),
-            'bias_pct_2nd_half': float(100.0 * (e[t_ >= half] - r_[t_ >= half]).mean() / mr)}
+    out = {'n_states': len(e),
+           'bias_pct': float(100.0 * (e - r_).mean() / mr),
+           'mae_pct': float(100.0 * np.abs(e - r_).mean() / mr),
+           'pearson': (float(np.corrcoef(e, r_)[0, 1]) if len(e) > 2 else ''),
+           'bias_pct_1st_half': float(100.0 * (e[t_ < half] - r_[t_ < half]).mean() / mr),
+           'bias_pct_2nd_half': float(100.0 * (e[t_ >= half] - r_[t_ >= half]).mean() / mr)}
+    # actor-side metrics on the same states (policy entropy + action mix)
+    ae = actor_entropy(agent, frames)
+    if ae is not None:
+        out['actor_entropy'] = ae
+    out.update(action_stats(frames))
+    return out
 
 
 def probe_surrogate(namespace: str, max_solves: int = 1000,
