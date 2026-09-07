@@ -1,6 +1,7 @@
 """PPO training loop."""
 from __future__ import annotations
 
+import os
 import time
 import sys
 import numpy as np
@@ -223,6 +224,7 @@ class PPOTrainer:
 
         n_done = 0
         best_val, t_best = float('inf'), time.monotonic()
+        _ht_t0 = time.monotonic()
         while time.monotonic() < deadline:
             if plateau_s > 0 and n_done > 0 and                     time.monotonic() - t_best > plateau_s:
                 print(f"[HT] plateau: no better parameter set for "
@@ -255,6 +257,10 @@ class PPOTrainer:
             if val < best_val:
                 best_val, t_best = val, time.monotonic()
 
+        self._phase_events.append({
+            'phase': 'HT', 'start_s': already_elapsed + (_ht_t0 - t_start),
+            'end_s': already_elapsed + (time.monotonic() - t_start),
+            'n_trials': n_done})
         if n_done == 0:
             print("[HT] no completed trial inside the HT window — keeping the "
                   "pre-configured heuristic target.")
@@ -280,6 +286,26 @@ class PPOTrainer:
         t_start = time.monotonic()
         use_budget = bool(cfg.time_budget)
         global_ep = 0   # global episode counter for logger
+
+        # Per-stage timing record (W8 budget accounting) -> <run>/phase_timing.json:
+        # one entry per HT/PT/TS/T stage (+ det-blend rungs) with elapsed
+        # seconds since training start and the episodes trained in the stage.
+        self._phase_events = []
+        _ph_open = {}
+
+        def _ph_start(tag, ep, **kw):
+            _ph_open[tag] = (already_elapsed + (time.monotonic() - t_start), ep, kw)
+
+        def _ph_end(tag, ep, **kw):
+            if tag not in _ph_open:
+                return
+            s0, ep0, kw0 = _ph_open.pop(tag)
+            e = already_elapsed + (time.monotonic() - t_start)
+            self._phase_events.append({'phase': tag, 'start_s': s0, 'end_s': e,
+                                       'episodes': int(ep - ep0),
+                                       'eps_per_h': (float(ep - ep0) / ((e - s0) / 3600.0)
+                                                     if e > s0 else None),
+                                       **kw0, **kw})
 
         if self.ht_tune is not None:
             self._run_ht_tune(t_start, already_elapsed)
@@ -313,6 +339,7 @@ class PPOTrainer:
 
             _pls = cfg.phase_loss_plateau_seconds
             _p0_best, _p0_best_t = float('inf'), time.monotonic()
+            _ph_start('PT', global_ep)
             for ep in range(cfg.curriculum_phase0_episodes):
                 if _budget_exceeded() or _curriculum_deadline_passed():
                     break
@@ -346,6 +373,7 @@ class PPOTrainer:
                           f"actor_loss={_al:.4f} l_value={stats.get('l_value', 0.0):.4f}")
 
             print("[Curriculum] Phase 0 done.")
+            _ph_end('PT', global_ep)
 
         # Phase 0 → 1 boundary: first surrogate fit from the Phase-0 label
         # harvest, so Phase 1 starts on F2 instead of the fallback.
@@ -363,6 +391,7 @@ class PPOTrainer:
             print("[Curriculum] Phase 1 skipped (curriculum_phase1_max_episodes < 0).")
         elif self.curriculum_env is not None:
             print("[Curriculum] Phase 1: PPO acting on simplified env")
+            _ph_start('TS', global_ep)
             phase1_costs = []
             plateau_window = cfg.curriculum_phase1_plateau_window
             plateau_tol = cfg.curriculum_phase1_plateau_tol
@@ -441,6 +470,7 @@ class PPOTrainer:
                             break
 
             print("[Curriculum] Phase 1 done. Transferring to full environment.")
+            _ph_end('TS', global_ep)
 
             if cfg.curriculum_reset_critic:
                 self.agent.critic._build()
@@ -455,6 +485,7 @@ class PPOTrainer:
         print("[Curriculum] Phase 2: full environment training.")
         n_episodes = cfg.n_episodes if cfg.n_episodes else sys.maxsize
         phase2_eps = 0
+        _ph_start('T', global_ep)
 
         # W8 CV curriculum (det_blend rung ladder): alpha_i = 1 - i/(rungs-1),
         # e.g. rungs=5 -> {1, .75, .5, .25, 0}. A rung advances when its
@@ -482,6 +513,7 @@ class PPOTrainer:
         def _db_enter_rung(i):
             nonlocal _db_entry_t, _db_cap, _db_ema, _db_best, _db_best_t
             _db_entry_t = time.monotonic()
+            _ph_start(f'rung{i}', global_ep, alpha=_db_alpha(i))
             _db_ema = _db_best = None
             _db_best_t = _db_entry_t
             remaining = ((_db_deadline - _db_entry_t) if _db_deadline is not None
@@ -524,6 +556,8 @@ class PPOTrainer:
                     _plateau = (_now - _db_best_t > cfg.det_blend_plateau_seconds)
                     _capped = (_now - _db_entry_t > _db_cap)
                     if _plateau or _capped:
+                        _ph_end(f'rung{_db_i}', global_ep,
+                                exit='plateau' if _plateau else 'cap')
                         _db_i += 1
                         print(f"[det-blend] rung {_db_i - 1} -> {_db_i}: "
                               f"alpha {_alpha:.2f} -> {_db_alpha(_db_i):.2f} "
@@ -546,6 +580,16 @@ class PPOTrainer:
                           f"l_clip={stats['l_clip']:.4f} entropy={stats['entropy']:.4f}")
         finally:
             self.env.config = base_env_cfg      # train() always exits clean
+            if _db_on:
+                _ph_end(f'rung{_db_i}', global_ep, exit='budget')
+            _ph_end('T', global_ep)
+            try:
+                import json as _json
+                with open(os.path.join(self.logger.run_dir, 'phase_timing.json'),
+                          'w') as _f:
+                    _json.dump(self._phase_events, _f, indent=2)
+            except Exception as _e:          # timing must never fail a run
+                print(f"[phase-timing] not written: {_e}")
 
     # ------------------------------------------------------------------
     # Rollout collection

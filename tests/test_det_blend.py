@@ -343,6 +343,12 @@ def test_tiny_real_run_with_blend(capsys):
         assert '[det-blend] rung 0 -> 1' in out
         assert (run_dir / 'eval_curve.csv').exists()     # posthoc ran (assert
         # inside evaluate() would have tripped on any det_blend leak)
+        pt = json.loads((run_dir / 'phase_timing.json').read_text())
+        tags = [e['phase'] for e in pt]
+        assert 'T' in tags and 'rung0' in tags            # per-stage timing written
+        t_ev = next(e for e in pt if e['phase'] == 'T')
+        assert t_ev['end_s'] > t_ev['start_s'] and t_ev['episodes'] > 0
+        assert all('exit' in e for e in pt if e['phase'].startswith('rung'))
     finally:
         cfgp.unlink(missing_ok=True)
         shutil.rmtree(run_dir.parent, ignore_errors=True)

@@ -678,6 +678,12 @@ clairvoyant 40–47** (the block-D configs folded in; ⚠ do NOT also dispatch e
 noise/randomization curricula (ADR), continuation/graduated optimization,
 certainty-equivalent control; in-DB anchor Cutler/Walsh/How 2015 [69DUAIEM] —
 multifidelity extended from the cost model to the transition model.
+**+ Per-stage timing (2026-09-07):** `PPOTrainer` now writes `<run>/phase_timing.json`
+(HT/PT/TS/T + det-blend rungs: start/end seconds, episodes, episodes/hour, HT trials,
+rung exit reason) — runs dispatched before this (exp3 A/B/C, cv-alpha) predate it; for
+those, `experiments/phase_timing.py --logs "hpc log/exp3"` derives the same table from the
+timestamped SLURM .out files. Block-A archive alone yields only per-phase EPISODE counts
+(training_log.csv has no wall-clock column).
 
 **Exit:** every cell of the 8-instance × ladder table has 5-seed mean ± CI from the
 standardized processor; PPO-narrative §5 built from it.
