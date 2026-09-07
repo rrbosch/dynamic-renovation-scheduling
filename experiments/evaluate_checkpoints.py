@@ -51,23 +51,53 @@ def _find_snapshots(run_dir: Path):
         if not (d / 'agent').exists() or not meta_p.exists():
             continue
         meta = json.loads(meta_p.read_text())
-        snaps.append((float(meta.get('elapsed_seconds', 0.0)), int(meta.get('episode', 0)), d))
+        snaps.append((float(meta.get('elapsed_seconds', 0.0)), int(meta.get('episode', 0)),
+                      d, str(meta.get('phase', 'interval'))))
     return sorted(snaps, key=lambda x: x[0])
+
+
+def _tuned_heuristic(trainer, run_dir: Path, env):
+    """The run's BC-target heuristic for the agreement probe: the live tuned
+    agent in-job; post-hoc, rebuilt from <run>/ht_best_params.json (HT) or the
+    config's static curriculum_heuristic. None when the arm had no PT."""
+    live = getattr(trainer, 'heuristic_agent', None)
+    if live is not None:
+        return live
+    try:
+        from experiments.configs import AgentConfig, _build_agent
+        cfg = json.loads((run_dir / 'config.json').read_text())
+        tr = cfg.get('training', {}) or {}
+        hp = run_dir / 'ht_best_params.json'
+        if hp.exists() and tr.get('curriculum_heuristic_tune'):
+            params = {k: v for k, v in json.loads(hp.read_text()).items()
+                      if not k.startswith('_')}
+            at = tr['curriculum_heuristic_tune'].get('agent_type', 'valuedensity')
+            return _build_agent(AgentConfig.from_dict({'agent_type': at, 'extra': params}),
+                                env, int(cfg.get('seed', 42)))
+        if tr.get('curriculum_heuristic') and int(tr.get('curriculum_phase0_episodes', 0)) > 0:
+            return _build_agent(AgentConfig.from_dict(tr['curriculum_heuristic']),
+                                env, int(cfg.get('seed', 42)))
+    except Exception as e:
+        print(f'[posthoc] heuristic for agreement probe unavailable: {e}')
+    return None
 
 
 def posthoc_eval(config_path=None, *, trainer=None, agent=None, n_episodes=50,
                  workers=None, run_name=None, cvar_alpha=0.1, only_final=False,
-                 save_episodes=False, agent_dir=None, eval_seed=None):
-    """Shared-CRN post-hoc evaluation of a run's snapshots (or one agent dir).
+                 save_episodes=False, agent_dir=None, eval_seed=None,
+                 snapshot_eval_episodes=None, probes=True):
+    """Shared-CRN POST-HOC evaluation of a run: every snapshot (wall-clock
+    cadence + tagged PT/TS exits) and the final agent, then the critic/actor/
+    heuristic-agreement probes on each evaluation (W8 protocol, 2026-09-07:
+    evaluation never competes with training time).
 
-    Two entry modes:
-      - standalone (config_path): rebuild env/agent/trainer from the config —
-        the historical CLI path;
-      - in-job (trainer+agent): reuse the live trainer right after training
-        (W8: the Snellius task runs its own eval before exiting; the 58 h
-        walltime budgets 48 h training + 10 h eval).
-    If the run has no snapshots but a saved final agent (results/<run>/agent),
-    falls back to single-agent mode on it automatically.
+    Entry modes: standalone (config_path -> rebuild env/agent/trainer) or
+    in-job (trainer+agent reused right after training). Episode budgets:
+    n_episodes for the final agent and the tagged (PT/TS) snapshots,
+    snapshot_eval_episodes (default = n_episodes) for interval snapshots.
+    Outputs under results/<run>/: eval_curve.csv (one row per entry, with the
+    phase tag), <entry dir>/eval_summary.csv (+ eval_episodes.csv), <entry
+    dir>/probe.json, and phase_probes.json (the PT/TS/final probes).
     """
     if trainer is None:
         raw = json.loads(Path(config_path).read_text())
@@ -88,69 +118,96 @@ def posthoc_eval(config_path=None, *, trainer=None, agent=None, n_episodes=50,
         return
     run_dir = Path(trainer.logger.run_dir)
     gamma = env.config.gamma
+    n_snap = int(snapshot_eval_episodes) if snapshot_eval_episodes else int(n_episodes)
 
-    if agent_dir is None:
-        _snaps_probe = _find_snapshots(run_dir)
-        if not _snaps_probe and (run_dir / 'agent').exists():
-            agent_dir = str(run_dir / 'agent')
-
+    entries = []   # (elapsed, episode, tag, agent_path, out_dir, n_eps)
     if agent_dir:
-        # Single saved-agent mode: treat the dir itself as the (only) artifact.
         out_dir = run_dir / 'posthoc_eval'
-        out_dir.mkdir(parents=True, exist_ok=True)
-        snaps = [(0.0, 0, Path(agent_dir))]
+        entries.append((0.0, 0, 'agent', Path(agent_dir), out_dir, int(n_episodes)))
     else:
         snaps = _find_snapshots(run_dir)
-        if not snaps:
-            print(f"No snapshots found under {run_dir/'snapshots'} and no saved agent. "
-                  f"Was the run trained with training.snapshot_interval_seconds > 0?")
-            return
-        if only_final:
+        if only_final and snaps:
             snaps = snaps[-1:]
+        for elapsed, episode, d, tag in snaps:
+            n_eps = int(n_episodes) if tag in ('PT', 'TS') else n_snap
+            entries.append((elapsed, episode, tag, d / 'agent', d, n_eps))
+        if (run_dir / 'agent').exists() and not only_final:
+            # final agent as its own entry (elapsed from phase_timing.json when known)
+            el = (snaps[-1][0] + 1.0) if snaps else 0.0
+            pt = run_dir / 'phase_timing.json'
+            if pt.exists():
+                try:
+                    tev = [e for e in json.loads(pt.read_text()) if e.get('phase') == 'T']
+                    if tev:
+                        el = float(tev[-1]['end_s'])
+                except Exception:
+                    pass
+            ep_final = snaps[-1][1] if snaps else 0
+            entries.append((el, ep_final, 'final', run_dir / 'agent',
+                            run_dir / 'posthoc_eval', int(n_episodes)))
+        if not entries:
+            print(f"No snapshots under {run_dir/'snapshots'} and no saved agent — "
+                  f"nothing to evaluate.")
+            return
+    heuristic = _tuned_heuristic(trainer, run_dir, env) if probes else None
     _nw = getattr(getattr(trainer, 'config', None), 'n_workers', '?')
-    print(f"{type(agent).__name__}: evaluating {len(snaps)} snapshot(s) x {n_episodes} CRN eps "
-          f"(workers={_nw}) -> {run_dir/'eval_curve.csv'}")
+    print(f"{type(agent).__name__}: post-hoc evaluating {len(entries)} entr"
+          f"{'y' if len(entries) == 1 else 'ies'} (final/tagged x {n_episodes}, "
+          f"interval x {n_snap} CRN eps; workers={_nw}) -> {run_dir/'eval_curve.csv'}")
 
+    phase_probes = []
     curve_path = run_dir / 'eval_curve.csv'
     with open(curve_path, 'w', newline='') as cf:
         cw = csv.writer(cf)
         cw.writerow(['elapsed_seconds', 'episode', 'n', 'mean', 'p50', 'p90',
                      f'cvar{int(cvar_alpha*100)}', 'std', 'cv', 'max',
-                     'mean_travel', 'mean_maint', 'mean_risk'])
-        for elapsed, episode, snap_dir in snaps:
-            if agent_dir:
-                agent.load(str(snap_dir))       # snap_dir IS the agent dir here
-                snap_dir = out_dir              # artifacts land in posthoc_eval/
-            else:
-                agent.load(str(snap_dir / 'agent'))
+                     'mean_travel', 'mean_maint', 'mean_risk', 'phase'])
+        for elapsed, episode, tag, agent_path, out_dir, n_eps in entries:
+            out_dir.mkdir(parents=True, exist_ok=True)
+            agent.load(str(agent_path))
             # Surrogate arms: the snapshot's fitted surrogate is part of the
             # deployed policy (F2 search) — load it so the evaluated policy
-            # matches the trained one. Older surrogate-run snapshots without
-            # the file fall back to the fresh (fallback-serving) surrogate.
+            # matches the trained one.
             _ts = getattr(trainer, 'travel_surrogate', None)
-            _sur_path = snap_dir / 'travel_surrogate.pkl'
+            _sur_path = agent_path.parent / 'travel_surrogate.pkl'
             if _ts is not None and _sur_path.exists():
                 _ts.load(str(_sur_path))
-            res = trainer.evaluate(n_episodes=n_episodes)
+            res = trainer.evaluate(n_episodes=n_eps)
             rows = _episode_costs(res['episodes'], gamma)
             totals = [r[0] for r in rows]
             s = cost_summary(totals, cvar_alpha=cvar_alpha)
             mt = float(np.mean([r[1] for r in rows])); mm = float(np.mean([r[2] for r in rows]))
             mr = float(np.mean([r[3] for r in rows]))
             cw.writerow([elapsed, episode, s['n'], s['mean'], s['p50'], s['p90'], s['cvar'],
-                         s['std'], s['cv'], s['max'], mt, mm, mr])
+                         s['std'], s['cv'], s['max'], mt, mm, mr, tag])
             cf.flush()
-            # per-episode detail for this snapshot (feeds the CVaR/P90 view in the dashboard).
-            # Row order == CRN episode index (evaluate() returns episodes ep-idx-sorted).
-            with open(snap_dir / 'eval_summary.csv', 'w', newline='') as sf:
+            with open(out_dir / 'eval_summary.csv', 'w', newline='') as sf:
                 sw = csv.writer(sf); sw.writerow(['episode', 'disc_cost', 'c_travel', 'c_maint', 'c_risk'])
                 for i, r in enumerate(rows):
                     sw.writerow([i, *r])
             if save_episodes:
-                write_episode_csv(snap_dir / 'eval_episodes.csv', res['episodes'])
-            print(f"  t={elapsed:8.0f}s ep={episode:6d}: mean={s['mean']/1e6:8.0f}M "
-                  f"p50={s['p50']/1e6:8.0f}M p90={s['p90']/1e6:8.0f}M "
+                write_episode_csv(out_dir / 'eval_episodes.csv', res['episodes'])
+            if probes:
+                try:
+                    from experiments.process_results import agent_probe
+                    m = agent_probe(agent, env, res['episodes'], heuristic, gamma)
+                    if m:
+                        m.update({'phase': tag, 'elapsed_s': float(elapsed),
+                                  'episode': int(episode),
+                                  'mean_cost': float(s['mean']), 'n': int(s['n'])})
+                        with open(out_dir / 'probe.json', 'w') as pf:
+                            json.dump(m, pf, indent=2)
+                        if tag in ('PT', 'TS', 'final', 'agent'):
+                            phase_probes.append(m)
+                except Exception as e:      # probes must never fail the eval
+                    print(f"  [probe:{tag}] skipped: {e}")
+            print(f"  t={elapsed:8.0f}s ep={episode:6d} [{tag}] n={s['n']}: "
+                  f"mean={s['mean']/1e6:8.0f}M p50={s['p50']/1e6:8.0f}M "
+                  f"p90={s['p90']/1e6:8.0f}M "
                   f"cvar{int(cvar_alpha*100)}={s['cvar']/1e6:8.0f}M (CV {s['cv']:.2f})")
+    if phase_probes:
+        with open(run_dir / 'phase_probes.json', 'w') as f:
+            json.dump(phase_probes, f, indent=2)
     print(f"\nWrote {curve_path}")
 
 
@@ -174,11 +231,18 @@ def main():
     ap.add_argument('--eval-seed', type=int, default=None,
                     help="override training.eval_seed (CRN base seed of the 'evaluation' "
                          "phase). Exp-1 convention: 42, so all runs share eval scenarios.")
+    ap.add_argument('--snapshot-episodes', type=int, default=None,
+                    help='episodes per INTERVAL snapshot (default = --n-episodes); '
+                         'tagged PT/TS snapshots and the final agent always get --n-episodes')
+    ap.add_argument('--no-probes', action='store_true',
+                    help='skip the critic/actor/heuristic-agreement probes')
     args = ap.parse_args()
     posthoc_eval(args.config, n_episodes=args.n_episodes, workers=args.workers,
                  run_name=args.run_name, cvar_alpha=args.cvar_alpha,
                  only_final=args.only_final, save_episodes=args.save_episodes,
-                 agent_dir=args.agent_dir, eval_seed=args.eval_seed)
+                 agent_dir=args.agent_dir, eval_seed=args.eval_seed,
+                 snapshot_eval_episodes=args.snapshot_episodes,
+                 probes=not args.no_probes)
 
 
 if __name__ == '__main__':

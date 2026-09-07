@@ -74,8 +74,14 @@ def _base_ppo(inst: str, seed: int) -> dict:
     tr['curriculum_phase0_on_real_env'] = True
     tr['curriculum_additive_travel'] = False
     tr['train_tap_rel_gap'] = TRAIN_TAP_REL_GAP
-    tr['eval_interval_seconds'] = EVAL_INTERVAL_S
-    tr['phase_probes'] = True
+    tr['eval_interval_seconds'] = EVAL_INTERVAL_S   # stats-log cadence (eval deferred)
+    tr['phase_probes'] = True                       # probed post-hoc on the tagged snapshots
+    # evaluation is post-hoc (user, 2026-09-07): no in-loop evals; wall-clock
+    # snapshots + PT/TS-exit snapshots are scored after training (in-job, in
+    # the walltime slack) — final/tagged x 50 CRN eps, interval x 10.
+    tr['defer_eval'] = True
+    tr['snapshot_interval_seconds'] = EVAL_INTERVAL_S
+    tr['snapshot_eval_episodes'] = 10
     if isinstance(tr.get('travel_surrogate'), dict) and tr['travel_surrogate'].get('enabled'):
         tr['travel_surrogate']['fallback'] = 'exact'   # never F1, even pre-fit
     return cfg

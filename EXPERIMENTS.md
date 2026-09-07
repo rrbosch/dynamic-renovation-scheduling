@@ -699,8 +699,21 @@ dispatched exp3 blocks A/B/C and cv-alpha ran under the old protocol):**
    collection (HT/PT/TS/T, sequential and spawn workers) at 1e-2; every evaluation at
    the strict construction tolerance (`evaluate()` switches + restores; strict restored
    at train exit so the in-job posthoc eval/probes are exact).
-4. **Wall-clock eval cadence** (`training.eval_interval_seconds` = 7,200): in-loop evals
-   every 2 h in every phase (episode-based cadence stays for legacy configs).
+4. **Wall-clock cadence, evaluation POST-HOC** (user, 2026-09-07: costly evals must not
+   eat training time): `training.defer_eval` skips every in-loop evaluate();
+   `training.snapshot_interval_seconds` (7,200) writes agent-only snapshots on a
+   wall-clock cadence in every phase, and the PT/TS exits write TAGGED snapshots
+   (`meta.json` phase). The in-job posthoc eval (`evaluate_checkpoints.posthoc_eval`,
+   running in the 10 h walltime slack after training) then scores every snapshot + the
+   final agent on the shared CRN set (final/tagged × 50 episodes,
+   `training.snapshot_eval_episodes` = 10 for interval snapshots), writes
+   `eval_curve.csv` (with a phase column), per-entry `eval_summary/episodes.csv` +
+   `probe.json`, and `phase_probes.json` (PT/TS/final probes, incl. BC-target agreement
+   via the saved `ht_best_params.json`). `eval_interval_seconds` now only paces the
+   training-stats log. Everything is recomputable locally with the same script.
+   Clairvoyant note: its DP warm start builds a per-asset single-closure travel table
+   (an F1-style device) but the bound itself is evaluated exactly — unaffected by the
+   F1 retirement.
 Baked into `gen_exp3_configs.py` defaults (NOT regenerated — dispatched configs are
 untouched); the next ladder generation (exp3b) carries v2. Test:
 `tests/test_exp3_suite.py::test_protocol_v2_*`.

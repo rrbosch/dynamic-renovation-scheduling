@@ -561,6 +561,8 @@ def build_experiment(config: ExperimentConfig):
             train_tap_rel_gap=(float(tc_dict['train_tap_rel_gap'])
                                if tc_dict.get('train_tap_rel_gap') else None),
             phase_probes=bool(tc_dict.get('phase_probes', False)),
+            snapshot_interval_seconds=float(tc_dict.get('snapshot_interval_seconds', 0.0)),
+            defer_eval=bool(tc_dict.get('defer_eval', False)),
             # Surrogate curriculum (report §3.3): Phase 0 collects on the REAL
             # env by default so its exact solves seed the label store.
             # 2026-09-07: F1 retired — PT collects on the exact env by default

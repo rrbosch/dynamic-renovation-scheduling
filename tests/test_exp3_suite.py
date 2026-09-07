@@ -288,7 +288,7 @@ def test_protocol_v2_pt_on_exact_probes_relaxed_tap_time_eval(capsys):
         'agent': {'agent_type': 'ppo'},
         'training': {
             'n_episodes': 100000, 'eval_interval': 10**9, 'n_eval_episodes': 2,
-            'eval_interval_seconds': 4.0,           # time-based cadence
+            'eval_interval_seconds': 4.0,           # stats-log cadence
             'time_budget': 40.0, 'update_interval': 4, 'n_workers': 1,
             'eval_seed': 42,
             'curriculum_phase0_episodes': 3,        # PT: 3 BC episodes ...
@@ -298,7 +298,10 @@ def test_protocol_v2_pt_on_exact_probes_relaxed_tap_time_eval(capsys):
             'travel_surrogate': {'enabled': False},
             'train_tap_rel_gap': 0.01,
             'phase_probes': True,
-            'posthoc_eval': True, 'posthoc_eval_episodes': 2,
+            'defer_eval': True,                     # NO in-loop evals ...
+            'snapshot_interval_seconds': 6.0,       # ... snapshots instead
+            'snapshot_eval_episodes': 2,
+            'posthoc_eval': True, 'posthoc_eval_episodes': 3,
             'run_probes': False,
         },
     }))
@@ -309,18 +312,35 @@ def test_protocol_v2_pt_on_exact_probes_relaxed_tap_time_eval(capsys):
         out = capsys.readouterr().out
         assert '[tap] training tolerance 0.01' in out
         assert 'real env' in out                       # PT on the exact env
-        assert '[probe:PT]' in out
+        assert '[probe:PT]' not in out                 # nothing probed in-loop
+        assert 'eval deferred' in out                  # no in-loop evaluate()
+        # use the evaluator's own finder (requires meta.json): OneDrive can
+        # resurrect ghost snapshot dirs from a previous run's rmtree mid-sync
+        from experiments.evaluate_checkpoints import _find_snapshots
+        found = _find_snapshots(run_dir)
+        snaps = [d for _, _, d, _ in found]
+        tags = [t for _, _, _, t in found]
+        assert 'PT' in tags and tags.count('interval') >= 1, tags   # >=1: batches ~20 s
+        # post-hoc: every snapshot + the final agent scored, tagged in the curve
+        rows = list(__import__('csv').DictReader(
+            (run_dir / 'eval_curve.csv').open(newline='')))
+        assert len(rows) == len(snaps) + 1, (len(rows), len(snaps))
+        assert rows[-1]['phase'] == 'final' and int(float(rows[-1]['n'])) == 3
+        assert any(r['phase'] == 'PT' and int(float(r['n'])) == 3 for r in rows)
+        assert all(int(float(r['n'])) == 2 for r in rows if r['phase'] == 'interval')
+        # probes computed post-hoc on the PT snapshot (incl. BC-target agreement)
         pp = json.loads((run_dir / 'phase_probes.json').read_text())
         pt = next(e for e in pp if e['phase'] == 'PT')
         for k in ('bias_pct', 'mae_pct', 'pearson', 'actor_entropy',
                   'heur_agree', 'heur_agree_acting', 'renov_per_ep'):
             assert k in pt, k
         assert 0.0 <= pt['heur_agree'] <= 1.0
-        assert (run_dir / 'eval_curve.csv').exists()  # posthoc at strict tol
-        # time-based cadence produced >= 2 in-loop phase-2 evals in 40 s
+        assert any(e['phase'] == 'final' for e in pp)
+        assert (snaps[0] / 'probe.json').exists()
+        # deferred stats logging still produced phase-2 rows at the cadence
         rows = list(__import__('csv').DictReader(
             (run_dir / 'training_log.csv').open(newline='')))
-        assert sum(1 for r in rows if r.get('phase') == '2') >= 2, len(rows)
+        assert sum(1 for r in rows if r.get('phase') == '2') >= 1, len(rows)
     finally:
         cfgp.unlink(missing_ok=True)
         shutil.rmtree(run_dir.parent, ignore_errors=True)

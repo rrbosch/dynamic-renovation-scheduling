@@ -225,7 +225,9 @@ def _run_one(config_path: str, args, auto_resume: bool = False) -> None:
         print(f"\n[posthoc] training done -> in-job CRN eval ({_n_pe} episodes).")
         from experiments.evaluate_checkpoints import posthoc_eval
         posthoc_eval(trainer=trainer, agent=agent, n_episodes=_n_pe,
-                     save_episodes=True)
+                     save_episodes=True,
+                     snapshot_eval_episodes=int((raw.get('training') or {})
+                                                .get('snapshot_eval_episodes', 10)))
 
         # W8 on-node probes (training.run_probes, default on with posthoc_eval):
         # the complete pipeline — train, eval, surrogate accuracy, critic

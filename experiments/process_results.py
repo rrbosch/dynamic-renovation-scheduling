@@ -119,7 +119,12 @@ _SECONDARY_KEYS = ('HT_trials', 'PT_eps_per_h', 'TS_eps_per_h', 'T_eps_per_h',
                    'T_hours', 'critic_bias_pct', 'critic_mae_pct', 'critic_corr',
                    'actor_entropy', 'train_entropy_last', 'critic_ev_last',
                    'renov_per_ep', 'repair_per_ep', 'restrict_per_ep',
-                   'mean_closures', 'mean_restricted')
+                   'mean_closures', 'mean_restricted',
+                   # phase-exit probes (post-hoc on the tagged snapshots)
+                   'PT_critic_bias_pct', 'PT_critic_corr', 'PT_actor_entropy',
+                   'PT_heur_agree', 'PT_mean_cost',
+                   'TS_critic_bias_pct', 'TS_critic_corr', 'TS_actor_entropy',
+                   'TS_heur_agree', 'TS_mean_cost')
 
 
 def _secondary_metrics(inst, arm, seed_dirs: dict, critic_csv: dict) -> dict:
@@ -173,6 +178,22 @@ def _secondary_metrics(inst, arm, seed_dirs: dict, critic_csv: dict) -> dict:
                           'mean_closures', 'mean_restricted'):
                     if k in st and (not crow or crow.get(k, '') in ('', None)):
                         acc[k].append(float(st[k]))
+        pp = rd / 'phase_probes.json'
+        if pp.exists():
+            try:
+                for ev in json.loads(pp.read_text()):
+                    ph = ev.get('phase')
+                    if ph in ('PT', 'TS'):
+                        for src, dst in (('bias_pct', 'critic_bias_pct'),
+                                         ('pearson', 'critic_corr'),
+                                         ('actor_entropy', 'actor_entropy'),
+                                         ('heur_agree', 'heur_agree'),
+                                         ('mean_cost', 'mean_cost')):
+                            v = ev.get(src, '')
+                            if v not in ('', None):
+                                acc[f'{ph}_{dst}'].append(float(v))
+            except Exception:
+                pass
         tl = rd / 'training_log.csv'
         if tl.exists():
             try:
@@ -455,6 +476,36 @@ def actor_entropy(agent, frames) -> float | None:
                 logp = torch.log_softmax(logits, dim=-1)
                 ents.append(float(-(logp.exp() * logp).sum(dim=-1).mean()))
     return float(np.mean(ents)) if ents else None
+
+
+def agent_probe(agent, env, episodes, heuristic=None, gamma=None) -> dict:
+    """One-stop probe of an agent on evaluate()'s episode records: critic
+    bias/MAE/corr + actor entropy + action mix (probe_critic_one) and, when a
+    BC-target heuristic is given, agreement with it (overall and on the
+    heuristic's acting decisions). Used post-hoc per snapshot and in-job."""
+    from training.ppo_trainer import _episodes_to_frames
+    frames = _episodes_to_frames(episodes)
+    if not frames:
+        return {}
+    g = gamma if gamma is not None else env.config.gamma
+    if hasattr(agent, 'predict_value'):
+        m = probe_critic_one(agent, g, frames)
+    else:
+        m = action_stats(frames)
+    if heuristic is not None:
+        agree = agree_act = n_all = n_act = 0
+        for ep in episodes:
+            for step in ep:
+                st = step['state']
+                a_pi = np.asarray(step['action'])
+                a_h = np.asarray(heuristic.act(st))
+                eq = (a_pi == a_h)
+                agree += int(eq.sum()); n_all += eq.size
+                acting = a_h > 0
+                agree_act += int((eq & acting).sum()); n_act += int(acting.sum())
+        m['heur_agree'] = agree / max(n_all, 1)
+        m['heur_agree_acting'] = agree_act / max(n_act, 1)
+    return m
 
 
 def probe_critic_one(agent, gamma: float, frames) -> dict:

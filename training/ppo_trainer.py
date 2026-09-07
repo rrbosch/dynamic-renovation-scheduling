@@ -175,6 +175,16 @@ class PPOConfig:
     eval_interval_seconds: float = 0.0
     train_tap_rel_gap: float | None = None
     phase_probes: bool = False
+    # 2026-09-07 (user): evaluation is POST-HOC so costly evals never eat
+    # training time. snapshot_interval_seconds > 0 writes agent-only snapshots
+    # (snapshots/t_<elapsed>s/, meta.json carries the phase tag) on a
+    # wall-clock cadence in every phase AND at the PT/TS exits; defer_eval
+    # skips every in-loop evaluate() (training stats are still logged at the
+    # cadence). The in-job posthoc eval (run.py -> evaluate_checkpoints.
+    # posthoc_eval) then scores all snapshots + the final agent and computes
+    # the phase-exit probes from those evaluations.
+    snapshot_interval_seconds: float = 0.0
+    defer_eval: bool = False
 
 
 class PPOTrainer:
@@ -337,6 +347,17 @@ class PPOTrainer:
             print(f"[tap] training tolerance {self._train_gap:g} "
                   f"(evaluation at {self._strict_gap})")
 
+        # Post-hoc snapshots (wall-clock cadence + tagged phase exits).
+        _last_snap = [already_elapsed]
+
+        def _maybe_snapshot(ep, tag=None):
+            elapsed = already_elapsed + (time.monotonic() - t_start)
+            due = (cfg.snapshot_interval_seconds > 0 and
+                   elapsed - _last_snap[0] >= cfg.snapshot_interval_seconds)
+            if tag is not None or due:
+                self._save_snapshot(ep, elapsed, tag)
+                _last_snap[0] = elapsed
+
         # In-loop eval cadence: wall-clock when eval_interval_seconds > 0.
         _last_eval_t = [time.monotonic()]
 
@@ -404,6 +425,7 @@ class PPOTrainer:
                 stats = (self.agent.update_bc(rollout) if cfg.curriculum_phase0_mode == "bc"
                          else self.agent.update_ppo(rollout))
                 global_ep += 1
+                _maybe_snapshot(global_ep)
                 if _pls > 0:
                     _sig = stats.get('bc_loss', stats.get('l_clip'))
                     if _sig is not None and _sig < _p0_best:
@@ -413,7 +435,7 @@ class PPOTrainer:
                               f"improved for {_pls:.0f}s (best {_p0_best:.4f}).")
                         break
 
-                if _eval_due(global_ep - 1, global_ep):
+                if not cfg.defer_eval and _eval_due(global_ep - 1, global_ep):
                     results = self.evaluate(cfg.n_eval_episodes, env=phase0_env)
                     elapsed = time.monotonic() - t_start
                     self.logger.log_step(global_ep, {
@@ -430,7 +452,10 @@ class PPOTrainer:
 
             print("[Curriculum] Phase 0 done.")
             _ph_end('PT', global_ep)
-            self._phase_probe('PT', already_elapsed + (time.monotonic() - t_start))
+            if cfg.snapshot_interval_seconds > 0 or cfg.defer_eval:
+                _maybe_snapshot(global_ep, tag='PT')      # probed post-hoc
+            else:
+                self._phase_probe('PT', already_elapsed + (time.monotonic() - t_start))
 
         # Phase 0 → 1 boundary: first surrogate fit from the Phase-0 label
         # harvest, so Phase 1 starts on F2 instead of the fallback.
@@ -476,6 +501,7 @@ class PPOTrainer:
                 _prev_ge = global_ep
                 global_ep += n_batch
                 phase1_eps += n_batch
+                _maybe_snapshot(global_ep)
 
                 if _pls > 0:
                     _ret = float(np.sum(rollout.rewards)) / n_batch
@@ -496,7 +522,11 @@ class PPOTrainer:
                     for _k in range(n_batch):
                         self.surrogate_schedule.on_episode_end(phase1_eps - n_batch + _k)
 
-                if _eval_due(_prev_ge, global_ep):
+                if cfg.defer_eval and _eval_due(_prev_ge, global_ep):
+                    self.logger.log_step(global_ep, {**stats, 'phase': 1})
+                    print(f"[Phase 1] ep {global_ep:5d} | "
+                          f"{time.monotonic() - t_start:6.0f}s | (eval deferred)")
+                elif _eval_due(_prev_ge, global_ep):
                     results = self.evaluate(cfg.n_eval_episodes,
                                             env=self.curriculum_env)
                     mean_cost = results['mean_cost']
@@ -528,7 +558,10 @@ class PPOTrainer:
 
             print("[Curriculum] Phase 1 done. Transferring to full environment.")
             _ph_end('TS', global_ep)
-            self._phase_probe('TS', already_elapsed + (time.monotonic() - t_start))
+            if cfg.snapshot_interval_seconds > 0 or cfg.defer_eval:
+                _maybe_snapshot(global_ep, tag='TS')
+            else:
+                self._phase_probe('TS', already_elapsed + (time.monotonic() - t_start))
 
             if cfg.curriculum_reset_critic:
                 self.agent.critic._build()
@@ -603,6 +636,7 @@ class PPOTrainer:
                 _prev_ge = global_ep
                 global_ep += n_batch
                 phase2_eps += n_batch
+                _maybe_snapshot(global_ep)
 
                 if _db_on and _alpha > 0.0:
                     _ret = float(np.sum(rollout.rewards)) / n_batch
@@ -622,7 +656,13 @@ class PPOTrainer:
                               f"({'plateau' if _plateau else 'cap'})")
                         _db_enter_rung(_db_i)
 
-                if _eval_due(_prev_ge, global_ep):
+                if cfg.defer_eval and _eval_due(_prev_ge, global_ep):
+                    self.logger.log_step(global_ep, {**stats, 'phase': 2,
+                                                     'det_blend': _alpha})
+                    print(f"[Phase 2] ep {global_ep:5d} | "
+                          f"{time.monotonic() - t_start:6.0f}s | (eval deferred) | "
+                          f"l_clip={stats['l_clip']:.4f} entropy={stats['entropy']:.4f}")
+                elif _eval_due(_prev_ge, global_ep):
                     results = self.evaluate(cfg.n_eval_episodes)
                     elapsed = time.monotonic() - t_start
                     self.logger.log_step(global_ep, {
@@ -772,42 +812,50 @@ class PPOTrainer:
             if switch and prev is not None and prev != strict:
                 env_.tap_fn.set_rel_gap(float(prev))
 
+    def _save_snapshot(self, ep: int, elapsed: float, tag: str | None = None) -> None:
+        """Agent-only snapshot for POST-HOC evaluation (mirrors Trainer._save_snapshot):
+        results/<run>/snapshots/t_<elapsed>s/{agent/, travel_surrogate.pkl,
+        meta.json}. meta['phase'] = 'PT' | 'TS' at a stage exit, else 'interval'."""
+        import json as _json
+        base = os.path.join(str(self.logger.run_dir), 'snapshots')
+        snap_dir = os.path.join(base, f't_{int(elapsed)}s')
+        bump = 0
+        while os.path.exists(snap_dir):                 # same-second collision
+            bump += 1
+            snap_dir = os.path.join(base, f't_{int(elapsed) + bump}s')
+        agent_dir = os.path.join(snap_dir, 'agent')
+        os.makedirs(agent_dir, exist_ok=True)
+        self.agent.save(agent_dir)
+        if self.travel_surrogate is not None:
+            self.travel_surrogate.save(os.path.join(snap_dir, 'travel_surrogate.pkl'))
+        with open(os.path.join(snap_dir, 'meta.json'), 'w') as f:
+            _json.dump({'episode': int(ep),
+                        'elapsed_seconds': round(float(elapsed), 1),
+                        'phase': tag or 'interval'}, f)
+        print(f"[snapshot] t={elapsed:.0f}s ep={ep} ({tag or 'interval'})")
+
     def _phase_probe(self, tag: str, elapsed_s: float) -> None:
-        """Critic + actor probe on exact eval episodes at a stage exit (W8,
-        user directive 2026-09-07): critic bias/MAE/correlation, actor entropy,
-        action mix, and agreement with the BC target heuristic. Appends to
-        <run>/phase_probes.json. Never fails a run."""
+        """In-loop variant of the stage-exit probe (only when evaluation is NOT
+        deferred): critic/actor/heuristic-agreement on exact eval episodes ->
+        <run>/phase_probes.json. Under defer_eval the tagged snapshot is probed
+        post-hoc instead (evaluate_checkpoints.posthoc_eval)."""
         if not self.config.phase_probes:
             return
         try:
-            from experiments.process_results import probe_critic_one
+            from experiments.process_results import agent_probe
             res = self.evaluate(self.config.n_eval_episodes)
-            frames = _episodes_to_frames(res['episodes'])
-            if not frames:
+            m = agent_probe(self.agent, self.env, res['episodes'],
+                            self.heuristic_agent, self.env.config.gamma)
+            if not m:
                 return
-            m = probe_critic_one(self.agent, self.env.config.gamma, frames)
-            if self.heuristic_agent is not None:
-                agree, agree_act, n_all, n_act = 0, 0, 0, 0
-                for ep in res['episodes']:
-                    for step in ep:
-                        st = step['state']
-                        a_pi = np.asarray(self.agent.act(st))
-                        a_h = np.asarray(self.heuristic_agent.act(st))
-                        eq = (a_pi == a_h)
-                        agree += int(eq.sum()); n_all += eq.size
-                        acting = a_h > 0
-                        agree_act += int((eq & acting).sum()); n_act += int(acting.sum())
-                m['heur_agree'] = agree / max(n_all, 1)
-                m['heur_agree_acting'] = agree_act / max(n_act, 1)
             m.update({'phase': tag, 'elapsed_s': float(elapsed_s),
                       'mean_cost': float(res['mean_cost'])})
             self._phase_probe_events.append(m)
+            import json as _json
             with open(os.path.join(self.logger.run_dir, 'phase_probes.json'), 'w') as f:
-                import json as _json
                 _json.dump(self._phase_probe_events, f, indent=2)
             print(f"[probe:{tag}] mean_cost={res['mean_cost']:.3g} "
                   f"critic bias={m.get('bias_pct', float('nan')):+.1f}% "
-                  f"corr={m.get('pearson', '')} "
                   f"actor H={m.get('actor_entropy', float('nan')):.3f} "
                   f"heur_agree={m.get('heur_agree', float('nan')):.3f}")
         except Exception as e:                       # probes must never fail a run
