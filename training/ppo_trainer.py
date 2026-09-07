@@ -48,12 +48,30 @@ def _collect_ppo_rollout(agent: PPOAgent, env: InfraEnv, phase: str,
     return buf
 
 
+def _episodes_to_frames(episodes):
+    """evaluate()'s step records -> per-episode arrays (same layout as
+    process_results._eval_episode_frames) without a CSV round trip."""
+    out = []
+    for ep in episodes:
+        if not ep:
+            continue
+        fr = {'t': np.array([int(s['t']) for s in ep]),
+              'cost': np.array([float(s['cost']) for s in ep]),
+              'a': np.stack([np.asarray(s['action']) for s in ep]).astype(float)}
+        for f_ in ('d', 'h', 'ell', 'r', 'n_fail'):
+            fr[f_] = np.stack([np.asarray(getattr(s['state'], f_), dtype=float)
+                               for s in ep])
+        out.append(fr)
+    return out
+
+
 def _run_ppo_episode(args):
     """Spawn-worker entry: reconstruct the collection env (real or curriculum),
     rebind the surrogate snapshot, collect one episode. Returns
     (RolloutBuffer, surrogate_delta_or_None)."""
     (agent, env_config, network, tap_backend, curriculum, additive_lut,
-     travel_surrogate, phase, episode_idx, base_seed) = args
+     travel_surrogate, phase, episode_idx, base_seed) = args[:10]
+    train_rel_gap = args[10] if len(args) > 10 else None   # W8: relaxed training TAP
     from env.mdp import InfraEnv
     if curriculum:
         from env.tap import NullTAP
@@ -67,7 +85,8 @@ def _run_ppo_episode(args):
             env._additive_travel = additive_lut       # legacy F1 curriculum
     else:
         from env.tap import make_tap
-        env = InfraEnv(network, make_tap(network, backend=tap_backend),
+        env = InfraEnv(network, make_tap(network, backend=tap_backend,
+                                         rel_gap_tol=train_rel_gap),
                        env_config, rng_seed=base_seed)
         if travel_surrogate is not None:
             # Real env: harvest its exact solves into the worker's delta.
@@ -114,7 +133,10 @@ class PPOConfig:
     # on-policy label store via the env's label sink. BC itself barely cares
     # about the env fidelity (the heuristic's actions depend on the state, not
     # on travel costs) — the labels are the point.
-    curriculum_phase0_on_real_env: bool = False
+    # 2026-09-07 (user directive): F1 is retired — PT ALWAYS collects on the
+    # exact env (default flipped to True), so PT is the same stage in every
+    # arm regardless of whether a surrogate/TS phase follows.
+    curriculum_phase0_on_real_env: bool = True
     # Phase 1 (dynamic exit)
     curriculum_phase1_plateau_window: int = 5    # # eval checkpoints to look back
     curriculum_phase1_plateau_tol: float = 0.01  # relative improvement < tol → plateau
@@ -141,6 +163,18 @@ class PPOConfig:
     # Collection-only: every evaluate() sees det_blend=0 (asserted).
     det_blend_rungs: int = 0
     det_blend_plateau_seconds: float = 3600.0
+    # 2026-09-07 protocol (user directives):
+    # - eval_interval_seconds > 0: in-loop evaluation cadence is WALL-CLOCK
+    #   (all phases) instead of every eval_interval episodes.
+    # - train_tap_rel_gap: relaxed TAP tolerance for every TRAINING collection
+    #   (HT/PT/TS/T, sequential and spawn workers); evaluation always runs at
+    #   the strict construction tolerance (evaluate() switches and restores).
+    # - phase_probes: at the PT and TS exits run the critic (bias/MAE/corr) +
+    #   actor (entropy, agreement with the BC target) probes on exact eval
+    #   episodes -> <run>/phase_probes.json.
+    eval_interval_seconds: float = 0.0
+    train_tap_rel_gap: float | None = None
+    phase_probes: bool = False
 
 
 class PPOTrainer:
@@ -292,6 +326,27 @@ class PPOTrainer:
         # seconds since training start and the episodes trained in the stage.
         self._phase_events = []
         _ph_open = {}
+        self._phase_probe_events = []
+
+        # TAP tolerance regime: relaxed during training, strict for evaluation.
+        self._strict_gap = getattr(self.env.tap_fn, 'rel_gap_tol', None)
+        self._train_gap = (float(cfg.train_tap_rel_gap)
+                           if cfg.train_tap_rel_gap else None)
+        if self._train_gap is not None and hasattr(self.env.tap_fn, 'set_rel_gap'):
+            self.env.tap_fn.set_rel_gap(self._train_gap)
+            print(f"[tap] training tolerance {self._train_gap:g} "
+                  f"(evaluation at {self._strict_gap})")
+
+        # In-loop eval cadence: wall-clock when eval_interval_seconds > 0.
+        _last_eval_t = [time.monotonic()]
+
+        def _eval_due(prev_ge, ge):
+            if cfg.eval_interval_seconds > 0:
+                if time.monotonic() - _last_eval_t[0] >= cfg.eval_interval_seconds:
+                    _last_eval_t[0] = time.monotonic()
+                    return True
+                return False
+            return ge // cfg.eval_interval > prev_ge // cfg.eval_interval
 
         def _ph_start(tag, ep, **kw):
             _ph_open[tag] = (already_elapsed + (time.monotonic() - t_start), ep, kw)
@@ -332,8 +387,10 @@ class PPOTrainer:
             print(f"[Curriculum] Phase 0: {cfg.curriculum_phase0_episodes} episodes "
                   f"(heuristic imitation, "
                   f"{'real env' if cfg.curriculum_phase0_on_real_env else 'simplified env'})")
+            # baseline on the SAME env PT collects on (exact under the 2026-09-07
+            # protocol -> doubles as the tuned-heuristic baseline row)
             phase0_baseline_cost = self._evaluate_heuristic(
-                self.curriculum_env, cfg.n_eval_episodes)
+                phase0_env, cfg.n_eval_episodes)
             print(f"[Curriculum] Phase 0 heuristic baseline cost: "
                   f"{phase0_baseline_cost:.2f}")
 
@@ -356,9 +413,8 @@ class PPOTrainer:
                               f"improved for {_pls:.0f}s (best {_p0_best:.4f}).")
                         break
 
-                if global_ep % cfg.eval_interval == 0:
-                    results = self.evaluate(cfg.n_eval_episodes,
-                                            env=self.curriculum_env)
+                if _eval_due(global_ep - 1, global_ep):
+                    results = self.evaluate(cfg.n_eval_episodes, env=phase0_env)
                     elapsed = time.monotonic() - t_start
                     self.logger.log_step(global_ep, {
                         **stats,
@@ -374,6 +430,7 @@ class PPOTrainer:
 
             print("[Curriculum] Phase 0 done.")
             _ph_end('PT', global_ep)
+            self._phase_probe('PT', already_elapsed + (time.monotonic() - t_start))
 
         # Phase 0 → 1 boundary: first surrogate fit from the Phase-0 label
         # harvest, so Phase 1 starts on F2 instead of the fallback.
@@ -439,7 +496,7 @@ class PPOTrainer:
                     for _k in range(n_batch):
                         self.surrogate_schedule.on_episode_end(phase1_eps - n_batch + _k)
 
-                if global_ep // cfg.eval_interval > _prev_ge // cfg.eval_interval:
+                if _eval_due(_prev_ge, global_ep):
                     results = self.evaluate(cfg.n_eval_episodes,
                                             env=self.curriculum_env)
                     mean_cost = results['mean_cost']
@@ -471,6 +528,7 @@ class PPOTrainer:
 
             print("[Curriculum] Phase 1 done. Transferring to full environment.")
             _ph_end('TS', global_ep)
+            self._phase_probe('TS', already_elapsed + (time.monotonic() - t_start))
 
             if cfg.curriculum_reset_critic:
                 self.agent.critic._build()
@@ -564,7 +622,7 @@ class PPOTrainer:
                               f"({'plateau' if _plateau else 'cap'})")
                         _db_enter_rung(_db_i)
 
-                if global_ep // cfg.eval_interval > _prev_ge // cfg.eval_interval:
+                if _eval_due(_prev_ge, global_ep):
                     results = self.evaluate(cfg.n_eval_episodes)
                     elapsed = time.monotonic() - t_start
                     self.logger.log_step(global_ep, {
@@ -580,6 +638,9 @@ class PPOTrainer:
                           f"l_clip={stats['l_clip']:.4f} entropy={stats['entropy']:.4f}")
         finally:
             self.env.config = base_env_cfg      # train() always exits clean
+            if (self._train_gap is not None and self._strict_gap is not None
+                    and hasattr(self.env.tap_fn, 'set_rel_gap')):
+                self.env.tap_fn.set_rel_gap(float(self._strict_gap))
             if _db_on:
                 _ph_end(f'rung{_db_i}', global_ep, exit='budget')
             _ph_end('T', global_ep)
@@ -619,7 +680,8 @@ class PPOTrainer:
             args_list = [
                 (self.agent, collect_env.config, collect_env.network,
                  getattr(self.env, '_tap_backend_name', 'fast'), curriculum,
-                 additive_lut, surr, phase, start_ep + i, collect_env._base_seed)
+                 additive_lut, surr, phase, start_ep + i, collect_env._base_seed,
+                 getattr(self, '_train_gap', None))
                 for i in range(n_batch)
             ]
             ctx = get_context('spawn')
@@ -692,6 +754,67 @@ class PPOTrainer:
 
     def evaluate(self, n_episodes: int | None = None, resume: bool = False,
                  save_episodes: bool = False, env: InfraEnv | None = None) -> dict:
+        """Shared-CRN evaluation at the STRICT TAP tolerance: when training runs
+        relaxed (train_tap_rel_gap), the full env's solver is switched to the
+        construction tolerance for the duration of the eval and restored
+        afterwards (whatever it was before)."""
+        env_ = env or self.env
+        strict = getattr(self, '_strict_gap', None)
+        switch = (env_ is self.env and getattr(self, '_train_gap', None) is not None
+                  and strict is not None and hasattr(env_.tap_fn, 'set_rel_gap'))
+        prev = getattr(env_.tap_fn, 'rel_gap_tol', None) if switch else None
+        if switch and prev != strict:
+            env_.tap_fn.set_rel_gap(float(strict))
+        try:
+            return self._evaluate_impl(n_episodes=n_episodes, resume=resume,
+                                       save_episodes=save_episodes, env=env)
+        finally:
+            if switch and prev is not None and prev != strict:
+                env_.tap_fn.set_rel_gap(float(prev))
+
+    def _phase_probe(self, tag: str, elapsed_s: float) -> None:
+        """Critic + actor probe on exact eval episodes at a stage exit (W8,
+        user directive 2026-09-07): critic bias/MAE/correlation, actor entropy,
+        action mix, and agreement with the BC target heuristic. Appends to
+        <run>/phase_probes.json. Never fails a run."""
+        if not self.config.phase_probes:
+            return
+        try:
+            from experiments.process_results import probe_critic_one
+            res = self.evaluate(self.config.n_eval_episodes)
+            frames = _episodes_to_frames(res['episodes'])
+            if not frames:
+                return
+            m = probe_critic_one(self.agent, self.env.config.gamma, frames)
+            if self.heuristic_agent is not None:
+                agree, agree_act, n_all, n_act = 0, 0, 0, 0
+                for ep in res['episodes']:
+                    for step in ep:
+                        st = step['state']
+                        a_pi = np.asarray(self.agent.act(st))
+                        a_h = np.asarray(self.heuristic_agent.act(st))
+                        eq = (a_pi == a_h)
+                        agree += int(eq.sum()); n_all += eq.size
+                        acting = a_h > 0
+                        agree_act += int((eq & acting).sum()); n_act += int(acting.sum())
+                m['heur_agree'] = agree / max(n_all, 1)
+                m['heur_agree_acting'] = agree_act / max(n_act, 1)
+            m.update({'phase': tag, 'elapsed_s': float(elapsed_s),
+                      'mean_cost': float(res['mean_cost'])})
+            self._phase_probe_events.append(m)
+            with open(os.path.join(self.logger.run_dir, 'phase_probes.json'), 'w') as f:
+                import json as _json
+                _json.dump(self._phase_probe_events, f, indent=2)
+            print(f"[probe:{tag}] mean_cost={res['mean_cost']:.3g} "
+                  f"critic bias={m.get('bias_pct', float('nan')):+.1f}% "
+                  f"corr={m.get('pearson', '')} "
+                  f"actor H={m.get('actor_entropy', float('nan')):.3f} "
+                  f"heur_agree={m.get('heur_agree', float('nan')):.3f}")
+        except Exception as e:                       # probes must never fail a run
+            print(f"[probe:{tag}] skipped: {e}")
+
+    def _evaluate_impl(self, n_episodes: int | None = None, resume: bool = False,
+                       save_episodes: bool = False, env: InfraEnv | None = None) -> dict:
         """Greedy rollout using agent.act() (argmax).
 
         Signature and persistence protocol mirror ``Trainer.evaluate`` so PPO

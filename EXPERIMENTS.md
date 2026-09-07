@@ -684,6 +684,26 @@ rung exit reason) — runs dispatched before this (exp3 A/B/C, cv-alpha) predate
 those, `experiments/phase_timing.py --logs "hpc log/exp3"` derives the same table from the
 timestamped SLURM .out files. Block-A archive alone yields only per-phase EPISODE counts
 (training_log.csv has no wall-clock column).
+**+ Protocol v2 (2026-09-07, user directives — applies to every FUTURE PPO run; the
+dispatched exp3 blocks A/B/C and cv-alpha ran under the old protocol):**
+1. **F1 is retired.** PT (phase 0) always collects on the exact env
+   (`curriculum_phase0_on_real_env` default → True; generator sets it + disables the
+   additive curriculum LUT; surrogate `fallback: 'exact'`). Consequence for isolation:
+   PT is now the same stage with or without TS. Block A's HT_PT_T (PT on F1, 14–18k
+   cheap episodes) vs HT_PT_TS_T (PT on exact, <1k episodes) was a confound — the
+   ladder needs a re-run under v2 before the curriculum-isolation claim is made.
+2. **Phase probes** (`training.phase_probes`): at the PT and TS exits, critic
+   bias/MAE/corr, actor entropy, action mix and agreement with the BC target on
+   exact eval episodes → `<run>/phase_probes.json` (`PPOTrainer._phase_probe`).
+3. **Relaxed training TAP** (`training.train_tap_rel_gap` = 1e-2): all training
+   collection (HT/PT/TS/T, sequential and spawn workers) at 1e-2; every evaluation at
+   the strict construction tolerance (`evaluate()` switches + restores; strict restored
+   at train exit so the in-job posthoc eval/probes are exact).
+4. **Wall-clock eval cadence** (`training.eval_interval_seconds` = 7,200): in-loop evals
+   every 2 h in every phase (episode-based cadence stays for legacy configs).
+Baked into `gen_exp3_configs.py` defaults (NOT regenerated — dispatched configs are
+untouched); the next ladder generation (exp3b) carries v2. Test:
+`tests/test_exp3_suite.py::test_protocol_v2_*`.
 
 **Exit:** every cell of the 8-instance × ladder table has 5-seed mean ± CI from the
 standardized processor; PPO-narrative §5 built from it.

@@ -557,10 +557,16 @@ def build_experiment(config: ExperimentConfig):
             phase_loss_plateau_seconds=float(tc_dict.get('phase_loss_plateau_seconds', 0.0)),
             det_blend_rungs=int(tc_dict.get('det_blend_rungs', 0)),
             det_blend_plateau_seconds=float(tc_dict.get('det_blend_plateau_seconds', 3600.0)),
+            eval_interval_seconds=float(tc_dict.get('eval_interval_seconds', 0.0)),
+            train_tap_rel_gap=(float(tc_dict['train_tap_rel_gap'])
+                               if tc_dict.get('train_tap_rel_gap') else None),
+            phase_probes=bool(tc_dict.get('phase_probes', False)),
             # Surrogate curriculum (report §3.3): Phase 0 collects on the REAL
             # env by default so its exact solves seed the label store.
+            # 2026-09-07: F1 retired — PT collects on the exact env by default
+            # (same stage in every arm, surrogate or not).
             curriculum_phase0_on_real_env=bool(tc_dict.get(
-                'curriculum_phase0_on_real_env', travel_surrogate is not None)),
+                'curriculum_phase0_on_real_env', True)),
             # Batched collection (Phases 1+2): episodes per PPO update; also the
             # parallel batch when n_workers > 1.
             update_interval=int(tc_dict.get('update_interval', 1)),

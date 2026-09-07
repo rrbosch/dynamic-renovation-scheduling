@@ -45,6 +45,8 @@ HT_SECONDS = 14_400         # 4 h in-budget heuristic tune, per seed
 PLATEAU_S = 3_600           # PT/TS stop: no train-signal improvement for 1 h
 R_HORIZONS = (5, 20, 240)
 R240_EPISODES = 10          # capped shared-CRN prefix (full-horizon rollout)
+TRAIN_TAP_REL_GAP = 0.01    # training collection tolerance (eval strict 1e-3)
+EVAL_INTERVAL_S = 7_200     # in-loop eval every 2 h wall-clock (all phases)
 
 PPO_TMPL = json.loads((HERE / 'sf20surr_ppo_surr.json').read_text())
 SEQ_TMPL = json.loads((HERE / 'sf20surr_seqroll_ppo_h20.json').read_text())
@@ -65,6 +67,17 @@ def _base_ppo(inst: str, seed: int) -> dict:
     tr['eval_seed'] = 42
     tr['posthoc_eval'] = True
     tr['posthoc_eval_episodes'] = 50
+    # 2026-09-07 protocol (user directives): PT on the exact env always (F1
+    # retired -> PT is the same stage with or without TS); relaxed TAP
+    # tolerance for training collection, strict for every evaluation;
+    # wall-clock eval cadence; critic/actor probes at the PT and TS exits.
+    tr['curriculum_phase0_on_real_env'] = True
+    tr['curriculum_additive_travel'] = False
+    tr['train_tap_rel_gap'] = TRAIN_TAP_REL_GAP
+    tr['eval_interval_seconds'] = EVAL_INTERVAL_S
+    tr['phase_probes'] = True
+    if isinstance(tr.get('travel_surrogate'), dict) and tr['travel_surrogate'].get('enabled'):
+        tr['travel_surrogate']['fallback'] = 'exact'   # never F1, even pre-fit
     return cfg
 
 
@@ -102,7 +115,8 @@ def _arm_HT_PT_TS_T(inst: str, seed: int) -> dict:
     }
     tr['curriculum_phase0_episodes'] = 1_000_000
     tr['phase_loss_plateau_seconds'] = PLATEAU_S
-    # travel_surrogate: champion block stays (TS phase on F2)
+    # travel_surrogate: champion block stays (TS phase on F2; fallback 'exact')
+    tr['travel_surrogate']['fallback'] = 'exact'
     return cfg
 
 
@@ -115,7 +129,8 @@ def _arm_TS_T(inst: str, seed: int) -> dict:
     tr.pop('curriculum_heuristic', None)
     tr['curriculum_ts_only'] = True               # F2 curriculum env anyway
     tr['phase_loss_plateau_seconds'] = PLATEAU_S  # TS ends on 1 h plateau
-    # travel_surrogate: champion block stays (TS phase on F2)
+    # travel_surrogate: champion block stays (TS phase on F2; fallback 'exact')
+    tr['travel_surrogate']['fallback'] = 'exact'
     return cfg
 
 

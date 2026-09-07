@@ -268,3 +268,59 @@ def test_surrogate_pickle_and_probes(tmp_path):
     finally:
         cfgp.unlink(missing_ok=True)
         shutil.rmtree(ns_dir, ignore_errors=True)
+
+
+def test_protocol_v2_pt_on_exact_probes_relaxed_tap_time_eval(capsys):
+    """2026-09-07 protocol: PT collects on the EXACT env (F1 retired), phase
+    probes (critic + actor + heuristic agreement) fire at the PT exit, training
+    collection runs at the relaxed TAP tolerance while every evaluation runs
+    strict, and the in-loop eval cadence is wall-clock based."""
+    import shutil
+    from types import SimpleNamespace
+    from experiments.run import _run_one
+    run_dir = ROOT / 'results' / '_exp3_test' / 'protocol_v2'
+    shutil.rmtree(run_dir.parent, ignore_errors=True)
+    cfgp = ROOT / 'configs' / '_protocol_v2_smoke.json'
+    cfgp.write_text(json.dumps({
+        'network': 'sioux_falls', 'tap_backend': 'fast', 'seed': 42,
+        'run_name': '_exp3_test/protocol_v2',
+        'instance': 'instances/instance_sf20.json',
+        'agent': {'agent_type': 'ppo'},
+        'training': {
+            'n_episodes': 100000, 'eval_interval': 10**9, 'n_eval_episodes': 2,
+            'eval_interval_seconds': 4.0,           # time-based cadence
+            'time_budget': 40.0, 'update_interval': 4, 'n_workers': 1,
+            'eval_seed': 42,
+            'curriculum_phase0_episodes': 3,        # PT: 3 BC episodes ...
+            'curriculum_phase0_on_real_env': True,  # ... on the EXACT env
+            'curriculum_additive_travel': False,
+            'curriculum_phase1_max_episodes': -1,   # no TS (HT_PT_T shape)
+            'travel_surrogate': {'enabled': False},
+            'train_tap_rel_gap': 0.01,
+            'phase_probes': True,
+            'posthoc_eval': True, 'posthoc_eval_episodes': 2,
+            'run_probes': False,
+        },
+    }))
+    try:
+        _run_one(str(cfgp),
+                 SimpleNamespace(run_name=None, resume=None, workers=None),
+                 auto_resume=True)
+        out = capsys.readouterr().out
+        assert '[tap] training tolerance 0.01' in out
+        assert 'real env' in out                       # PT on the exact env
+        assert '[probe:PT]' in out
+        pp = json.loads((run_dir / 'phase_probes.json').read_text())
+        pt = next(e for e in pp if e['phase'] == 'PT')
+        for k in ('bias_pct', 'mae_pct', 'pearson', 'actor_entropy',
+                  'heur_agree', 'heur_agree_acting', 'renov_per_ep'):
+            assert k in pt, k
+        assert 0.0 <= pt['heur_agree'] <= 1.0
+        assert (run_dir / 'eval_curve.csv').exists()  # posthoc at strict tol
+        # time-based cadence produced >= 2 in-loop phase-2 evals in 40 s
+        rows = list(__import__('csv').DictReader(
+            (run_dir / 'training_log.csv').open(newline='')))
+        assert sum(1 for r in rows if r.get('phase') == '2') >= 2, len(rows)
+    finally:
+        cfgp.unlink(missing_ok=True)
+        shutil.rmtree(run_dir.parent, ignore_errors=True)
