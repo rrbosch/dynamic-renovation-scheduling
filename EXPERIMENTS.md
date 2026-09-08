@@ -516,6 +516,17 @@ Design + full rationale: [agents/ga/DESIGN.md](agents/ga/DESIGN.md); config sche
 - [ ] 50-ep shared-CRN eval on Snellius (non-learner pattern, `n_workers: 16`,
   resumable) → compare against the §9g scoreboard; paper consequences (candidate
   benchmark method / decision #5 champion set) log in PAPER_PLAN.md — **user's call**.
+- [ ] **Clairvoyant PLBE-GA (proposal 2026-09-08, user-requested):**
+  [agents/ga/CLAIRVOYANT_DESIGN.md](agents/ga/CLAIRVOYANT_DESIGN.md) — the PLBE
+  NSGA-II of arXiv:2602.15554 adapted as a perfect-information solver for this MDP
+  (single objective, four actions, multiple cycles per asset, replayed noise restores
+  the paper's deterministic-fitness contract; cycle-list genotype + decoder, adapted
+  mutation/crossover pool, PLBE against the (μ+λ) survival cutoff, exact per-asset DP
+  as a memetic move, BCD polish). Reuses ~80 % of `agents/ga/`. Empirical caveat found
+  while writing it (ana80, 160 patterns, two TAP gaps): on Anaheim congestion is nearly
+  additive with a symmetric ±15 % spread, so F1 is unbiased rather than optimistic —
+  the pruning bound there is max(0.8·F1, subset-max); monotonicity held 60/60 (design
+  appendix). Decision pending.
 
 ### W8 — Exp-3: PPO ablation ladder on the Anaheim gamma/Markov suite (COURSE CHANGE 2026-08-31 — critical path)
 
