@@ -13,6 +13,9 @@
 > genotype is not built; (v) the same module still runs the non-anticipative SAA
 > planner (`mode='saa'`), now on both dynamics families. Tests: `tests/test_ga.py`
 > (26). Block-D′ configs: `configs/gen_exp3_clair_ga.py` → `hpc/registries/exp3_clair_ga.json`.
+> First result (laptop, ana20_mk episode 0, 600 s budget): 27.02 B vs 34.39 B for one
+> DP/BCD sweep, 46.56 B for R5 and 53.95 B for T on the same CRN episode; the
+> constructive seeds alone reach 35.96 B; 526 generations on 2,622 exact solves.
 > The sections below are the original proposal, kept for the rationale.
 
 Design proposal, 2026-09-08. Pseudocode only; nothing here is built yet beyond what
