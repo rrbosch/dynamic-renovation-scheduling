@@ -114,6 +114,7 @@ def compute_algorithm_label(config_dict: dict) -> str:
         pt = extra.get('policy_type', 'xgboost')
         parts.append(f"pol={pt}")
     elif at == 'ga':
+        parts.append(f"mode={extra.get('mode', 'saa')}")
         parts.append(f"fid={extra.get('search_fidelity', 'exact')}")
         parts.append(f"B={extra.get('total_budget_s', 600)}")
         nmin = extra.get('n_min', 10)

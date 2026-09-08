@@ -55,7 +55,8 @@ class Individual:
     attr: np.ndarray | None = None
     n_eval: int = 0
     fitness: float = float('inf')
-    censored: bool = False
+    censored: bool = False          # pruned by PLBE (bound >= cutoff): never an elite
+    settled: bool = False           # fitness is exact (all patterns solved)
     origin_x: int = -1
     origin_m: tuple = ()
     parent_fitness: float = float('inf')

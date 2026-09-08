@@ -516,17 +516,33 @@ Design + full rationale: [agents/ga/DESIGN.md](agents/ga/DESIGN.md); config sche
 - [ ] 50-ep shared-CRN eval on Snellius (non-learner pattern, `n_workers: 16`,
   resumable) → compare against the §9g scoreboard; paper consequences (candidate
   benchmark method / decision #5 champion set) log in PAPER_PLAN.md — **user's call**.
-- [ ] **Clairvoyant PLBE-GA (proposal 2026-09-08, user-requested):**
-  [agents/ga/CLAIRVOYANT_DESIGN.md](agents/ga/CLAIRVOYANT_DESIGN.md) — the PLBE
-  NSGA-II of arXiv:2602.15554 adapted as a perfect-information solver for this MDP
-  (single objective, four actions, multiple cycles per asset, replayed noise restores
-  the paper's deterministic-fitness contract; cycle-list genotype + decoder, adapted
-  mutation/crossover pool, PLBE against the (μ+λ) survival cutoff, exact per-asset DP
-  as a memetic move, BCD polish). Reuses ~80 % of `agents/ga/`. Empirical caveat found
-  while writing it (ana80, 160 patterns, two TAP gaps): on Anaheim congestion is nearly
-  additive with a symmetric ±15 % spread, so F1 is unbiased rather than optimistic —
-  the pruning bound there is max(0.8·F1, subset-max); monotonicity held 60/60 (design
-  appendix). Decision pending.
+- [x] **Clairvoyant PLBE-GA (proposed AND built 2026-09-08, user-directed):**
+  proposal [agents/ga/CLAIRVOYANT_DESIGN.md](agents/ga/CLAIRVOYANT_DESIGN.md); build =
+  `agents/ga` refactored into one search core with two modes (`GAConfig.mode`):
+  `'saa'` (this workstream's receding-horizon planner, unchanged semantics) and
+  `'clairvoyant'` (perfect information: the episode's noise is replayed
+  (`ReplayBank`), one solve at t=0 with the whole budget, exact `simulate_intended`
+  of the plan, `act` replays it; reports `clairvoyant_cost / lb / gap` like the DP/BCD
+  clairvoyant). Per Robbert's directives: the uncached-pattern estimator is the
+  paper's **XGBoost quantile surrogate, pinball α = 0.2** (`surrogate.py`; refit every
+  +1000 exact solves, 10 % holdout early stopping, clamped at the 0 baseline; before
+  the first fit unseen patterns are bounded by 0) — the F1-additive / subset-max bounds
+  are gone; **elimination pruning only** (no lazy-evaluation variant); the seed is the
+  **random-permutation constructive build** (each asset's exact per-asset DP against
+  the already-placed assets' fixed plans, not-yet-placed assets treated as non-existent;
+  lookups priced from the cache or the F1 additive estimate — never the surrogate, which
+  at 200 training patterns mispriced seeds ~100x in the ana20_mk check); search solves
+  at the paper's loose 1 % TAP gap (`search_tap_rel_gap`), final plan at the strict gap.
+  The batch simulator now steps the **markov** family too (uniform/escalating hazard,
+  drift or geometric renovation), verified against `env.step`. `tests/test_ga.py`
+  rewritten (26 tests: both dynamics, replay faithfulness, seed semantics, surrogate
+  fit/refit pacing, PLBE pruning, both modes end-to-end). Block-D′ configs:
+  `python configs/gen_exp3_clair_ga.py` → `hpc/registries/exp3_clair_ga.json`
+  (arm `clairvoyant_ga`, 8 runs, same per-episode budgets as block D):
+  `bash hpc/submit.sh hpc/registries/exp3_clair_ga.json 0-7`. Measured bound facts
+  (ana80, 160 patterns, two TAP gaps; design appendix): Anaheim congestion is nearly
+  additive with a symmetric ±15 % spread, monotone 60/60 — the reason a learned
+  quantile estimator is the right bound there.
 
 ### W8 — Exp-3: PPO ablation ladder on the Anaheim gamma/Markov suite (COURSE CHANGE 2026-08-31 — critical path)
 

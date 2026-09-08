@@ -1,5 +1,20 @@
 # Clairvoyant PLBE-GA — adapting the PLBE NSGA-II as a perfect-information solver for the renovation MDP
 
+> **Status (2026-09-08, same day): BUILT** as `agents/ga` `mode='clairvoyant'`
+> (`GAConfig.mode`), with Robbert's directives on top of this proposal:
+> (i) the estimator is the paper's XGBoost quantile surrogate with pinball
+> α = 0.2 (`agents/ga/surrogate.py`) — the F1-additive / subset-max bounds of §3.2
+> and §6.1 were dropped as inferior; (ii) elimination pruning only (§6.2) — the
+> lazy-evaluation avenue (§6.3) is not implemented; (iii) the constructive seed
+> (§7 S2) is a random-permutation build: assets are placed in a random order, each
+> by its exact per-asset DP against the already-placed assets' fixed plans, with
+> not-yet-placed assets treated as non-existent (`agents/ga/seed.py`); the lookups are priced from the cache or the F1 additive estimate, never the surrogate (an early surrogate mispriced seeds ~100x in the ana20_mk check); search solves run at the paper's loose 1 % TAP gap, the final plan at the strict gap;
+> (iv) the genotype stays the intent matrix (§4 fallback) — the cycle-list
+> genotype is not built; (v) the same module still runs the non-anticipative SAA
+> planner (`mode='saa'`), now on both dynamics families. Tests: `tests/test_ga.py`
+> (26). Block-D′ configs: `configs/gen_exp3_clair_ga.py` → `hpc/registries/exp3_clair_ga.json`.
+> The sections below are the original proposal, kept for the rationale.
+
 Design proposal, 2026-09-08. Pseudocode only; nothing here is built yet beyond what
 `agents/ga/` already provides (noted per section). Source material: the PLBE codebase
 `python_restructured` (Bosch, Rogetzer, van Heeswijk & Mes, *Progressive Lower Bound

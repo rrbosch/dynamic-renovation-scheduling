@@ -1,19 +1,20 @@
 """Progressive Lower Bound Evaluation for the single-objective GA (DESIGN.md §2.3).
 
-Adapted from Algorithm 2 of the PLBE paper (Bosch, Rogetzer, van Heeswijk &
-Mes, arXiv:2602.15554) to (mu+lambda) truncation selection under SAA: the
-survival *cutoff* (the mu-th best settled fitness) plays the role of the
-Pareto-dominance test, the closure-pattern cache plays S_eval, and the
-refinement priority is the paper's summed-contribution rule — exactify the
-uncached pattern with the largest total discounted weight x optimistic
-estimate first. Offspring are processed most-promising-first so strong
-candidates settle early and tighten the cutoff for the rest; every exact solve
-lands in the global cache and benefits all later resolves for free.
+The PLBE paper's elimination-pruning evaluator (Bosch, Rogetzer, van Heeswijk
+& Mes, arXiv:2602.15554, Algorithm 2 — its dominant implementation avenue)
+adapted to (mu+lambda) truncation selection: the survival *cutoff* (the mu-th
+best settled fitness) plays the role of the Pareto-dominance test, the
+closure-pattern cache plays S_eval, the XGBoost quantile surrogate plays the
+paper's regressor, and the refinement priority is the paper's
+summed-contribution rule — exactify the uncached pattern with the largest total
+discounted weight x estimate first. Offspring are processed most-promising-first
+so strong candidates settle early and tighten the cutoff for the rest; every
+exact solve lands in the global cache and benefits all later resolves for free.
 
-An offspring whose optimistic bound cannot beat the cutoff is *censored*: its
-fitness is recorded as the bound (informative for tournaments, like the
-paper's EliminationPruning estimate-marking) but it can never survive into the
-elite population.
+An offspring whose optimistic bound cannot beat the cutoff is *pruned*
+(``censored``): its fitness is recorded as the bound (informative for
+tournaments, like the paper's estimate-marking) but it can never survive into
+the elite population. (The paper's lazy-evaluation avenue is not implemented.)
 """
 from __future__ import annotations
 
@@ -37,6 +38,7 @@ class PLBEEvaluator:
         # Per-generation diagnostics (reset by begin_generation).
         self.n_settled = 0
         self.n_censored = 0
+        self._solves_at_start = cache.n_solves
 
     def begin_generation(self) -> None:
         self.n_settled = 0
@@ -59,10 +61,11 @@ class PLBEEvaluator:
             travel += w * self.cache.solve(gid)
         ind.fitness = (ind.mr_sum + travel) / max(ind.n_eval, 1)
         ind.censored = False
+        ind.settled = True
         return ind.fitness
 
     def bound(self, ind: Individual) -> float:
-        """Optimistic fitness bound from cached values + F1/subset-max estimates."""
+        """Optimistic fitness bound from cached values + surrogate estimates."""
         if not ind.pattern_w:
             return ind.mr_sum / max(ind.n_eval, 1)
         gids = np.fromiter(ind.pattern_w.keys(), dtype=int)
@@ -118,9 +121,11 @@ class PLBEEvaluator:
             if (not budget_hit) and cached.all() and lb < cutoff():
                 ind.fitness = lb
                 ind.censored = False
+                ind.settled = True
                 self.n_settled += 1
                 bisect.insort(pool, lb)
             else:
-                ind.fitness = lb          # the bound, EliminationPruning-style
+                ind.fitness = lb          # the bound, estimate-marking style
                 ind.censored = True
+                ind.settled = False
                 self.n_censored += 1

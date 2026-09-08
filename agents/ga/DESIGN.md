@@ -1,5 +1,42 @@
 # Adaptive GA planner with Progressive Lower Bound Evaluation (`agents/ga/`)
 
+> **Revision 2026-09-08 (user-directed; supersedes the parts of this document it
+> contradicts):**
+> 1. **Two modes, one search core** — `GAConfig.mode`: `'saa'` = the receding-horizon
+>    SAA planner described here; `'clairvoyant'` = perfect-information solver (the
+>    episode's exact noise is replayed via `ReplayBank`, a single solve at t = 0 with
+>    the whole `total_budget_s`, exact `simulate_intended`, replayed by `act`;
+>    metrics `clairvoyant_cost / lb / gap`). Rationale: CLAIRVOYANT_DESIGN.md.
+> 2. **Estimator = the paper's XGBoost quantile surrogate, pinball α = 0.2**
+>    (`surrogate.py`): trained on the exact pattern cache, first fit at
+>    `surrogate_min_train` cached patterns, refit every `surrogate_retrain_interval`
+>    exact solves, 10 % holdout with early stopping, predictions clamped at the
+>    all-nominal baseline (0); before the first fit unseen patterns are bounded by 0.
+>    The F1-additive / subset-max bounds of §2.3 are **removed** (on Anaheim, F1 is
+>    unbiased rather than optimistic — CLAIRVOYANT_DESIGN.md appendix). The F1 LUT
+>    survives only as the per-asset travel *attribution* for operator site biasing.
+> 3. **Elimination pruning only** (§2.3 as written); the paper's lazy-evaluation
+>    avenue is not implemented.
+> 4. **Seeds = random-permutation constructive build** (`seed.py`,
+>    `n_constructive_seeds`): assets are placed in a random order; each is solved by
+>    its exact per-asset DP against the already-placed assets' fixed plans (their
+>    realized closure classes priced from the cache where solved, else the F1
+>    additive estimate — `seed_lookup='f1'`; `'exact'` solves every lookup pattern),
+>    with not-yet-placed assets treated as non-existent. The surrogate is never used
+>    for seeding: in the ana20_mk check an early surrogate (200 patterns) mispriced
+>    single closures ~100x and every seed collapsed to a do-nothing plan.
+>    SAA mode plans the seeds on the certainty-equivalent path (`CENoiseBank`),
+>    clairvoyant mode on the replayed noise. The former `seed_dp` CE-DP-under-F1 seed
+>    (§2.4) is gone.
+> 5. **Markov dynamics** are simulated natively (`scenarios.Dynamics`, `simulate.py`:
+>    uniform/escalating hazard, deterministic-drift or geometric renovation), so both
+>    modes run on the Exp-3 twins; `stall_generations` adds a convergence stop.
+> 6. **Search TAP accuracy** (`search_tap_rel_gap`, default 1e-2 = the paper's loose
+>    1 % gap): every solve inside a round (cache, seeds, settlement) runs at the
+>    relaxed gap; the env's strict gap is restored on exit, so the harness's own
+>    steps, the clairvoyant's final `simulate_intended` and the bounds stay exact.
+>    Measured need: strict solves on the disrupted ana20_mk network cost ~1 s each.
+
 Design worked out 2026-08-10 from the idea note (§1) + the PLBE paper (Bosch, Rogetzer,
 van Heeswijk & Mes, *Progressive Lower Bound Evaluation for Urban Road Renovation
 Scheduling*, minor revision at CACAIE; arXiv:2602.15554). That paper's §6 names exactly

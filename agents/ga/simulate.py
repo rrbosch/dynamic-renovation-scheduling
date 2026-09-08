@@ -10,33 +10,34 @@ semantics op-for-op:
 * pre-decision maintenance + risk costs (``InfraEnv.maint_risk_cost``);
 * post-decision state (``InfraEnv.post_decision_state``);
 * closure pattern kappa of the post-decision state (``travel_model.closure_config``);
-* Gamma/Wiener transition with completion resets and the n_fail update
-  (``InfraEnv.stochastic_transition``), fed from the ScenarioBank's
-  pre-computed increments.
+* the stochastic transition (``InfraEnv.stochastic_transition``): Gamma
+  degradation + Wiener renovation progress, or the markov chain (uniform /
+  escalating hazard, deterministic drift or geometric completion), with the
+  completion resets and the n_fail update, fed from the noise bank.
 
-Faithfulness to ``env.step`` is regression-tested in tests/test_ga.py.
+Faithfulness to ``env.step`` is regression-tested in tests/test_ga.py for both
+dynamics families.
 
 Travel costs are *not* computed here. The simulator returns, per individual,
 the discounted maint+risk sum plus the sparse pattern-weight vector
 w(kappa) = sum of gamma^k over the (scenario, epoch) instances where the
-pattern occurs — the PLBE evaluator turns those into exact-or-bounded travel
+pattern occurs — the PLBE evaluator turns those into exact-or-estimated travel
 via the global pattern cache. All-nominal instances are skipped outright
 (their travel is exactly 0).
 
-Per-asset marginal-contribution scores (discounted maint+risk exactly, travel
-via the F1 additive marginals) are accumulated as a free by-product; the
-variation operators use them to bias mutation sites (the note's "deconstructing
-costs into marginal contributions").
+Per-asset attribution scores (discounted maint+risk exactly; travel via the F1
+single-closure marginals, used ONLY to split a pattern's cost among the closed
+assets for operator site biasing) are accumulated as a free by-product.
 """
 from __future__ import annotations
 
 from dataclasses import dataclass
 
 import numpy as np
+from scipy.special import ndtr
 
 from env.mdp import InfraEnv, State
 from agents.ga.patterns import PatternTable
-from agents.ga.scenarios import ScenarioBank
 
 _NONE = InfraEnv.ACTION_NONE
 _REPAIR = InfraEnv.ACTION_REPAIR
@@ -64,24 +65,27 @@ class SimResult:
 def simulate_batch(
     genomes: np.ndarray,
     root: State,
-    bank: ScenarioBank,
+    bank,
     lo: int,
     hi: int,
     cfg,
     table: PatternTable,
     f1_lut: tuple[np.ndarray, np.ndarray],
 ) -> SimResult:
-    """Simulate genomes (B, H, N) over scenarios [lo, hi) from ``root``.
+    """Simulate genomes (B, H, N) over the bank's scenarios [lo, hi) from ``root``.
 
-    ``cfg`` is the EnvConfig; ``f1_lut`` = (ct_ren, ct_res) additive marginals
-    (compute_additive_travel_lut). Discounting is gamma^k relative to the
-    round's root epoch (a common gamma^t0 prefactor cannot change rankings).
+    ``cfg`` is the EnvConfig; ``bank`` any agents.ga.scenarios bank (its
+    ``dyn`` selects the transition family); ``f1_lut`` = (ct_ren, ct_res)
+    additive marginals used for attribution only. Discounting is gamma^k
+    relative to the round's root epoch (a common gamma^t0 prefactor cannot
+    change rankings).
     """
     genomes = np.asarray(genomes)
     B, H, N = genomes.shape
     if H != bank.horizon:
         raise ValueError(f"genome horizon {H} != bank horizon {bank.horizon}")
-    incr0, incr1, wiener = bank.slices(lo, hi)          # each (S, H, N)
+    dyn = bank.dyn
+    sl = bank.slices(lo, hi)
     S = hi - lo
     ct_ren, ct_res = f1_lut
 
@@ -93,6 +97,8 @@ def simulate_batch(
     d_fail = float(cfg.d_fail)
     delta = float(cfg.delta_repair)
     gamma = float(cfg.gamma)
+    markov = dyn.kind == 'markov'
+    inv_K = 1.0 / dyn.K if markov else 0.0
 
     # State arrays (B, S, N), broadcast from the shared root.
     d = np.broadcast_to(root.d, (B, S, N)).copy()
@@ -165,12 +171,25 @@ def simulate_batch(
             np.add.at(W, (b_of_inst[active], lids[inv]), disc)
 
         # --- stochastic transition (InfraEnv.stochastic_transition) ---
-        incr = np.where(ell_post > 0.0,
-                        incr1[:, k, :][None, :, :],
-                        incr0[:, k, :][None, :, :])
-        d_new = np.minimum(1.0, d_post + incr)
+        if markov:
+            pc = dyn.markov_pc(d_post, ell_post)
+            adv = sl.u[:, k, :][None, :, :] < pc
+            d_new = np.minimum(1.0, d_post + adv * inv_K)
+            d_new = np.where(d_new >= 1.0 - 1e-9, 1.0, d_new)       # absorbing snap
+        else:
+            incr = np.where(ell_post > 0.0,
+                            sl.incr1[:, k, :][None, :, :],
+                            sl.incr0[:, k, :][None, :, :])
+            d_new = np.minimum(1.0, d_post + incr)
         d_new = np.where(h_post > 0.0, d_post, d_new)   # frozen under renovation
-        h_new = np.where(h_post > 0.0, h_post + wiener[:, k, :][None, :, :], h_post)
+        if not markov:
+            wiener = -dyn.mu_dt + dyn.sig_sqdt * sl.eps[:, k, :]      # (S, N)
+            h_new = np.where(h_post > 0.0, h_post + wiener[None, :, :], h_post)
+        elif dyn.geometric_ren:
+            done = ndtr(sl.eps[:, k, :]) < dyn.q_geo                  # (S, N)
+            h_new = np.where((h_post > 0.0) & done[None, :, :], 0.0, h_post)
+        else:
+            h_new = np.where(h_post > 0.0, h_post - dyn.mu_dt, h_post)
         completed = (h_post > 0.0) & (h_new <= 0.0)
         d_new = np.where(completed, 0.0, d_new)
         ell_new = np.where(completed, 0.0, ell_post)
@@ -194,3 +213,24 @@ def simulate_batch(
 
     return SimResult(mr_sum=mr_sum, pattern_w=pattern_w,
                      attr_sum=attr_sum, n_scen=S)
+
+
+def closure_trajectory(env: InfraEnv, root: State, genome: np.ndarray,
+                       u: np.ndarray, eps: np.ndarray) -> np.ndarray:
+    """(H, N) uint8 closure classes realized by one intended plan under one
+    deterministic noise path, using the env's own pure methods (any dynamics).
+    Used by the constructive seed to price a partial plan's patterns."""
+    from env.travel_model import closure_config
+    H, N = genome.shape
+    state = root.copy()
+    idx = np.arange(N)
+    out = np.zeros((H, N), dtype=np.uint8)
+    for t in range(H):
+        a = genome[t].astype(int)
+        feas = env.feasible_actions(state)
+        a = np.where(feas[idx, a], a, _NONE)
+        s_post = env.post_decision_state(state, a, check=False)
+        out[t] = closure_config(s_post)
+        state, _ = env.stochastic_transition(s_post, t + 1, (u[t], eps[t]))
+        state.t = t + 1
+    return out

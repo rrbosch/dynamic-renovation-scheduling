@@ -1,21 +1,26 @@
-"""Seed plans: per-asset certainty-equivalent DP under F1 travel (DESIGN.md §2.4).
+"""Seed plans for the GA population (CLAIRVOYANT_DESIGN.md §7; user directive
+2026-09-08).
 
-The note: "Start with naive/additive traffic and make plan per asset, ignoring
-network effects. Start GA with that as starting individual." Under F1 additive
-travel the joint problem separates by asset, so the concatenation of per-asset
-optima IS the F1-optimal joint plan. We reuse the clairvoyant's exact per-asset
-DP (``agents.clairvoyant.perasset_dp``) but feed it *certainty-equivalent*
-noise instead of replayed noise — the seed stays non-anticipative:
+Constructive seed — the analogue of the PLBE paper's weighted-slack heuristic
+with the per-asset DP as the placement rule: take a random permutation of the
+asset portfolio and, in that order, solve each asset's exact per-asset DP
+(``agents.clairvoyant.perasset_dp``, Gamma grid or exact markov grid) with
 
-* degradation uniforms ``u* = gammainc(alpha*dt, alpha*dt)`` — the CDF at the
-  mean increment, so the deterministic path degrades at the mean rate (the
-  median u=0.5 of this skewed Gamma would systematically under-degrade);
-* Wiener normals = 0 — renovations take their mean duration.
+* the already-placed assets' plans held fixed — their realized closure classes
+  over the horizon (from the seed noise path) form the joint pattern that the
+  asset's 3-way travel lookup is priced against: cached exact value where
+  present, otherwise the F1 additive estimate (``seed_lookup='f1'``) or an exact
+  TAP solve (``'exact'``). The surrogate is deliberately NOT used here: trained
+  on a few hundred patterns it mispriced single closures by ~100x and turned
+  every seed into a do-nothing plan (ana20_mk check, 2026-09-08);
+* the not-yet-placed assets treated as if they did not exist: their genes are
+  NONE, so they are never closed (class normal in every pattern) and contribute
+  nothing to the asset's lookup.
 
-The travel penalty handed to the DP is the asset's own F1 marginal per
-capacity class, constant over epochs and *undiscounted* (``perasset_dp``
-discounts internally): tp[normal]=0, tp[restricted]=ct_res_i,
-tp[renovating]=ct_ren_i.
+Noise for the DP and for the partial-plan classes: the replayed episode noise in
+clairvoyant mode; a certainty-equivalent path (constant per-asset uniform at the
+mean increment or a fixed quantile, zero normals) in SAA mode — non-anticipative
+by construction.
 """
 from __future__ import annotations
 
@@ -24,6 +29,8 @@ from scipy.special import gammainc
 
 from env.mdp import InfraEnv, State
 from agents.clairvoyant import perasset_dp, _asset_params
+from agents.ga.patterns import PatternCostCache
+from agents.ga.simulate import closure_trajectory
 
 
 def ce_uniform(alpha0: np.ndarray, dt: float, quantile) -> np.ndarray:
@@ -38,32 +45,62 @@ def ce_uniform(alpha0: np.ndarray, dt: float, quantile) -> np.ndarray:
     return np.full(a.shape, q)
 
 
-def build_dp_seed(env, root: State, horizon: int,
-                  f1_lut: tuple[np.ndarray, np.ndarray],
-                  quantile, n_grid: int, nf_max: int) -> np.ndarray:
-    """Per-asset CE-DP plan (H, N) uint8 from the root state.
+def build_constructive_seed(env, root: State, horizon: int,
+                            u: np.ndarray, eps: np.ndarray,
+                            cache: PatternCostCache, f1, rng: np.random.Generator,
+                            n_grid: int = 64, nf_max: int = 12,
+                            lookup: str = 'f1') -> tuple[np.ndarray, dict]:
+    """One constructive seed (H, N) uint8 plus build statistics.
 
-    ``perasset_dp`` assumes a free asset (h=ell=r=nf=0), which holds at t0=0
-    after ``env.reset``; if ever called from a non-free root the seed is merely
-    approximate — the GA's projection semantics keep it valid as an intent.
+    ``u``/``eps`` are the (H, N) noise columns the DPs plan against; ``f1`` an
+    AdditiveTravel model (used when ``lookup='f1'`` for uncached patterns).
+    ``perasset_dp`` assumes a free asset (h = ell = r = nf = 0) — true at t0 = 0;
+    from a non-free root the seed is an approximate intent (the projection
+    semantics keep it valid).
     """
+    if lookup not in ('f1', 'exact'):
+        raise ValueError(f"lookup must be 'f1' or 'exact', got {lookup!r}")
     cfg = env.config
-    n = cfg.n_assets
-    ct_ren, ct_res = f1_lut
-    u_star = ce_uniform(cfg.alpha0, cfg.dt, quantile)
-    genome = np.zeros((horizon, n), dtype=np.uint8)
-    eps_col = np.zeros(horizon)
-    for i in range(n):
-        p = _asset_params(cfg, i)
-        tp = np.zeros((3, horizon))
-        tp[1, :] = ct_res[i]
-        tp[2, :] = ct_ren[i]
-        u_col = np.full(horizon, u_star[i])
-        genome[:, i] = perasset_dp(
-            p, float(root.d[i]), u_col, eps_col, horizon, cfg.gamma,
-            travel_penalty=tp, n_grid=n_grid, nf_max=nf_max,
+    N = cfg.n_assets
+    H = int(horizon)
+    table = cache.table
+    X = np.zeros((H, N), dtype=np.uint8)
+    perm = rng.permutation(N)
+    n_exact = 0
+    n_estimated = 0
+    for i in perm:
+        # Closure classes of the placed assets over the horizon (unplaced assets
+        # have NONE genes -> class 0 throughout: they "do not exist").
+        kappa = closure_trajectory(env, root, X, u, eps)          # (H, N)
+        lut = np.zeros((3, H))
+        for k in range(3):
+            rows = kappa.copy()
+            rows[:, i] = k
+            uniq, inv = np.unique(rows, axis=0, return_inverse=True)
+            inv = np.asarray(inv).reshape(-1)
+            gids = table.ids_for(uniq)
+            vals = np.empty(len(gids))
+            miss = []
+            for j, g in enumerate(gids):
+                g = int(g)
+                if cache.has(g):
+                    vals[j] = cache.value(g)
+                elif lookup == 'exact':
+                    vals[j] = cache.solve(g)
+                    n_exact += 1
+                else:
+                    miss.append(j)
+            if miss:
+                vals[miss] = f1.cost_from_config_batch(uniq[miss])
+                n_estimated += len(miss)
+            lut[k] = vals[inv]
+        p = _asset_params(cfg, int(i))
+        X[:, i] = perasset_dp(
+            p, float(root.d[i]), u[:, i], eps[:, i], H, cfg.gamma,
+            travel_penalty=lut, n_grid=n_grid, nf_max=nf_max,
         ).astype(np.uint8)
-    return genome
+    return X, {'seed_exact_solves': n_exact, 'seed_estimated': n_estimated,
+               'seed_order': perm.tolist()}
 
 
 def force_renovate_failed(genome: np.ndarray, root: State, d_fail: float,

@@ -19,7 +19,7 @@
       "n_max": 200,
       "pop_size": 24,
       "search_fidelity": "exact",
-      "seed_dp": true,
+      "n_constructive_seeds": 2,
       "adaptive_operators": true
     }
   }
