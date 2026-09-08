@@ -751,8 +751,41 @@ so paired deltas stay aligned — fix of 2026-09-08). Headlines:
   schedule costs 20–57% MORE than the best learner; on the Gamma instances BCD hit its
   time cap after 2 sweeps at N≥40 (not converged; ana20 converged in 3–4), so the
   number is an upper bound on the clairvoyant optimum; the certified LB (travel-free
-  decomposition) is 84–99% below it. No EVPI claim from block D as is; fix = markov-aware
-  `_asset_step` + sweep budget, then re-run D.
+  decomposition) is 84–99% below it. No EVPI claim from block D as is.
+  **Markov support built 2026-09-08** (`agents/clairvoyant.py`, tests
+  `tests/test_clairvoyant_markov.py`): the per-asset stepper mirrors the env's markov
+  branch exactly (uniform/escalating hazard, restriction scaling, absorbing snap,
+  deterministic drift renovation when every σ_h = 0 else geometric completion) and the
+  per-asset DP runs on the EXACT reachable condition set (1/K grid + start + one-repair
+  images + advance closure) — no grid slack on markov (DP value == exact plan cost).
+  **Block D must be re-run** (upload `agents/`; on Snellius `rm -rf results/exp3/*_clairvoyant`
+  FIRST — the inline evaluator resumes from a complete `eval_episodes.csv` and would
+  return the old numbers — then `bash hpc/submit.sh hpc/registries/exp3_cv_alpha.json 40-47`).
+  **What BCD costs (measured 2026-09-08, ana80, FastTAP at the strict 1e-3 gap):** DP
+  warm start 0.17 s/asset (14 s for N=80); per sweep, per asset, a 3-way × H travel
+  lookup = 3·H = 600 TAP solves at 80–213 ms each (the strict gap; cache only helps
+  repeated joint configs — the DP plan has 144 distinct configs over 200 epochs and
+  ~3.6 simultaneous closures) → 48k solves ≈ 2.8 h per sweep at N=80, ≈ 5 h at N=150;
+  the DP best response is 0.1–0.3 s and the acceptance test negligible. Sweep count is
+  therefore set by the TAP budget (2 sweeps in 4–8 h), not by convergence. Second
+  observation (ana20_mk, episode 0): the travel-free DP warm start renovates identical
+  assets in lockstep — its exact joint cost is 3,026 B vs 254 B for do-nothing — so BCD
+  starts from do-nothing and sweep 1 is a sequential greedy construction.
+  **Speed-up options (exact fixed point preserved unless noted; decision pending):**
+  (a) incremental exact LUTs — memoize each asset's (3,H) lookup and rebuild only the
+  epochs whose joint class vector changed since it was built (≈30 dirty epochs per
+  accepted plan instead of 600 solves; sweeps ≥2 become 10–20× cheaper, convergence
+  within budget becomes realistic); (b) dedupe solves by joint-config key across
+  (asset, class, epoch) — the config repeats over consecutive epochs; (c) relaxed TAP
+  gap (1e-2) for LUT builds with the exact 1e-3 simulation for acceptance and the
+  reported cost (inner loop 3–5× faster; the fixed point is then coordinate-optimal
+  w.r.t. the relaxed lookup); (d) cheap-proposal / exact-acceptance: DP on an F1
+  (single-closure τ_i) or pairwise lookup, exact TAP only on the changed epochs
+  (monotone in the exact objective); (e) a per-instance pairwise-interaction travel
+  table (N²·9/2 solves once, shared by all episodes/seeds: ≈1.2 h at N=80, ≈4 h at
+  N=150) makes BCD TAP-free and also yields an LP/MILP lower bound — the only route to
+  a certified floor that is not 84–99% loose. Within-episode parallelism (Jacobi
+  sweeps) cuts wall time, not CPU; the job already runs 16 episodes in parallel.
 - Critics: bias −25…−77%, corr ≈0 at N=150 for every arm incl. CV_T. PPO at ana20 is
   training-unstable under the constant LR (batch cost ±50% between 1000-episode windows)
   → final-policy evaluation is partly a lottery; exp3b's 2 h snapshots + post-hoc curve
