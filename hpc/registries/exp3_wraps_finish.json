@@ -1,0 +1,344 @@
+[
+ {
+  "config": "configs/exp3_ana80_HT_PT_TS_T_R5_s42.json",
+  "run_name": null,
+  "seed": null,
+  "block": "W1"
+ },
+ {
+  "config": "configs/exp3_ana80_HT_PT_TS_T_R5_s43.json",
+  "run_name": null,
+  "seed": null,
+  "block": "W1"
+ },
+ {
+  "config": "configs/exp3_ana80_mk_HT_PT_TS_T_R5_s42.json",
+  "run_name": null,
+  "seed": null,
+  "block": "W1"
+ },
+ {
+  "config": "configs/exp3_ana80_mk_HT_PT_TS_T_R5_s43.json",
+  "run_name": null,
+  "seed": null,
+  "block": "W1"
+ },
+ {
+  "config": "configs/exp3_ana80_mk_HT_PT_TS_T_R5_s44.json",
+  "run_name": null,
+  "seed": null,
+  "block": "W1"
+ },
+ {
+  "config": "configs/exp3_ana80_mk_HT_PT_TS_T_R5_s45.json",
+  "run_name": null,
+  "seed": null,
+  "block": "W1"
+ },
+ {
+  "config": "configs/exp3_ana80_mk_HT_PT_TS_T_R5_s46.json",
+  "run_name": null,
+  "seed": null,
+  "block": "W1"
+ },
+ {
+  "config": "configs/exp3_ana150_HT_PT_TS_T_R5_s42.json",
+  "run_name": null,
+  "seed": null,
+  "block": "W1"
+ },
+ {
+  "config": "configs/exp3_ana150_HT_PT_TS_T_R5_s43.json",
+  "run_name": null,
+  "seed": null,
+  "block": "W1"
+ },
+ {
+  "config": "configs/exp3_ana150_HT_PT_TS_T_R5_s44.json",
+  "run_name": null,
+  "seed": null,
+  "block": "W1"
+ },
+ {
+  "config": "configs/exp3_ana150_HT_PT_TS_T_R5_s45.json",
+  "run_name": null,
+  "seed": null,
+  "block": "W1"
+ },
+ {
+  "config": "configs/exp3_ana150_HT_PT_TS_T_R5_s46.json",
+  "run_name": null,
+  "seed": null,
+  "block": "W1"
+ },
+ {
+  "config": "configs/exp3_ana150_mk_HT_PT_TS_T_R5_s42.json",
+  "run_name": null,
+  "seed": null,
+  "block": "W1"
+ },
+ {
+  "config": "configs/exp3_ana150_mk_HT_PT_TS_T_R5_s43.json",
+  "run_name": null,
+  "seed": null,
+  "block": "W1"
+ },
+ {
+  "config": "configs/exp3_ana150_mk_HT_PT_TS_T_R5_s44.json",
+  "run_name": null,
+  "seed": null,
+  "block": "W1"
+ },
+ {
+  "config": "configs/exp3_ana150_mk_HT_PT_TS_T_R5_s45.json",
+  "run_name": null,
+  "seed": null,
+  "block": "W1"
+ },
+ {
+  "config": "configs/exp3_ana150_mk_HT_PT_TS_T_R5_s46.json",
+  "run_name": null,
+  "seed": null,
+  "block": "W1"
+ },
+ {
+  "config": "configs/exp3_ana20_HT_PT_TS_T_R20_e10_s42.json",
+  "run_name": null,
+  "seed": null,
+  "block": "W2"
+ },
+ {
+  "config": "configs/exp3_ana20_HT_PT_TS_T_R20ls_e10_s42.json",
+  "run_name": null,
+  "seed": null,
+  "block": "W2"
+ },
+ {
+  "config": "configs/exp3_ana20_HT_PT_TS_T_R20_e10_s43.json",
+  "run_name": null,
+  "seed": null,
+  "block": "W2"
+ },
+ {
+  "config": "configs/exp3_ana20_HT_PT_TS_T_R20ls_e10_s43.json",
+  "run_name": null,
+  "seed": null,
+  "block": "W2"
+ },
+ {
+  "config": "configs/exp3_ana20_HT_PT_TS_T_R20_e10_s44.json",
+  "run_name": null,
+  "seed": null,
+  "block": "W2"
+ },
+ {
+  "config": "configs/exp3_ana20_HT_PT_TS_T_R20ls_e10_s44.json",
+  "run_name": null,
+  "seed": null,
+  "block": "W2"
+ },
+ {
+  "config": "configs/exp3_ana20_HT_PT_TS_T_R20_e10_s45.json",
+  "run_name": null,
+  "seed": null,
+  "block": "W2"
+ },
+ {
+  "config": "configs/exp3_ana20_HT_PT_TS_T_R20ls_e10_s45.json",
+  "run_name": null,
+  "seed": null,
+  "block": "W2"
+ },
+ {
+  "config": "configs/exp3_ana20_HT_PT_TS_T_R20_e10_s46.json",
+  "run_name": null,
+  "seed": null,
+  "block": "W2"
+ },
+ {
+  "config": "configs/exp3_ana20_HT_PT_TS_T_R20ls_e10_s46.json",
+  "run_name": null,
+  "seed": null,
+  "block": "W2"
+ },
+ {
+  "config": "configs/exp3_ana20_mk_HT_PT_TS_T_R20_e10_s42.json",
+  "run_name": null,
+  "seed": null,
+  "block": "W2"
+ },
+ {
+  "config": "configs/exp3_ana20_mk_HT_PT_TS_T_R20ls_e10_s42.json",
+  "run_name": null,
+  "seed": null,
+  "block": "W2"
+ },
+ {
+  "config": "configs/exp3_ana20_mk_HT_PT_TS_T_R20_e10_s43.json",
+  "run_name": null,
+  "seed": null,
+  "block": "W2"
+ },
+ {
+  "config": "configs/exp3_ana20_mk_HT_PT_TS_T_R20ls_e10_s43.json",
+  "run_name": null,
+  "seed": null,
+  "block": "W2"
+ },
+ {
+  "config": "configs/exp3_ana20_mk_HT_PT_TS_T_R20_e10_s44.json",
+  "run_name": null,
+  "seed": null,
+  "block": "W2"
+ },
+ {
+  "config": "configs/exp3_ana20_mk_HT_PT_TS_T_R20ls_e10_s44.json",
+  "run_name": null,
+  "seed": null,
+  "block": "W2"
+ },
+ {
+  "config": "configs/exp3_ana20_mk_HT_PT_TS_T_R20_e10_s45.json",
+  "run_name": null,
+  "seed": null,
+  "block": "W2"
+ },
+ {
+  "config": "configs/exp3_ana20_mk_HT_PT_TS_T_R20ls_e10_s45.json",
+  "run_name": null,
+  "seed": null,
+  "block": "W2"
+ },
+ {
+  "config": "configs/exp3_ana20_mk_HT_PT_TS_T_R20_e10_s46.json",
+  "run_name": null,
+  "seed": null,
+  "block": "W2"
+ },
+ {
+  "config": "configs/exp3_ana20_mk_HT_PT_TS_T_R20ls_e10_s46.json",
+  "run_name": null,
+  "seed": null,
+  "block": "W2"
+ },
+ {
+  "config": "configs/exp3_ana40_HT_PT_TS_T_R20_e10_s42.json",
+  "run_name": null,
+  "seed": null,
+  "block": "W2"
+ },
+ {
+  "config": "configs/exp3_ana40_HT_PT_TS_T_R20ls_e10_s42.json",
+  "run_name": null,
+  "seed": null,
+  "block": "W2"
+ },
+ {
+  "config": "configs/exp3_ana40_HT_PT_TS_T_R20_e10_s43.json",
+  "run_name": null,
+  "seed": null,
+  "block": "W2"
+ },
+ {
+  "config": "configs/exp3_ana40_HT_PT_TS_T_R20ls_e10_s43.json",
+  "run_name": null,
+  "seed": null,
+  "block": "W2"
+ },
+ {
+  "config": "configs/exp3_ana40_HT_PT_TS_T_R20_e10_s44.json",
+  "run_name": null,
+  "seed": null,
+  "block": "W2"
+ },
+ {
+  "config": "configs/exp3_ana40_HT_PT_TS_T_R20ls_e10_s44.json",
+  "run_name": null,
+  "seed": null,
+  "block": "W2"
+ },
+ {
+  "config": "configs/exp3_ana40_HT_PT_TS_T_R20_e10_s45.json",
+  "run_name": null,
+  "seed": null,
+  "block": "W2"
+ },
+ {
+  "config": "configs/exp3_ana40_HT_PT_TS_T_R20ls_e10_s45.json",
+  "run_name": null,
+  "seed": null,
+  "block": "W2"
+ },
+ {
+  "config": "configs/exp3_ana40_HT_PT_TS_T_R20_e10_s46.json",
+  "run_name": null,
+  "seed": null,
+  "block": "W2"
+ },
+ {
+  "config": "configs/exp3_ana40_HT_PT_TS_T_R20ls_e10_s46.json",
+  "run_name": null,
+  "seed": null,
+  "block": "W2"
+ },
+ {
+  "config": "configs/exp3_ana40_mk_HT_PT_TS_T_R20_e10_s42.json",
+  "run_name": null,
+  "seed": null,
+  "block": "W2"
+ },
+ {
+  "config": "configs/exp3_ana40_mk_HT_PT_TS_T_R20ls_e10_s42.json",
+  "run_name": null,
+  "seed": null,
+  "block": "W2"
+ },
+ {
+  "config": "configs/exp3_ana40_mk_HT_PT_TS_T_R20_e10_s43.json",
+  "run_name": null,
+  "seed": null,
+  "block": "W2"
+ },
+ {
+  "config": "configs/exp3_ana40_mk_HT_PT_TS_T_R20ls_e10_s43.json",
+  "run_name": null,
+  "seed": null,
+  "block": "W2"
+ },
+ {
+  "config": "configs/exp3_ana40_mk_HT_PT_TS_T_R20_e10_s44.json",
+  "run_name": null,
+  "seed": null,
+  "block": "W2"
+ },
+ {
+  "config": "configs/exp3_ana40_mk_HT_PT_TS_T_R20ls_e10_s44.json",
+  "run_name": null,
+  "seed": null,
+  "block": "W2"
+ },
+ {
+  "config": "configs/exp3_ana40_mk_HT_PT_TS_T_R20_e10_s45.json",
+  "run_name": null,
+  "seed": null,
+  "block": "W2"
+ },
+ {
+  "config": "configs/exp3_ana40_mk_HT_PT_TS_T_R20ls_e10_s45.json",
+  "run_name": null,
+  "seed": null,
+  "block": "W2"
+ },
+ {
+  "config": "configs/exp3_ana40_mk_HT_PT_TS_T_R20_e10_s46.json",
+  "run_name": null,
+  "seed": null,
+  "block": "W2"
+ },
+ {
+  "config": "configs/exp3_ana40_mk_HT_PT_TS_T_R20ls_e10_s46.json",
+  "run_name": null,
+  "seed": null,
+  "block": "W2"
+ }
+]

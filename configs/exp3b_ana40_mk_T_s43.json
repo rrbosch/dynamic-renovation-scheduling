@@ -1,0 +1,55 @@
+{
+  "network": "anaheim",
+  "tap_backend": "fast",
+  "seed": 43,
+  "run_name": "exp3b/ana40_mk_T_s43",
+  "instance": "instances/instance_exp3_ana40_mk.json",
+  "training": {
+    "time_budget": 172800,
+    "n_episodes": 1000000,
+    "eval_interval": 1000,
+    "n_eval_episodes": 50,
+    "n_workers": 16,
+    "curriculum_phase0_episodes": 0,
+    "curriculum_phase0_mode": "bc",
+    "curriculum_phase1_plateau_window": 5,
+    "curriculum_phase1_plateau_tol": 0.01,
+    "curriculum_reset_critic": false,
+    "curriculum_additive_travel": false,
+    "curriculum_phase_budget_frac": 0.5,
+    "curriculum_phase1_max_episodes": 0,
+    "update_interval": 16,
+    "travel_surrogate": {
+      "enabled": false
+    },
+    "eval_seed": 42,
+    "posthoc_eval": true,
+    "posthoc_eval_episodes": 50,
+    "curriculum_phase0_on_real_env": true,
+    "train_tap_rel_gap": 0.01,
+    "eval_interval_seconds": 7200,
+    "phase_probes": true,
+    "defer_eval": true,
+    "snapshot_interval_seconds": 7200,
+    "snapshot_eval_episodes": 10
+  },
+  "agent": {
+    "agent_type": "ppo",
+    "extra": {
+      "hidden_dims": [
+        64,
+        64
+      ],
+      "ppo_kwargs": {
+        "actor_lr": 0.0003,
+        "critic_lr": 0.001,
+        "clip_eps": 0.2,
+        "entropy_coef": 0.02,
+        "value_coef": 0.5,
+        "gae_lambda": 0.95,
+        "ppo_epochs": 4,
+        "mini_batch_size": 64
+      }
+    }
+  }
+}

@@ -10,6 +10,9 @@ Walks one results namespace (e.g. results/exp3/), groups runs by
   d_vs_base_pct   paired mean delta vs --baseline on the shared-CRN episode
                   profile (episode-indexed means over seeds), in % of baseline
   wilcoxon_p      paired Wilcoxon on that episode profile (n = common episodes)
+  n_paired        number of common CRN episodes behind d_vs_base_pct/wilcoxon_p
+                  (< 50 when a wrap arm was walltime-truncated: its trace keeps
+                  the CRN episode index, so pairing stays aligned)
 
 Run layout expected (the W8 in-job posthoc eval writes exactly this):
   results/<ns>/<instance>_<arm>_s<seed>/eval_curve.csv
@@ -77,9 +80,30 @@ def _episode_costs(run_dir: Path) -> np.ndarray | None:
             T = t.max() + 1
             disc = np.zeros(ep.max() + 1)
             np.add.at(disc, ep, c * gamma ** t)
-            full = np.bincount(ep) == T          # drop walltime-truncated episodes
-            return disc[full] if full.any() else None
+            full = np.bincount(ep, minlength=len(disc)) == T   # drop truncated
+            if not full.any():
+                return None
+            out = np.full(len(disc), np.nan)      # CRN-indexed; NaN = not evaluated
+            out[full] = disc[full]                # (partial runs keep alignment)
+            return out
     return None
+
+
+def _pad(arrs) -> np.ndarray:
+    """Stack CRN-indexed cost vectors of unequal length, NaN-padded."""
+    n = max(len(a) for a in arrs)
+    m = np.full((len(arrs), n), np.nan)
+    for i, a in enumerate(arrs):
+        m[i, :len(a)] = a
+    return m
+
+
+def _nanmean_rows(arrs) -> np.ndarray:
+    with np.errstate(all='ignore'):
+        import warnings
+        with warnings.catch_warnings():
+            warnings.simplefilter('ignore', RuntimeWarning)
+            return np.nanmean(_pad(arrs), axis=0)
 
 
 def _parse_run(run_dir: Path):
@@ -240,12 +264,10 @@ def process(namespace: str, baseline: str | None = None,
     if baseline:
         for (inst, arm), seeds in cells.items():
             if arm == baseline:
-                n_min = min(len(c) for c in seeds.values())
-                base_profiles[inst] = np.mean(
-                    [c[:n_min] for c in seeds.values()], axis=0)
+                base_profiles[inst] = _nanmean_rows(list(seeds.values()))
 
     for (inst, arm), seeds in sorted(cells.items()):
-        per_seed_mean = np.array([c.mean() for c in seeds.values()])
+        per_seed_mean = np.array([np.nanmean(c) for c in seeds.values()])
         n_seeds = len(per_seed_mean)
         mean = float(per_seed_mean.mean())
         seed_std = float(per_seed_mean.std(ddof=1)) if n_seeds > 1 else 0.0
@@ -254,24 +276,31 @@ def process(namespace: str, baseline: str | None = None,
             half = t * seed_std / np.sqrt(n_seeds)
         else:
             half = 0.0
-        pooled = np.concatenate(list(seeds.values()))
+        pooled = np.concatenate([c[~np.isnan(c)] for c in seeds.values()])
         k = max(1, int(len(pooled) * cvar_alpha))
         cvar = float(np.sort(pooled)[-k:].mean())
         d_pct = wp = ''
+        n_paired = ''
         bp = base_profiles.get(inst)
         if bp is not None and arm != baseline:
-            n_min = min(min(len(c) for c in seeds.values()), len(bp))
-            prof = np.mean([c[:n_min] for c in seeds.values()], axis=0)
-            delta = prof - bp[:n_min]
-            d_pct = float(delta.mean() / bp[:n_min].mean() * 100.0)
-            try:
-                from scipy.stats import wilcoxon
-                wp = float(wilcoxon(delta).pvalue) if np.any(delta != 0) else 1.0
-            except Exception:
-                wp = ''
+            prof = _nanmean_rows(list(seeds.values()))
+            n = min(len(prof), len(bp))
+            mask = ~np.isnan(prof[:n]) & ~np.isnan(bp[:n])   # common CRN episodes
+            n_paired = int(mask.sum())
+            if n_paired:
+                delta = prof[:n][mask] - bp[:n][mask]
+                d_pct = float(delta.mean() / bp[:n][mask].mean() * 100.0)
+                try:
+                    from scipy.stats import wilcoxon
+                    wp = (float(wilcoxon(delta).pvalue)
+                          if n_paired > 1 and np.any(delta != 0) else 1.0)
+                except Exception:
+                    wp = ''
         rows.append({
             'instance': inst, 'arm': arm, 'n_seeds': n_seeds,
-            'n_episodes_per_seed': min(len(c) for c in seeds.values()),
+            'n_episodes_per_seed': min(int((~np.isnan(c)).sum())
+                                       for c in seeds.values()),
+            'n_paired': n_paired,
             'seeds': '/'.join(str(s) for s in sorted(seeds)),
             'mean': mean, 'seed_std': seed_std,
             'ci95_lo': mean - half, 'ci95_hi': mean + half,

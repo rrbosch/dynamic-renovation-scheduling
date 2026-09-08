@@ -712,11 +712,65 @@ dispatched exp3 blocks A/B/C and cv-alpha ran under the old protocol):**
    via the saved `ht_best_params.json`). `eval_interval_seconds` now only paces the
    training-stats log. Everything is recomputable locally with the same script.
    Clairvoyant note: its DP warm start builds a per-asset single-closure travel table
-   (an F1-style device) but the bound itself is evaluated exactly — unaffected by the
-   F1 retirement.
+   (an F1-style device) but the cost it reports is simulated exactly — unaffected by the
+   F1 retirement. (Its validity as a FLOOR is a separate matter — see the 2026-09-08
+   results below.)
 Baked into `gen_exp3_configs.py` defaults (NOT regenerated — dispatched configs are
-untouched); the next ladder generation (exp3b) carries v2. Test:
+untouched); the ladder re-run under v2 is **exp3b** (below). Test:
 `tests/test_exp3_suite.py::test_protocol_v2_*`.
+
+**Results — blocks B (wraps), C (TS_T), CV (CV_T), D (clairvoyant) landed 2026-09-08**
+(paper note `RL Paper\notes\exp3-results-2026-09-08.md` + workbook; processed with
+`process_results.py --namespace exp3 --baseline T --probe-surrogate --probe-critic`;
+`summary.csv` now carries `n_paired`, and partial wrap traces keep their CRN episode ids
+so paired deltas stay aligned — fix of 2026-09-08). Headlines:
+- **R5 (sequential rollout, h=5, on the HT_PT_TS_T actor) is the dominant measure**:
+  paired on its own actor's CRN episodes it wins 1568/1583 episode-pairs, −19% (ana20)
+  to −77% (ana150) — the gain grows with N; renovations/episode fall 2–10×, mean
+  simultaneous closures to 3–6. R20/R20ls only ran at ana20 (1–41 episodes) and do not
+  beat R5 there; R240 produced nothing.
+- **Block B walltime failure**: the inline 50-episode evaluation (16 workers) fits 58 h
+  only for R5 at N≤80 (ana150 R5: 0.3–0.6 episodes/h → 18–32 of 50; ana150_mk 0–16).
+  R20 ≈ 10× R5 per episode. Episodes are written incrementally and
+  `Trainer.evaluate(resume=True)` continues from the completed count →
+  `configs/gen_exp3_wraps_finish.py` / `hpc/registries/exp3_wraps_finish.json`:
+  **W1** (0–16) resumes the 17 incomplete R5 runs (unchanged configs, needs
+  `sbatch --time=120:00:00`, rome max 5 d); **W2** (17–56) = R20/R20ls at N∈{20,40} on a
+  10-episode CRN prefix (NEW `_e10` config files, same run dirs) — a protocol choice;
+  ana80/ana150 R20/R20ls and all R240 proposed dropped as infeasible.
+- **TS_T** (surrogate phase, no HT/PT) beats T on 6/8 (−6…−30%, p<0.05), ties ana80/
+  ana80_mk, beats HT_PT_TS_T on 6/8, lowest seed spread → HT_PT is the harmful
+  ingredient. **CV_T** (det_blend ladder): harmful at N=20 (+59% / +11%, 3/5 ana20 seeds
+  land high) but −2.4…−12.6% at N≥40, significant, and much lower seed spread at
+  ana80_mk; throughput identical to T; the ladder used 30–35% of the episodes at N=20
+  and 50–65% at N≥80 (deadline cap, not plateau, ended most rungs). Normalized average
+  over the 8 instances (cost / T; missing wraps charged as their actor):
+  T 1.00 · CV_T 1.03 · HT_PT_T 1.20 · HT_PT_TS_T 1.01 · TS_T 0.89 · R5 0.55.
+- **Clairvoyant (block D) is NOT a floor**: `agents/clairvoyant.py::_asset_step` models
+  Gamma+Wiener only (no markov branch) → on the 4 markov twins the perfect-information
+  schedule costs 20–57% MORE than the best learner; on the Gamma instances BCD hit its
+  time cap after 2 sweeps at N≥40 (not converged; ana20 converged in 3–4), so the
+  number is an upper bound on the clairvoyant optimum; the certified LB (travel-free
+  decomposition) is 84–99% below it. No EVPI claim from block D as is; fix = markov-aware
+  `_asset_step` + sweep budget, then re-run D.
+- Critics: bias −25…−77%, corr ≈0 at N=150 for every arm incl. CV_T. PPO at ana20 is
+  training-unstable under the constant LR (batch cost ±50% between 1000-episode windows)
+  → final-policy evaluation is partly a lottery; exp3b's 2 h snapshots + post-hoc curve
+  expose it; candidate fixes: best-training-EMA snapshot selection (validation-free) or
+  LR annealing. Surrogate probes (40 TS runs): bias ≈0%, MAPE 0.6–0.8%, Spearman >0.999.
+- Open: SLURM logs (`hpc log/exp3`) for per-phase/per-rung wall-clock (`phase_timing.py`)
+  and the two anomalies (ana150_mk R5 s43: 0 episodes; ana20 R20 s42: 1 episode in 57 h).
+
+**+ exp3b — the ladder under protocol v2 (generated 2026-09-08, NOT dispatched):**
+`configs/gen_exp3b_configs.py` → `hpc/registries/exp3b.json`, 200 configs under
+`results/exp3b/`: block A (0–159) T · HT_PT_T · HT_PT_TS_T · TS_T, block CV (160–199)
+CV_T (re-run so the curriculum comparison sits on ONE protocol — the relaxed training
+TAP changes throughput), 8 instances × seeds 42–46, 58 h walltime. The generator asserts
+every v2 marker (defer_eval, exact PT, no additive LUT, train_tap_rel_gap 1e-2,
+phase_probes, 2 h snapshots, posthoc_eval) and 3 configs were canary-built. Wraps (R5 on
+the new HT_PT_TS_T actors) follow once the actors exist. Dispatch:
+`bash hpc/submit.sh hpc/registries/exp3b.json 0-199`; process:
+`python experiments/process_results.py --namespace exp3b --baseline T`.
 
 **Exit:** every cell of the 8-instance × ladder table has 5-seed mean ± CI from the
 standardized processor; PPO-narrative §5 built from it.
