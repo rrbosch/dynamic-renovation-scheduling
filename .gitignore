@@ -68,3 +68,6 @@ wandb/
 *.fls
 *.fdb_latexmk
 _synergy_cache/
+
+# ---- Snellius upload bundles (hpc/make_sync.py) ----
+*_sync.tar.gz
