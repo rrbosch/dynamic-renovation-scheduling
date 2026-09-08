@@ -163,6 +163,20 @@ class PPOConfig:
     # Collection-only: every evaluate() sees det_blend=0 (asserted).
     det_blend_rungs: int = 0
     det_blend_plateau_seconds: float = 3600.0
+    # 2026-09-09 (user-directed, "fuse CV and TS"):
+    # - det_blend_phase: 'T' runs the ladder in Phase 2 on the exact env (above);
+    #   'TS' runs it in Phase 1 on the surrogate env — alpha 1 -> 0 while episodes
+    #   are cheap, the final alpha=0 TS rung exits on the phase-1 plateau, and
+    #   Phase 2 (exact) then trains at alpha=0 for at least
+    #   det_blend_t_reserve_frac of the budget (rung caps are computed against
+    #   the deadline minus that reserve). Falls back to 'T' when no Phase 1 runs.
+    # - det_blend_advance_ev > 0: a rung may leave on its reward plateau only when
+    #   the EMA(0.9) of the batch critic explained variance is >= this value —
+    #   "advance when the critic has caught up", the ladder's learning-driven
+    #   exit (the cap still overrides). 0 = plateau only.
+    det_blend_phase: str = 'T'
+    det_blend_advance_ev: float = 0.0
+    det_blend_t_reserve_frac: float = 0.2
     # 2026-09-07 protocol (user directives):
     # - eval_interval_seconds > 0: in-loop evaluation cadence is WALL-CLOCK
     #   (all phases) instead of every eval_interval episodes.
@@ -185,6 +199,95 @@ class PPOConfig:
     # the phase-exit probes from those evaluations.
     snapshot_interval_seconds: float = 0.0
     defer_eval: bool = False
+
+
+class _DetBlendLadder:
+    """Semi-deterministic dynamics rung ladder (W8 CV curriculum), shared by
+    Phase 1 (TS, surrogate env) and Phase 2 (T, exact env).
+
+    alpha_i = 1 - i/(rungs-1); rung i advances when its training objective
+    (EMA(0.9) of the batch mean reward, reset per rung — the reward scale
+    shifts as alpha drops) has not strictly improved for ``plateau_s`` seconds
+    AND (if ``ev_gate`` > 0) the EMA(0.9) of the batch critic explained
+    variance is >= ``ev_gate``; OR when the rung exceeds its deadline cap
+    (remaining time to ``deadline`` at rung entry) / (rungs remaining).
+    ``final_rung_exits``: whether the alpha=0 rung also exits on plateau/cap
+    (Phase-1 ladder: yes — it hands over to Phase 2; Phase-2 ladder: no —
+    exact training runs to the budget).
+    """
+
+    def __init__(self, rungs: int, plateau_s: float, ev_gate: float,
+                 deadline: float | None, final_rung_exits: bool,
+                 ph_start, ph_end, tag: str):
+        self.rungs = int(rungs)
+        self.on = self.rungs > 1
+        self.plateau_s = float(plateau_s)
+        self.ev_gate = float(ev_gate)
+        self.deadline = deadline
+        self.final_rung_exits = bool(final_rung_exits)
+        self._ph_start, self._ph_end, self.tag = ph_start, ph_end, tag
+        self.i = 0
+        self.done = False
+        self._entry_t = self._cap = None
+        self._ema = self._best = self._best_t = self._ev_ema = None
+
+    def alpha(self, i: int | None = None) -> float:
+        i = self.i if i is None else i
+        return max(0.0, 1.0 - i / (self.rungs - 1)) if self.on else 0.0
+
+    def enter(self, global_ep: int) -> None:
+        self._entry_t = time.monotonic()
+        self._ph_start(f'rung{self.i}', global_ep, alpha=self.alpha(), ladder=self.tag)
+        self._ema = self._best = self._ev_ema = None
+        self._best_t = self._entry_t
+        remaining = ((self.deadline - self._entry_t) if self.deadline is not None
+                     else float('inf'))
+        self._cap = remaining / max(1, self.rungs - self.i)
+        print(f"[det-blend] rung {self.i}: alpha={self.alpha():.2f} "
+              f"(cap {self._cap:.0f}s, plateau {self.plateau_s:.0f}s, "
+              f"ev_gate {self.ev_gate:.2f}, phase {self.tag})")
+
+    def observe(self, batch_return: float, critic_ev, global_ep: int) -> bool:
+        """Feed one batch; returns True when the ladder is FINISHED (the final
+        rung exited — only possible with final_rung_exits)."""
+        if not self.on or self.done:
+            return False
+        final = self.alpha() <= 0.0
+        if final and not self.final_rung_exits:
+            return False
+        self._ema = (batch_return if self._ema is None
+                     else 0.9 * self._ema + 0.1 * batch_return)
+        if critic_ev is not None:
+            ev = float(critic_ev)
+            self._ev_ema = ev if self._ev_ema is None else 0.9 * self._ev_ema + 0.1 * ev
+        if self._best is None or self._ema > self._best:
+            self._best, self._best_t = self._ema, time.monotonic()
+        now = time.monotonic()
+        plateau = (now - self._best_t > self.plateau_s)
+        ev_ok = (self.ev_gate <= 0.0 or
+                 (self._ev_ema is not None and self._ev_ema >= self.ev_gate))
+        capped = (now - self._entry_t > self._cap)
+        if (plateau and ev_ok) or capped:
+            reason = 'plateau' if (plateau and ev_ok) else 'cap'
+            ev_txt = f" ev={self._ev_ema:.2f}" if self._ev_ema is not None else ""
+            self._ph_end(f'rung{self.i}', global_ep, exit=reason,
+                         ev=(self._ev_ema if self._ev_ema is not None else None))
+            if final:
+                self.done = True
+                print(f"[det-blend] rung {self.i} (alpha 0) done ({reason}){ev_txt}"
+                      f" -> phase {self.tag} exits")
+                return True
+            self.i += 1
+            print(f"[det-blend] rung {self.i - 1} -> {self.i}: "
+                  f"alpha {self.alpha(self.i - 1):.2f} -> {self.alpha():.2f} "
+                  f"({reason}){ev_txt}")
+            self.enter(global_ep)
+        return False
+
+    def finish(self, global_ep: int, exit: str = 'budget') -> None:
+        if self.on and not self.done:
+            self._ph_end(f'rung{self.i}', global_ep, exit=exit)
+            self.done = True
 
 
 class PPOTrainer:
@@ -469,6 +572,17 @@ class PPOTrainer:
         # ── Phase 1: PPO acts on the simplified/surrogate env; dynamic exit ──
         # curriculum_phase1_max_episodes = -1 skips Phase 1 entirely (W8's
         # HT/PT/T arm: BC warmstart, then straight to the exact env).
+        import dataclasses
+        _ts_ladder = None
+        _ladder_phase = cfg.det_blend_phase
+        if _ladder_phase not in ('T', 'TS'):
+            raise ValueError(f"det_blend_phase must be 'T' or 'TS', got {_ladder_phase!r}")
+        _phase1_runs = (cfg.curriculum_phase1_max_episodes >= 0
+                        and self.curriculum_env is not None)
+        if _ladder_phase == 'TS' and int(cfg.det_blend_rungs) > 1 and not _phase1_runs:
+            print("[det-blend] det_blend_phase='TS' but no Phase 1 runs — "
+                  "ladder falls back to Phase 2 (T).")
+            _ladder_phase = 'T'
         if cfg.curriculum_phase1_max_episodes < 0:
             print("[Curriculum] Phase 1 skipped (curriculum_phase1_max_episodes < 0).")
         elif self.curriculum_env is not None:
@@ -481,6 +595,18 @@ class PPOTrainer:
             _pls = cfg.phase_loss_plateau_seconds
             _p1_ema = _p1_best = None
             _p1_best_t = time.monotonic()
+            _p1_base_cfg = self.curriculum_env.config
+            if _ladder_phase == 'TS' and int(cfg.det_blend_rungs) > 1:
+                assert _p1_base_cfg.det_blend == 0.0, \
+                    "Phase 1 must start on real dynamics (det_blend=0)"
+                _ts_deadline = ((t_start - already_elapsed
+                                 + cfg.time_budget * (1.0 - cfg.det_blend_t_reserve_frac))
+                                if use_budget else None)
+                _ts_ladder = _DetBlendLadder(
+                    cfg.det_blend_rungs, cfg.det_blend_plateau_seconds,
+                    cfg.det_blend_advance_ev, _ts_deadline, final_rung_exits=True,
+                    ph_start=_ph_start, ph_end=_ph_end, tag='TS')
+                _ts_ladder.enter(global_ep)
 
             while not _budget_exceeded():
                 # Force-graduation caps (item 4): never let Phase 1 consume the whole budget.
@@ -495,15 +621,28 @@ class PPOTrainer:
                 n_batch = cfg.update_interval
                 if cfg.curriculum_phase1_max_episodes > 0:
                     n_batch = min(n_batch, cfg.curriculum_phase1_max_episodes - phase1_eps)
-                rollout = self._collect_batch(self.curriculum_env, "curriculum_train",
-                                              global_ep, n_batch)
+                _p1_alpha = _ts_ladder.alpha() if _ts_ladder is not None else 0.0
+                if _p1_alpha > 0.0:
+                    self.curriculum_env.config = dataclasses.replace(
+                        _p1_base_cfg, det_blend=_p1_alpha)
+                try:
+                    rollout = self._collect_batch(self.curriculum_env, "curriculum_train",
+                                                  global_ep, n_batch)
+                finally:
+                    self.curriculum_env.config = _p1_base_cfg
                 stats = self.agent.update_ppo(rollout)
                 _prev_ge = global_ep
                 global_ep += n_batch
                 phase1_eps += n_batch
                 _maybe_snapshot(global_ep)
 
-                if _pls > 0:
+                if _ts_ladder is not None:
+                    _ret = float(np.sum(rollout.rewards)) / n_batch
+                    if _ts_ladder.observe(_ret, stats.get('critic_ev'), global_ep):
+                        print("[Curriculum] Phase 1 graduation: det-blend ladder "
+                              "finished at alpha=0 (plateau/cap).")
+                        break
+                elif _pls > 0:
                     _ret = float(np.sum(rollout.rewards)) / n_batch
                     _p1_ema = _ret if _p1_ema is None else 0.9 * _p1_ema + 0.1 * _ret
                     if _p1_best is None or _p1_ema > _p1_best:
@@ -523,9 +662,11 @@ class PPOTrainer:
                         self.surrogate_schedule.on_episode_end(phase1_eps - n_batch + _k)
 
                 if cfg.defer_eval and _eval_due(_prev_ge, global_ep):
-                    self.logger.log_step(global_ep, {**stats, 'phase': 1})
+                    self.logger.log_step(global_ep, {**stats, 'phase': 1,
+                                                     'det_blend': _p1_alpha})
                     print(f"[Phase 1] ep {global_ep:5d} | "
-                          f"{time.monotonic() - t_start:6.0f}s | (eval deferred)")
+                          f"{time.monotonic() - t_start:6.0f}s | (eval deferred)"
+                          f" | det_blend={_p1_alpha:.2f}")
                 elif _eval_due(_prev_ge, global_ep):
                     results = self.evaluate(cfg.n_eval_episodes,
                                             env=self.curriculum_env)
@@ -556,6 +697,9 @@ class PPOTrainer:
                                   f"cost={mean_cost:.2f} < baseline={phase0_baseline_cost:.2f}")
                             break
 
+            self.curriculum_env.config = _p1_base_cfg     # always leave real dynamics
+            if _ts_ladder is not None:
+                _ts_ladder.finish(global_ep, exit='phase_end')
             print("[Curriculum] Phase 1 done. Transferring to full environment.")
             _ph_end('TS', global_ep)
             if cfg.snapshot_interval_seconds > 0 or cfg.defer_eval:
@@ -588,34 +732,17 @@ class PPOTrainer:
         # the cap guarantees it >= 1/rungs of the phase-2 budget. The blended
         # config exists ONLY around _collect_batch (restore in finally), so
         # update_ppo / logging / evaluate always see real dynamics.
-        import dataclasses
         base_env_cfg = self.env.config
         assert base_env_cfg.det_blend == 0.0, \
             "Phase 2 must start on real dynamics (det_blend=0)"
-        _db_rungs = int(cfg.det_blend_rungs)
-        _db_on = _db_rungs > 1
-        _db_i = 0
-        _db_deadline = (t_start - already_elapsed + cfg.time_budget
-                        if use_budget else None)
-
-        def _db_alpha(i):
-            return max(0.0, 1.0 - i / (_db_rungs - 1)) if _db_on else 0.0
-
-        def _db_enter_rung(i):
-            nonlocal _db_entry_t, _db_cap, _db_ema, _db_best, _db_best_t
-            _db_entry_t = time.monotonic()
-            _ph_start(f'rung{i}', global_ep, alpha=_db_alpha(i))
-            _db_ema = _db_best = None
-            _db_best_t = _db_entry_t
-            remaining = ((_db_deadline - _db_entry_t) if _db_deadline is not None
-                         else float('inf'))
-            _db_cap = remaining / max(1, _db_rungs - i)
-            print(f"[det-blend] rung {i}: alpha={_db_alpha(i):.2f} "
-                  f"(cap {_db_cap:.0f}s, plateau {cfg.det_blend_plateau_seconds:.0f}s)")
-
-        _db_entry_t = _db_cap = _db_ema = _db_best = _db_best_t = None
-        if _db_on:
-            _db_enter_rung(0)
+        _t_ladder = None
+        if _ladder_phase == 'T' and int(cfg.det_blend_rungs) > 1:
+            _t_ladder = _DetBlendLadder(
+                cfg.det_blend_rungs, cfg.det_blend_plateau_seconds,
+                cfg.det_blend_advance_ev,
+                (t_start - already_elapsed + cfg.time_budget) if use_budget else None,
+                final_rung_exits=False, ph_start=_ph_start, ph_end=_ph_end, tag='T')
+            _t_ladder.enter(global_ep)
 
         try:
             while phase2_eps < n_episodes:
@@ -623,7 +750,7 @@ class PPOTrainer:
                     print(f"Time budget reached after {global_ep} total episodes.")
                     break
                 n_batch = min(cfg.update_interval, n_episodes - phase2_eps)
-                _alpha = _db_alpha(_db_i)
+                _alpha = _t_ladder.alpha() if _t_ladder is not None else 0.0
                 if _alpha > 0.0:
                     self.env.config = dataclasses.replace(base_env_cfg,
                                                           det_blend=_alpha)
@@ -638,23 +765,9 @@ class PPOTrainer:
                 phase2_eps += n_batch
                 _maybe_snapshot(global_ep)
 
-                if _db_on and _alpha > 0.0:
+                if _t_ladder is not None and _alpha > 0.0:
                     _ret = float(np.sum(rollout.rewards)) / n_batch
-                    _db_ema = (_ret if _db_ema is None
-                               else 0.9 * _db_ema + 0.1 * _ret)
-                    if _db_best is None or _db_ema > _db_best:
-                        _db_best, _db_best_t = _db_ema, time.monotonic()
-                    _now = time.monotonic()
-                    _plateau = (_now - _db_best_t > cfg.det_blend_plateau_seconds)
-                    _capped = (_now - _db_entry_t > _db_cap)
-                    if _plateau or _capped:
-                        _ph_end(f'rung{_db_i}', global_ep,
-                                exit='plateau' if _plateau else 'cap')
-                        _db_i += 1
-                        print(f"[det-blend] rung {_db_i - 1} -> {_db_i}: "
-                              f"alpha {_alpha:.2f} -> {_db_alpha(_db_i):.2f} "
-                              f"({'plateau' if _plateau else 'cap'})")
-                        _db_enter_rung(_db_i)
+                    _t_ladder.observe(_ret, stats.get('critic_ev'), global_ep)
 
                 if cfg.defer_eval and _eval_due(_prev_ge, global_ep):
                     self.logger.log_step(global_ep, {**stats, 'phase': 2,
@@ -681,8 +794,8 @@ class PPOTrainer:
             if (self._train_gap is not None and self._strict_gap is not None
                     and hasattr(self.env.tap_fn, 'set_rel_gap')):
                 self.env.tap_fn.set_rel_gap(float(self._strict_gap))
-            if _db_on:
-                _ph_end(f'rung{_db_i}', global_ep, exit='budget')
+            if _t_ladder is not None:
+                _t_ladder.finish(global_ep, exit='budget')
             _ph_end('T', global_ep)
             try:
                 import json as _json

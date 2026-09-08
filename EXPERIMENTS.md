@@ -826,15 +826,34 @@ so paired deltas stay aligned — fix of 2026-09-08). Headlines:
 - Open: SLURM logs (`hpc log/exp3`) for per-phase/per-rung wall-clock (`phase_timing.py`)
   and the two anomalies (ana150_mk R5 s43: 0 episodes; ana20 R20 s42: 1 episode in 57 h).
 
-**+ exp3b — the ladder under protocol v2 (generated 2026-09-08, NOT dispatched):**
-`configs/gen_exp3b_configs.py` → `hpc/registries/exp3b.json`, 200 configs under
-`results/exp3b/`: block A (0–159) T · HT_PT_T · HT_PT_TS_T · TS_T, block CV (160–199)
-CV_T (re-run so the curriculum comparison sits on ONE protocol — the relaxed training
-TAP changes throughput), 8 instances × seeds 42–46, 58 h walltime. The generator asserts
-every v2 marker (defer_eval, exact PT, no additive LUT, train_tap_rel_gap 1e-2,
-phase_probes, 2 h snapshots, posthoc_eval) and 3 configs were canary-built. Wraps (R5 on
-the new HT_PT_TS_T actors) follow once the actors exist. Dispatch:
-`bash hpc/submit.sh hpc/registries/exp3b.json 0-199`; process:
+**+ exp3b-ladder-v2 — the ladder under protocol v2 + the fused CV/TS arms (generated
+2026-09-08, extended 2026-09-09, NOT dispatched):** `configs/gen_exp3b_configs.py` →
+`hpc/registries/exp3b.json`, **240 configs** under `results/exp3b/`: block A (0–159)
+T · HT_PT_T · HT_PT_TS_T · TS_T; block CV (160–199) CV_T; block CVTS (200–239) CVTS_T;
+8 instances × seeds 42–46. **Budget 110 h per run inside a 120 h walltime** (user,
+2026-09-09: "aiming for the best agent"; the 10 h slack covers the post-hoc evaluation
+of ~55 interval snapshots) — dispatch with `WALLTIME=120:00:00 bash hpc/submit.sh
+hpc/registries/exp3b.json 0-239` (`hpc/submit.sh` gained the WALLTIME override).
+The generator asserts every v2 marker + the budget; canary-built.
+*Fusing CV and TS (user, 2026-09-09; built in `training/ppo_trainer.py`,
+`_DetBlendLadder`, tests `tests/test_det_blend.py` ×15):*
+- `det_blend_phase = 'TS'` runs the α ladder INSIDE Phase 1 on the surrogate env
+  (α 1 → 0 while episodes are cheap; the α=0 TS rung exits on its plateau, then
+  Phase 2 exact trains at α=0 for ≥ `det_blend_t_reserve_frac` = 20 % of the budget —
+  rung caps are computed against the deadline minus that reserve, and
+  `curriculum_phase_budget_frac` is raised to 0.8 for this arm). Arm **CVTS_T** =
+  TS_T + this ladder. Rationale: the ladder cost CV_T 30–65 % of its episodes at exact
+  prices; on the surrogate it is nearly free, and deterministic dynamics make closure
+  patterns repetitive, which is exactly where the surrogate's hot-path labelling is
+  densest.
+- `det_blend_advance_ev` = 0.7: a rung may leave on its reward plateau only when the
+  EMA(0.9) of the batch critic explained variance is ≥ 0.7 ("advance when the critic
+  has caught up"); the cap still overrides. Applied to both CV_T and CVTS_T, so the
+  ladder becomes learning-driven instead of cap-driven (exp3-cvt: most rungs left on
+  the cap). Rung events carry `exit` ∈ {plateau, cap, phase_end, budget} and the EV at
+  exit in `phase_timing.json` (`ladder` = TS|T); `[det-blend]` lines keep the
+  `phase_timing.py`-parsable format with an ` ev=` suffix.
+Wraps (R5 on the new HT_PT_TS_T actors) follow once the actors exist. Process:
 `python experiments/process_results.py --namespace exp3b --baseline T`.
 
 **Exit:** every cell of the 8-instance × ladder table has 5-seed mean ± CI from the

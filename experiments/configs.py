@@ -557,6 +557,9 @@ def build_experiment(config: ExperimentConfig):
             phase_loss_plateau_seconds=float(tc_dict.get('phase_loss_plateau_seconds', 0.0)),
             det_blend_rungs=int(tc_dict.get('det_blend_rungs', 0)),
             det_blend_plateau_seconds=float(tc_dict.get('det_blend_plateau_seconds', 3600.0)),
+            det_blend_phase=str(tc_dict.get('det_blend_phase', 'T')),
+            det_blend_advance_ev=float(tc_dict.get('det_blend_advance_ev', 0.0)),
+            det_blend_t_reserve_frac=float(tc_dict.get('det_blend_t_reserve_frac', 0.2)),
             eval_interval_seconds=float(tc_dict.get('eval_interval_seconds', 0.0)),
             train_tap_rel_gap=(float(tc_dict['train_tap_rel_gap'])
                                if tc_dict.get('train_tap_rel_gap') else None),

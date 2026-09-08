@@ -27,4 +27,9 @@ fi
 
 name="rl_$(basename "${reg%.json}")"
 echo "Submitting: job-name=$name  registry=$reg  array=$array"
-sbatch --job-name="$name" --array="$array" hpc/submit_array.sh "$reg"
+# Walltime: submit_array.sh carries the 58 h default; override per dispatch with the
+# WALLTIME env var (Snellius rome max = 5 days), e.g.
+#   WALLTIME=120:00:00 bash hpc/submit.sh hpc/registries/exp3b.json 0-239
+walltime="${WALLTIME:-58:00:00}"
+echo "Walltime: $walltime"
+sbatch --time="$walltime" --job-name="$name" --array="$array" hpc/submit_array.sh "$reg"

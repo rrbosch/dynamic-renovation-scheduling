@@ -352,3 +352,106 @@ def test_tiny_real_run_with_blend(capsys):
     finally:
         cfgp.unlink(missing_ok=True)
         shutil.rmtree(run_dir.parent, ignore_errors=True)
+
+
+# ---------------------------------------------------------------------------
+# 2026-09-09: ladder in Phase 1 (TS, surrogate env) + critic-EV advancement gate
+# ---------------------------------------------------------------------------
+
+def _ts_stub_trainer(monkeypatch, training_overrides, ev_of_call=None):
+    """Stub trainer WITH a Phase 1 (additive curriculum env via curriculum_ts_only),
+    strictly declining stub rewards (deterministic plateaus), stubbed evaluate,
+    and a critic_ev sequence supplied by ``ev_of_call(k)``."""
+    import time as _time
+    from types import SimpleNamespace
+    from experiments.configs import ExperimentConfig, build_experiment
+    cfg = ExperimentConfig.from_json(json.dumps({
+        'network': 'sioux_falls', 'tap_backend': 'null', 'seed': 42,
+        'run_name': '_detblend_test/ppo_ts',
+        'instance': str(ROOT / 'instances' / 'instance_sf20.json'),
+        'agent': {'agent_type': 'ppo'},
+        'training': {
+            'n_episodes': 100000, 'eval_interval': 10**9, 'n_eval_episodes': 2,
+            'update_interval': 4, 'n_workers': 1, 'eval_seed': 42,
+            'curriculum_phase0_episodes': 0, 'curriculum_ts_only': True,
+            'curriculum_phase_budget_frac': 0.8,
+            **training_overrides,
+        },
+    }))
+    env, agent, trainer = build_experiment(cfg)
+    assert trainer.curriculum_env is not None
+    seen = []                      # (collection phase tag, det_blend collected on)
+    state = {'v': 0.0, 'k': 0}
+
+    def declining_collect(collect_env, phase, start_ep, n_batch):
+        seen.append((phase, float(collect_env.config.det_blend)))
+        state['v'] -= 0.01
+        _time.sleep(0.002)
+        return SimpleNamespace(rewards=[-1.0 + state['v']] * 12)
+
+    def fake_update(rollout):
+        state['k'] += 1
+        ev = ev_of_call(state['k']) if ev_of_call is not None else 0.0
+        return {'l_clip': 0.0, 'l_value': 0.0, 'entropy': 0.0, 'critic_ev': ev}
+
+    def fake_eval(*a, **k):
+        assert trainer.env.config.det_blend == 0.0
+        assert trainer.curriculum_env.config.det_blend == 0.0
+        return {'mean_cost': 1.0, 'std_cost': 0.0}
+
+    monkeypatch.setattr(trainer, '_collect_batch', declining_collect)
+    monkeypatch.setattr(trainer.agent, 'update_ppo', fake_update)
+    monkeypatch.setattr(trainer, 'evaluate', fake_eval)
+    return trainer, seen
+
+
+def test_ts_ladder_runs_in_phase1_then_exact_phase2(monkeypatch):
+    trainer, seen = _ts_stub_trainer(monkeypatch, {
+        'time_budget': 8.0, 'det_blend_rungs': 5, 'det_blend_plateau_seconds': 0.15,
+        'det_blend_phase': 'TS', 'det_blend_t_reserve_frac': 0.2,
+    })
+    trainer.train()
+    assert trainer.curriculum_env.config.det_blend == 0.0
+    assert trainer.env.config.det_blend == 0.0
+    ts = [a for ph, a in seen if ph == 'curriculum_train']
+    t = [a for ph, a in seen if ph == 'training']
+    assert ts and t                                      # both phases ran
+    assert ts[0] == 1.0 and ts == sorted(ts, reverse=True)   # ladder 1 -> 0 in TS
+    assert 0.0 in ts                                     # alpha=0 rung reached in TS
+    assert set(ts) <= {1.0, 0.75, 0.5, 0.25, 0.0}
+    assert all(a == 0.0 for a in t)                      # exact phase at alpha=0 only
+    # the exact phase is the tail of the run (ladder finished before it)
+    phases = [ph for ph, _ in seen]
+    assert phases.index('training') > max(i for i, p in enumerate(phases) if p == 'curriculum_train')
+    rung_events = [e for e in trainer._phase_events if e['phase'].startswith('rung')]
+    assert rung_events and all(e.get('ladder') == 'TS' for e in rung_events)
+    assert all(e.get('alpha') is not None for e in rung_events)
+    assert any(e['phase'] == 'rung4' for e in rung_events)   # the alpha=0 TS rung was entered
+    # Phase 2 (T) started after every rung ended
+    t_start = [e for e in trainer._phase_events if e['phase'] == 'T'][0]['start_s']
+    assert all(e['end_s'] <= t_start + 1e-9 for e in rung_events)
+
+
+def test_ev_gate_holds_rung_until_critic_catches_up(monkeypatch):
+    """With det_blend_advance_ev the reward plateau alone cannot advance a rung:
+    ev below the gate -> the rung leaves on its cap; ev above -> on the plateau."""
+    # (a) critic never catches up: rung 0 must exit on the cap (~budget/rungs)
+    trainer, seen = _ts_stub_trainer(monkeypatch, {
+        'time_budget': 4.0, 'det_blend_rungs': 4, 'det_blend_plateau_seconds': 0.1,
+        'det_blend_phase': 'T', 'det_blend_advance_ev': 0.5,
+        'curriculum_phase1_max_episodes': -1,       # no Phase 1: ladder in T
+    }, ev_of_call=lambda k: 0.0)
+    trainer.train()
+    r0 = [e for e in trainer._phase_events if e['phase'] == 'rung0'][0]
+    assert r0['exit'] == 'cap'
+    assert r0['end_s'] - r0['start_s'] >= 0.6            # held well past the 0.1 s plateau
+    # (b) critic catches up after a few batches: rung 0 exits on the plateau
+    trainer, seen = _ts_stub_trainer(monkeypatch, {
+        'time_budget': 6.0, 'det_blend_rungs': 4, 'det_blend_plateau_seconds': 0.1,
+        'det_blend_phase': 'T', 'det_blend_advance_ev': 0.5,
+        'curriculum_phase1_max_episodes': -1,
+    }, ev_of_call=lambda k: 0.0 if k < 40 else 1.0)
+    trainer.train()
+    r0 = [e for e in trainer._phase_events if e['phase'] == 'rung0'][0]
+    assert r0['exit'] == 'plateau' and r0['ev'] >= 0.5
+    assert trainer.env.config.det_blend == 0.0

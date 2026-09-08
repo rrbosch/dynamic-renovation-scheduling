@@ -5,7 +5,7 @@
   "run_name": "exp3b/ana80_CV_T_s44",
   "instance": "instances/instance_exp3_ana80.json",
   "training": {
-    "time_budget": 172800,
+    "time_budget": 396000,
     "n_episodes": 1000000,
     "eval_interval": 1000,
     "n_eval_episodes": 50,
@@ -33,7 +33,9 @@
     "snapshot_interval_seconds": 7200,
     "snapshot_eval_episodes": 10,
     "det_blend_rungs": 5,
-    "det_blend_plateau_seconds": 3600
+    "det_blend_plateau_seconds": 3600,
+    "det_blend_phase": "T",
+    "det_blend_advance_ev": 0.7
   },
   "agent": {
     "agent_type": "ppo",
