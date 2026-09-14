@@ -927,8 +927,18 @@ class PPOTrainer:
 
     def _save_snapshot(self, ep: int, elapsed: float, tag: str | None = None) -> None:
         """Agent-only snapshot for POST-HOC evaluation (mirrors Trainer._save_snapshot):
-        results/<run>/snapshots/t_<elapsed>s/{agent/, travel_surrogate.pkl,
-        meta.json}. meta['phase'] = 'PT' | 'TS' at a stage exit, else 'interval'."""
+        results/<run>/snapshots/t_<elapsed>s/{agent/, meta.json [, travel_surrogate.pkl]}.
+        meta['phase'] = 'PT' | 'TS' at a stage exit, else 'interval'.
+
+        The surrogate pickle (label store: ~180 MB at N=150 after a long TS
+        phase) is written ONLY at the tagged stage-exit snapshots — the
+        exp3b-ladder-v2 batch (2026-09-09) wrote it into every 2 h interval
+        snapshot, 3.5 GB per TS run, and runs died mid-write on the Snellius
+        disk quota. The exact-env evaluation of a PPO actor never reads it;
+        the post-hoc surrogate probe uses the run-dir pickle written after
+        training. A failing snapshot write is logged and skipped: a snapshot
+        must never take the training run down with it.
+        """
         import json as _json
         base = os.path.join(str(self.logger.run_dir), 'snapshots')
         snap_dir = os.path.join(base, f't_{int(elapsed)}s')
@@ -937,14 +947,19 @@ class PPOTrainer:
             bump += 1
             snap_dir = os.path.join(base, f't_{int(elapsed) + bump}s')
         agent_dir = os.path.join(snap_dir, 'agent')
-        os.makedirs(agent_dir, exist_ok=True)
-        self.agent.save(agent_dir)
-        if self.travel_surrogate is not None:
-            self.travel_surrogate.save(os.path.join(snap_dir, 'travel_surrogate.pkl'))
-        with open(os.path.join(snap_dir, 'meta.json'), 'w') as f:
-            _json.dump({'episode': int(ep),
-                        'elapsed_seconds': round(float(elapsed), 1),
-                        'phase': tag or 'interval'}, f)
+        try:
+            os.makedirs(agent_dir, exist_ok=True)
+            self.agent.save(agent_dir)
+            if self.travel_surrogate is not None and tag is not None:
+                self.travel_surrogate.save(os.path.join(snap_dir, 'travel_surrogate.pkl'))
+            with open(os.path.join(snap_dir, 'meta.json'), 'w') as f:
+                _json.dump({'episode': int(ep),
+                            'elapsed_seconds': round(float(elapsed), 1),
+                            'phase': tag or 'interval'}, f)
+        except OSError as e:                     # quota / disk full / permissions
+            print(f"[snapshot] FAILED at t={elapsed:.0f}s ep={ep} "
+                  f"({tag or 'interval'}): {e} -- training continues")
+            return
         print(f"[snapshot] t={elapsed:.0f}s ep={ep} ({tag or 'interval'})")
 
     def _phase_probe(self, tag: str, elapsed_s: float) -> None:
