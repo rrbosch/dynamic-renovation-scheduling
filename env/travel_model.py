@@ -676,14 +676,22 @@ class SurrogateTravel(TravelCostModel):
             'seed': self.seed,
         }
         # Atomic: temp + rename, so an interrupted write never leaves a
-        # truncated file behind (exp0_surr post-mortem).
+        # truncated file behind (exp0_surr post-mortem). Gzip-compressed since
+        # 2026-09-14: the label store is a sparse uint8 (n_labels, N) matrix
+        # (~150 MB raw at N=150 after a long TS phase) that compresses ~10x;
+        # `load` accepts both the compressed and the legacy plain format.
+        import gzip
         tmp = path + '.tmp'
-        with open(tmp, 'wb') as f:
-            pickle.dump(payload, f)
+        with gzip.open(tmp, 'wb', compresslevel=6) as f:
+            pickle.dump(payload, f, protocol=pickle.HIGHEST_PROTOCOL)
         os.replace(tmp, path)
 
     def load(self, path: str) -> None:
+        import gzip
         with open(path, 'rb') as f:
+            magic = f.read(2)
+        opener = gzip.open if magic == bytes([0x1F, 0x8B]) else open   # gzip magic
+        with opener(path, 'rb') as f:
             payload = pickle.load(f)
         self._model = payload['model']
         lk, le = payload['label_kappas'], payload['label_evh']
