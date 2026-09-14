@@ -872,7 +872,16 @@ first wave). **Fixes (commits b645cda, + gzip pickles 2026-09-14):** `_save_snap
 writes the pickle only at tagged PT/TS exits and catches `OSError` so a failed snapshot
 write is logged and skipped instead of killing the run; `SurrogateTravel.save` now
 gzips the pickle (~10× smaller; `load` reads both formats). Footprint per TS run drops
-from 3.5 GB to well under 0.1 GB. **Re-dispatch procedure (Snellius):** check `myquota`; delete or
+from 3.5 GB to well under 0.1 GB. **What the dead batch still showed** (paper note
+`RL Paper\notes\exp3b-dead-batch-diagnostics-2026-09-14.md`): 158/166 exits within
+0.2 h of the run's last snapshot (write-failure signature); PT on the exact env is the
+same stage in both HT_PT arms (1.0 h, 0.4–1.1k episodes — the v1 confound is gone); HT
+stops on its 1 h no-new-best rule after 1.1–2.4 h; TS runs 4.6–7.8k eps/h vs 0.4–1.8k
+for T (7–15×) and exits after 2–4.5 h; the 1e-2 training gap lifted exact throughput
+~4× over v1; **the critic-EV gate works** — every recorded CV_T rung exit was a plateau
+exit at EV 0.70–0.86, none hit a cap, and the ladder finished in 9–15 h at N = 150
+(vs 30–65 % of the budget in v1); batch critic EV at death 0.5–0.9 everywhere except
+ana150 HT_PT_TS_T (0.16). No config change for the re-dispatch. **Re-dispatch procedure (Snellius):** check `myquota`; delete or
 move `results/exp3b` (the evaluator would resume nothing useful from dead runs);
 `find results -path '*/snapshots/*/travel_surrogate.pkl*' -delete` on any leftovers;
 extract the new sync bundle; `WALLTIME=120:00:00 bash hpc/submit.sh
