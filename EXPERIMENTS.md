@@ -856,6 +856,25 @@ The generator asserts every v2 marker + the budget; canary-built.
 Wraps (R5 on the new HT_PT_TS_T actors) follow once the actors exist. Process:
 `python experiments/process_results.py --namespace exp3b --baseline T`.
 
+**⚠ INCIDENT — first dispatch (2026-09-09 → 09-14) lost.** The results tarball came back
+truncated twice at the same byte (3.2 GB; the source is that size) and what it holds
+shows why: every 2 h interval snapshot of a TS-type run pickled the surrogate label store
+(~180 MB at N=150 after a long TS phase) → **3.5 GB per TS run, ~140 GB across the
+batch**; one snapshot holds a half-written `travel_surrogate.pkl.tmp`, and in every
+recovered run `train()` exited (the exit-only `phase_timing.json` exists) at a snapshot
+time between 2 h and 97 h of the 110 h budget, with no post-hoc evaluation anywhere —
+the disk-full / quota signature. Training itself was healthy to the end (no NaNs; at
+ana80 HT_PT_T seed 46: 60k episodes, critic EV 0.3–0.6 at 97 h). CVTS_T runs (block
+200–239) had not started when the tarball was made. **Fix (commit after 60e1d45):**
+`_save_snapshot` writes the pickle only at tagged PT/TS exits and catches `OSError` so a
+failed snapshot write is logged and skipped instead of killing the run; footprint per TS
+run drops to ~0.4 GB. **Re-dispatch procedure (Snellius):** check `myquota`; delete or
+move `results/exp3b` (the evaluator would resume nothing useful from dead runs);
+`find results -path '*/snapshots/*/travel_surrogate.pkl*' -delete` on any leftovers;
+extract the new sync bundle; `WALLTIME=120:00:00 bash hpc/submit.sh
+hpc/registries/exp3b.json 0-239`. For the download: pack with `--exclude='*.pkl'` (the
+surrogate probe JSON is computed in-job; the pickles are only for ad-hoc analysis).
+
 **Exit:** every cell of the 8-instance × ladder table has 5-seed mean ± CI from the
 standardized processor; PPO-narrative §5 built from it.
 
