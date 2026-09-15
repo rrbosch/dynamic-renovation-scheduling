@@ -872,7 +872,26 @@ first wave). **Fixes (commits b645cda, + gzip pickles 2026-09-14):** `_save_snap
 writes the pickle only at tagged PT/TS exits and catches `OSError` so a failed snapshot
 write is logged and skipped instead of killing the run; `SurrogateTravel.save` now
 gzips the pickle (~10× smaller; `load` reads both formats). Footprint per TS run drops
-from 3.5 GB to well under 0.1 GB. **What the dead batch still showed** (paper note
+from 3.5 GB to well under 0.1 GB.
+**Disk audit of the dead batch (105.0 GiB uncompressed, 27.2 GiB archive):** surrogate
+pickles in interval snapshots 98.7 % (+0.4 % half-written `.tmp`), snapshot agent
+weights 0.8 % (0.11 / 0.17 / 0.30 / 0.54 MiB per snapshot at N = 20/40/80/150),
+everything else (configs, logs, meta, timing, the six scored snapshots) < 0.05 %. By
+arm: HT_PT_TS_T 55 %, TS_T 45 %, T + HT_PT_T + CV_T 0.5 %. Pickle per snapshot grows
+with the label store: 18 MiB (ana20) → 70 (ana40) → 107–122 (ana80) → 114–158 (ana150).
+**Second bomb, defused 2026-09-15:** the post-hoc evaluation wrote the full per-asset
+trace (`eval_episodes.csv`: 8 / 16 / 32 / 55 MB per 50 episodes at N = 20/40/80/150) for
+EVERY snapshot entry — 100–700 MB per run, ≈ 86 GB for the 240-run batch, landing at
+hour 110 of every first-wave run simultaneously. `posthoc_eval(episode_traces='final')`
+(default; CLI `--all-traces` restores the old behaviour) now writes the trace only for
+the final agent — the only one `process_results.py` reads; interval/tagged entries keep
+`eval_summary.csv` + `probe.json`. Projected footprint of a completed exp3b batch with
+all three fixes: ≈ 4 GB snapshot weights + ≈ 2 GB gzip pickles + ≈ 7 GB final traces +
+small files ≈ **14 GB** (was ≈ 190 GB as dispatched). `results/exp3` (finished v1
+batch) occupies 9.1 GB. Note: `run.py` imports `evaluate_checkpoints` lazily at the
+END of a run, so uploading the fixed file before a running batch reaches its
+post-hoc phase (hour ~110) makes the fix effective for that batch.
+**What the dead batch still showed** (paper note
 `RL Paper\notes\exp3b-dead-batch-diagnostics-2026-09-14.md`): 158/166 exits within
 0.2 h of the run's last snapshot (write-failure signature); PT on the exact env is the
 same stage in both HT_PT arms (1.0 h, 0.4–1.1k episodes — the v1 confound is gone); HT

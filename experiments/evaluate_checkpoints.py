@@ -85,7 +85,7 @@ def _tuned_heuristic(trainer, run_dir: Path, env):
 def posthoc_eval(config_path=None, *, trainer=None, agent=None, n_episodes=50,
                  workers=None, run_name=None, cvar_alpha=0.1, only_final=False,
                  save_episodes=False, agent_dir=None, eval_seed=None,
-                 snapshot_eval_episodes=None, probes=True):
+                 snapshot_eval_episodes=None, probes=True, episode_traces='final'):
     """Shared-CRN POST-HOC evaluation of a run: every snapshot (wall-clock
     cadence + tagged PT/TS exits) and the final agent, then the critic/actor/
     heuristic-agreement probes on each evaluation (W8 protocol, 2026-09-07:
@@ -98,6 +98,15 @@ def posthoc_eval(config_path=None, *, trainer=None, agent=None, n_episodes=50,
     Outputs under results/<run>/: eval_curve.csv (one row per entry, with the
     phase tag), <entry dir>/eval_summary.csv (+ eval_episodes.csv), <entry
     dir>/probe.json, and phase_probes.json (the PT/TS/final probes).
+
+    ``episode_traces`` (2026-09-15, disk footprint): with ``save_episodes`` the
+    full per-asset episode trace (``eval_episodes.csv``, 8-57 MB per 50
+    episodes on Anaheim) is written for the FINAL agent only ('final', the
+    default -- process_results reads only that one); 'all' also writes it for
+    every snapshot entry (~55 interval + tagged entries -> 100-700 MB per run,
+    ~86 GB for a 240-run batch, which is what would have filled the Snellius
+    quota at hour 110 of exp3b-ladder-v2 had the runs got that far). Snapshot
+    entries always keep eval_summary.csv (per-episode totals) + probe.json.
     """
     if trainer is None:
         raw = json.loads(Path(config_path).read_text())
@@ -185,7 +194,7 @@ def posthoc_eval(config_path=None, *, trainer=None, agent=None, n_episodes=50,
                 sw = csv.writer(sf); sw.writerow(['episode', 'disc_cost', 'c_travel', 'c_maint', 'c_risk'])
                 for i, r in enumerate(rows):
                     sw.writerow([i, *r])
-            if save_episodes:
+            if save_episodes and (episode_traces == 'all' or tag in ('final', 'agent')):
                 write_episode_csv(out_dir / 'eval_episodes.csv', res['episodes'])
             if probes:
                 try:
@@ -236,13 +245,17 @@ def main():
                          'tagged PT/TS snapshots and the final agent always get --n-episodes')
     ap.add_argument('--no-probes', action='store_true',
                     help='skip the critic/actor/heuristic-agreement probes')
+    ap.add_argument('--all-traces', action='store_true',
+                    help='with --save-episodes: write eval_episodes.csv for EVERY snapshot '
+                         'entry, not only the final agent (100-700 MB per run)')
     args = ap.parse_args()
     posthoc_eval(args.config, n_episodes=args.n_episodes, workers=args.workers,
                  run_name=args.run_name, cvar_alpha=args.cvar_alpha,
                  only_final=args.only_final, save_episodes=args.save_episodes,
                  agent_dir=args.agent_dir, eval_seed=args.eval_seed,
                  snapshot_eval_episodes=args.snapshot_episodes,
-                 probes=not args.no_probes)
+                 probes=not args.no_probes,
+                 episode_traces='all' if args.all_traces else 'final')
 
 
 if __name__ == '__main__':
