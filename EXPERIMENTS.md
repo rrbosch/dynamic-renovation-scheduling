@@ -539,7 +539,7 @@ Design + full rationale: [agents/ga/DESIGN.md](agents/ga/DESIGN.md); config sche
   fit/refit pacing, PLBE pruning, both modes end-to-end). Block-D′ configs:
   `python configs/gen_exp3_clair_ga.py` → `hpc/registries/exp3_clair_ga.json`
   (arm `clairvoyant_ga`, 8 runs, same per-episode budgets as block D):
-  `bash hpc/submit.sh hpc/registries/exp3_clair_ga.json 0-7`. **Laptop check, ana20_mk
+  (registry SUPERSEDED 2026-09-15 by `configs/gen_exp_clairvoyant.py` → `hpc/registries/exp_clairvoyant.json`: namespace `results/exp_clairvoyant/`, GA 0–7 + DP/BCD 8–15, **27 h per episode** = 4 waves × 27 h = the 16-core × 5-day envelope of one exp3b run; `WALLTIME=120:00:00 bash hpc/submit.sh hpc/registries/exp_clairvoyant.json 0-15`. The 2026-09-09 clair-ga dispatch was lost with the quota incident and `results/exp3` was deleted on Snellius on 2026-09-15 — the v1 exp3 results survive locally; the exp3 wrap-resume registry `exp3_wraps_finish.json` W1 and the R-wrap base actors on Snellius are gone with it.) **Laptop check, ana20_mk
   episode 0, 600 s budget (727 s incl. setup + bounds):** clairvoyant_ga **27.02 B**
   (replays exactly through env.step) vs DP/BCD 1 sweep 34.39 B (12 min), R5 46.56,
   HT_PT_TS_T 52.52, T 53.95 B; the two constructive seeds alone cost 35.96 / 36.04 B;

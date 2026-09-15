@@ -2,7 +2,7 @@
   "network": "anaheim",
   "tap_backend": "fast",
   "seed": 42,
-  "instance": "instances/instance_exp3_ana20.json",
+  "instance": "instances/instance_exp3_ana150_mk.json",
   "training": {
     "n_episodes": 1,
     "n_eval_episodes": 50,
@@ -13,7 +13,7 @@
     "agent_type": "ga",
     "extra": {
       "mode": "clairvoyant",
-      "total_budget_s": 7200,
+      "total_budget_s": 97200,
       "budget_mode": "wallclock",
       "stall_generations": 300,
       "pop_size": 32,
@@ -31,5 +31,5 @@
       "report_bounds": true
     }
   },
-  "run_name": "exp3/ana20_clairvoyant_ga"
+  "run_name": "exp_clairvoyant/ana150_mk_clairvoyant_ga"
 }
