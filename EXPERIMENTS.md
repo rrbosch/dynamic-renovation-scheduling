@@ -549,6 +549,21 @@ Design + full rationale: [agents/ga/DESIGN.md](agents/ga/DESIGN.md); config sche
   additive with a symmetric ±15 % spread, monotone 60/60 — the reason a learned
   quantile estimator is the right bound there.
 
+- [x] **Belief mode (2026-09-15, synthesis paper — NOT an RL-paper arm):** `agents/ga`
+  gained `mode='belief'` (`agents/ga/belief.py`, `BELIEF_DESIGN.md`): the receding-horizon
+  planner with an analytic expected-cost fitness instead of SAA — deterministic closure
+  trajectory (requires every σ_h = 0), risk via belief propagation (Gamma closed forms with
+  the (τ, τ^ℓ) statistic, exact post-repair re-binning; markov = exact reachable-grid
+  chain). Owned by the synthesis-paper workspace (`Papers\GA RL synthesis paper\`);
+  no RL-agent code touched. Tests: `tests/test_ga.py::test_belief_*`.
+- [x] **det_blend composition rule (2026-09-20, user-approved shared-code change for the
+  synthesis paper's α sweep):** the instance JSON key `det_blend` (default 0) now sets the
+  environment's TRUE blend (`experiments/configs.py` → `EnvConfig.det_blend`); the CV ladder
+  in `PPOTrainer` composes on top of it — rung blends `b + (1−b)(1 − i/(r−1))`, from 1 down
+  to the instance's `b`, never below — and `evaluate()` asserts `det_blend == b` instead of
+  `== 0`. Behaviour at b = 0 (every existing instance, incl. the running exp3b batch) is
+  bit-identical. Tests: `tests/test_det_blend.py` (19, four new).
+
 ### W8 — Exp-3: PPO ablation ladder on the Anaheim gamma/Markov suite (COURSE CHANGE 2026-08-31 — critical path)
 
 Supervisor-meeting outcome (PAPER_PLAN decision #9): the paper's narrative is **PPO and
