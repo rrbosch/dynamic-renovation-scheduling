@@ -91,7 +91,7 @@ def simulate_batch(
 
     c_ren = np.asarray(cfg.c_ren, dtype=float)
     c_rep = np.asarray(cfg.c_rep, dtype=float)
-    risk_unit = cfg.risk_base * np.asarray(cfg.asset_lengths_m, dtype=float) * cfg.dt
+    risk_unit = cfg.risk_rate() * np.asarray(cfg.asset_lengths_m, dtype=float) * cfg.dt
     allow_repair = bool(cfg.allow_repair)
     allow_restrict = bool(cfg.allow_restrict)
     d_fail = float(cfg.d_fail)

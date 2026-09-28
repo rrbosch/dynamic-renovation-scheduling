@@ -596,7 +596,7 @@ class ValueDensityAgent(HeuristicAgent):
             return action
 
         L = cfg.asset_lengths_m
-        risk_term = self.risk_weight * state.n_fail * L * cfg.risk_base * cfg.dt
+        risk_term = self.risk_weight * state.n_fail * L * cfg.risk_rate() * cfg.dt
         degrad_term = self.degrad_weight * state.d * L
         score = (risk_term + degrad_term) / np.maximum(cfg.c_ren, 1e-9)
 

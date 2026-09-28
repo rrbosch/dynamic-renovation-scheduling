@@ -1000,6 +1000,34 @@ surrogate probe JSON is computed in-job; the pickles are only for ad-hoc analysi
   ±5 % of T at N ≥ 40 and worse at N = 20. Nothing is quotable until the eval-only batch
   lands.
 
+**COST-MODEL CHANGE 2026-09-29 (decision #15): per-asset, closure-anchored, floored risk
+base — every Exp-3 number so far is superseded.** Trigger: the cost split. Risk was 60–95 % of
+the discounted cost for every policy including the perfect-information floor (paper note
+`RL Paper/notes/cost-model-risk-rule-2026-09-29.md`; per-run splits `results/_cost_split_by_run.csv`).
+Cause, from the floor's traces: a failed asset keeps full capacity and costs only the linear
+escalation `10,000 · n_fail · L · dt`, while renovating it closes it to 5 % capacity for ~3 years.
+For the network hubs (ana20: assets 0/1/5/7, closure 15–148 B per epoch) one renovation costs
+70–840 B and 80 years of escalation ≈ 12 B discounted, so the GA floor, PPO and the wrapper all
+abandon them for the whole horizon (98 % of the floor's failed asset-epochs at ana20; hubs = 4/7/
+11/15 of the assets at N = 20/40/80/150). Robbert's design intent was the opposite — the
+escalation was meant to make abandonment never optimal — and the scalar 10,000 €/m had no recorded
+basis (introduced 2026-07-01 with the per-metre cost model, never calibrated; the Exp-0 action plan
+already said "re-tune risk_base"). Rule (user choice, floored variant): `r_i = max(risk_base,
+R_i / (L_i · dt · K(K+1)/2))`, `R_i = c_ren_i + C_close_i / (mu_h_i · dt)`, `K = 4 y / dt`: four
+years of holding asset i failed costs at least one renovation of it (construction + exact
+single-closure travel over the expected closure duration). Ordinary assets keep the scalar (their
+r* is ≈ 0.3× it); the hubs are lifted 175–7,000× (asset 0: 68 M €/m, first failed epoch 23 B).
+Code: `EnvConfig.risk_base_per_asset` + `risk_rate()`; `env.mdp.closure_anchored_risk_base`;
+consumers (env cost, ValueDensity heuristic, GA simulator, clairvoyant params) read `risk_rate()`;
+`experiments/apply_risk_rule.py --all-exp3` writes `risk_base_per_asset` + `risk_rule` into the
+eight `instance_exp3_*.json` (done, 2N TAP solves each; the twins share assets and values);
+`configs/gen_exp3_instances.py` prints the reminder. Tests `tests/test_risk_rule.py` (5).
+Consequences: the running `exp3b_ts_rerun` batch and the `exp3b_posthoc` evaluation score the OLD
+cost model (cancel the rerun; the post-hoc pass can finish for the record); `exp_clairvoyant`
+floors, exp3 v1 and exp3b must be redone on the re-costed instances; expected split after the
+change: travel ≫ maintenance > risk (hubs renovated at 15–148 B per closure epoch). A terminal
+condition cost for the horizon end is still open (70 % of the ana150 floor's risk sat in the tail).
+
 **Exit:** every cell of the 8-instance × ladder table has 5-seed mean ± CI from the
 standardized processor; PPO-narrative §5 built from it.
 

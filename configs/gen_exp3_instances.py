@@ -255,6 +255,10 @@ def main():
             tag = 'markov/escalating' if markov else 'gamma_wiener'
             print(f"wrote {name}  ({tag}, e_fail={PER_N[n]['e_fail']}y, "
                   f"{inst['comments']['n_merged_assets']} merged assets)")
+    # decision #15 (2026-09-29): the per-asset closure-anchored risk base needs
+    # 2N exact TAP solves per instance and is written afterwards:
+    print('now run:  python experiments/apply_risk_rule.py --all-exp3   '
+          '(per-asset risk_base_per_asset, decision #15)')
 
 
 if __name__ == '__main__':

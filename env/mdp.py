@@ -76,7 +76,15 @@ class EnvConfig:
     restrict_degrad_multiplier: float = 0.5   # degradation rate multiplier reduction under restriction
     vot: float = 10.76           # value of time (euros per vehicle-hour)
     traffic_cost_factor: float = 1.0  # scales raw traffic cost
-    risk_base: float = 10_000.0       # €/m/year per failure step
+    risk_base: float = 10_000.0       # €/m/year per failure step (scalar floor)
+    # Per-asset escalation base (decision #15, 2026-09-29): the instance stores
+    # risk_base_per_asset[i] = max(risk_base, closure-anchored value) where the
+    # closure-anchored value makes K years (default 4) of cumulative hold cost
+    # equal one renovation of asset i (construction + single-closure travel
+    # over the renovation duration) — so no asset is ever cheaper to abandon
+    # than to renovate, whatever its closure cost. None = the scalar everywhere
+    # (every instance generated before 2026-09-29). Read it via risk_rate().
+    risk_base_per_asset: Optional[np.ndarray] = None
     d_init: Optional[np.ndarray] = None
     allow_repair:   bool = True   # if False, repair action is always infeasible
     allow_restrict: bool = True   # if False, load-restriction action is always infeasible
@@ -84,6 +92,17 @@ class EnvConfig:
     class Config:
         # Allow numpy arrays in frozen dataclass
         arbitrary_types_allowed = True
+
+    def risk_rate(self) -> np.ndarray:
+        """(N,) escalation base in €/m/year per failure step: the per-asset
+        array when the instance carries one, else the scalar broadcast."""
+        if self.risk_base_per_asset is not None:
+            r = np.asarray(self.risk_base_per_asset, dtype=float)
+            if r.shape != (self.n_assets,):
+                raise ValueError(f"risk_base_per_asset must have shape ({self.n_assets},), "
+                                 f"got {r.shape}")
+            return r
+        return np.full(self.n_assets, float(self.risk_base))
 
 
 # ---------------------------------------------------------------------------
@@ -461,7 +480,7 @@ class InfraEnv:
         )
         failed = (state.d >= cfg.d_fail) & (state.h == 0)
         c_risk = float(np.sum(
-            cfg.risk_base * state.n_fail * cfg.asset_lengths_m * cfg.dt * failed
+            cfg.risk_rate() * state.n_fail * cfg.asset_lengths_m * cfg.dt * failed
         ))
         return c_maint, c_risk
 
@@ -533,7 +552,7 @@ class InfraEnv:
         # Escalating risk for failed assets not yet under renovation
         failed = (state.d >= cfg.d_fail) & (state.h == 0)
         c_risk = float(np.sum(
-            cfg.risk_base * state.n_fail * cfg.asset_lengths_m * cfg.dt * failed
+            cfg.risk_rate() * state.n_fail * cfg.asset_lengths_m * cfg.dt * failed
         ))
 
         return c_travel + c_maint + c_risk, c_travel, c_maint, c_risk
@@ -604,3 +623,50 @@ def compute_additive_travel_lut(env: 'InfraEnv') -> tuple[np.ndarray, np.ndarray
         s_res.ell[i] = 1.0                    # asset i restricted
         ct_res[i] = env.travel_cost(s_res)
     return ct_ren, ct_res
+
+
+def closure_anchored_risk_base(env: 'InfraEnv', k_years: float = 4.0,
+                               floor: float | None = None,
+                               single_closure_cost: np.ndarray | None = None
+                               ) -> tuple[np.ndarray, dict]:
+    """Per-asset escalation base r_i (€/m/year per failure step), decision #15.
+
+    Rule: holding asset i failed for K = k_years / dt epochs must cost, cumulatively,
+    at least one renovation of that asset,
+        R_i = c_ren_i + C_close_i / (mu_h_i * dt),
+    where C_close_i is the exact single-closure travel cost per epoch (asset i alone
+    under renovation, nominal network otherwise) and 1/(mu_h_i * dt) the expected
+    closure duration in epochs. With the escalating cost r_i * n * L_i * dt summed over
+    n = 1..K this gives r_i* = R_i / (L_i * dt * K(K+1)/2). The stored value is the
+    FLOORED rule max(floor, r_i*), floor = the instance's scalar risk_base (10,000
+    €/m): assets whose renovation is cheap keep today's escalation; only assets whose
+    closure is expensive (the network hubs) are lifted, by up to ~7,000x on Anaheim,
+    so that abandoning them is never optimal. Motivation (2026-09-28/29): with the
+    scalar the perfect-information plan left 4 of 20 ana20 assets failed for the whole
+    horizon because a 3-year closure at 15-148 B per epoch cost more than 80 years of
+    linear escalation (~12 B discounted).
+
+    Returns (r, info); info carries the ingredients for the instance file.
+    """
+    cfg = env.config
+    n = cfg.n_assets
+    dt = float(cfg.dt)
+    if floor is None:
+        floor = float(cfg.risk_base)
+    if single_closure_cost is None:
+        single_closure_cost, _ = compute_additive_travel_lut(env)
+    c_close = np.asarray(single_closure_cost, dtype=float)
+    c_ren = np.asarray(cfg.c_ren, dtype=float)
+    L = np.asarray(cfg.asset_lengths_m, dtype=float)
+    mu = np.broadcast_to(np.asarray(cfg.mu_h, dtype=float), (n,))
+    dur = 1.0 / (mu * dt)                                  # closure epochs per renovation
+    R = c_ren + c_close * dur
+    K = max(1, int(round(float(k_years) / dt)))
+    S = K * (K + 1) / 2.0
+    r_star = R / (L * dt * S)
+    r = np.maximum(float(floor), r_star)
+    info = {'kind': 'closure_anchored_floored', 'k_years': float(k_years), 'k_epochs': int(K),
+            'floor': float(floor), 'single_closure_cost_per_epoch': c_close.tolist(),
+            'renovation_duration_epochs': dur.tolist(), 'renovation_cost_incl_closure': R.tolist(),
+            'r_star': r_star.tolist(), 'n_lifted': int((r_star > floor).sum())}
+    return r, info

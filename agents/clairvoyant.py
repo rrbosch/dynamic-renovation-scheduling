@@ -179,7 +179,7 @@ def _asset_params(cfg, asset: int) -> dict:
         'c_ren': float(np.asarray(cfg.c_ren)[asset]),
         'c_rep': float(np.asarray(cfg.c_rep)[asset]),
         'L': float(np.asarray(cfg.asset_lengths_m)[asset]),
-        'risk_base': float(cfg.risk_base),
+        'risk_base': float(cfg.risk_rate()[asset]),      # per-asset (decision #15)
         'allow_repair': bool(cfg.allow_repair),
         'allow_restrict': bool(cfg.allow_restrict),
         # dynamics family (env.stochastic_transition): 'gamma_wiener' | 'markov'

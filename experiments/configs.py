@@ -184,6 +184,9 @@ def build_experiment(config: ExperimentConfig):
         vot=float(inst.get('vot', 10.76)),
         traffic_cost_factor=float(inst.get('traffic_cost_factor', 1.0)),
         risk_base=float(inst.get('risk_base', 10_000.0)),
+        # decision #15: per-asset closure-anchored escalation base (None = scalar)
+        risk_base_per_asset=(_arr(inst['risk_base_per_asset'], n_assets)
+                             if inst.get('risk_base_per_asset') is not None else None),
         d_init=d_init,
         allow_repair=bool(inst.get('allow_repair', True)),
         allow_restrict=bool(inst.get('allow_restrict', True)),

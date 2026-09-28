@@ -60,9 +60,12 @@ details in `.claude/rules/env-internals.md`, design in `docs/surrogate_tap_integ
 
 **C_risk**: Escalating risk for failed assets not yet under renovation:
 ```
-C_risk = risk_base · dt · Σ n_fail_i · L_i · 1{d_i >= d_fail} · 1{h_i = 0}
+C_risk = dt · Σ r_i · n_fail_i · L_i · 1{d_i >= d_fail} · 1{h_i = 0}
 ```
-Risk per epoch increases linearly with duration of failure (`n_fail_i` counter). Assets under active renovation (`h_i > 0`) are excluded.
+Risk per epoch increases linearly with duration of failure (`n_fail_i` counter). Assets under active renovation (`h_i > 0`) are excluded. `r_i = EnvConfig.risk_rate()[i]`: the instance's per-asset `risk_base_per_asset` when present, else the scalar `risk_base` (10,000 €/m).
+
+**Per-asset r_i (decision #15, 2026-09-29, floored closure-anchored rule):**
+`r_i = max(risk_base, R_i / (L_i · dt · K(K+1)/2))` with `R_i = c_ren_i + C_close_i / (mu_h_i · dt)` (one renovation: construction + exact single-closure travel over the expected closure duration) and `K = 4 years / dt`. Holding an asset failed for four years then costs at least one renovation of it, for every asset and network, so abandonment is never optimal; cheap-to-close assets keep the scalar. Computed by `env.mdp.closure_anchored_risk_base` (2N TAP solves) and written into the instance by `experiments/apply_risk_rule.py` (`risk_base_per_asset` + `risk_rule`). Why: with the scalar, the perfect-information plan on ana20 abandoned the 4 hub assets (closure 15–148 B/epoch) for the whole horizon — 80 years of linear escalation (~12 B discounted) is cheaper than one 3-year closure — and risk was 85–95 % of every policy's cost. The scalar 10,000 €/m had no recorded basis (introduced 2026-07-01 with the per-metre cost model, never calibrated).
 
 ## Truncation details
 
