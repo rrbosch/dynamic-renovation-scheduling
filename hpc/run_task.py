@@ -54,12 +54,23 @@ def main() -> None:
     base_config_path = str(_project_root / entry["config"])
     seed_override = entry.get("seed")
     run_name_override = entry.get("run_name")
+    posthoc_only = bool(entry.get("posthoc_only", False))
 
     print(f"[HPC] registry={registry_path.name}  expe_id={cli.expe_id}  config={entry['config']}"
-          f"  run_name={run_name_override}  seed={seed_override}")
+          f"  run_name={run_name_override}  seed={seed_override}"
+          f"{'  posthoc_only' if posthoc_only else ''}")
 
     if cli.dry_run:
         print("[HPC] --dry-run: not executing.")
+        return
+
+    if posthoc_only:
+        # Eval-only entry (2026-09-28): the run finished training but its
+        # in-job post-hoc pass never reached the final agent. Re-run the
+        # post-hoc evaluation standalone from the run's saved artifacts
+        # (final agent first, snapshots coarse-to-fine under the job's
+        # deadline; already-scored entries are kept), then the on-node probes.
+        run_posthoc_only(base_config_path, entry, seed_override, run_name_override)
         return
 
     tmp_path = None
@@ -92,6 +103,43 @@ def main() -> None:
         )
         _run_one(config_path, args, auto_resume=True)
 
+    finally:
+        if tmp_path and Path(tmp_path).exists():
+            os.unlink(tmp_path)
+
+
+def run_posthoc_only(base_config_path: str, entry: dict, seed_override, run_name_override) -> None:
+    from experiments.evaluate_checkpoints import posthoc_eval
+    from experiments.run import run_probes
+    with open(base_config_path) as f:
+        raw = json.load(f)
+    if seed_override is not None:
+        raw["seed"] = seed_override
+    if run_name_override is not None:
+        raw["run_name"] = run_name_override
+    tr = raw.get("training") or {}
+    tmp_fd, tmp_path = tempfile.mkstemp(suffix=".json", dir=str(Path(base_config_path).parent))
+    try:
+        with os.fdopen(tmp_fd, "w") as f:
+            json.dump(raw, f)
+        res = posthoc_eval(tmp_path,
+                           n_episodes=int(entry.get("n_episodes", tr.get("posthoc_eval_episodes", 50))),
+                           save_episodes=True,
+                           snapshot_eval_episodes=int(entry.get("snapshot_episodes",
+                                                                tr.get("snapshot_eval_episodes", 10))),
+                           skip_existing=bool(entry.get("skip_existing", True)),
+                           deadline_margin_s=60.0 * float(entry.get("deadline_margin_min", 20.0)),
+                           select_on_validation=bool(entry.get(
+                               "select_on_validation",
+                               tr.get("posthoc_select_on_validation", True))))
+        if res is None:
+            return
+        if bool(tr.get("run_probes", True)):
+            _ts = getattr(res["trainer"], "travel_surrogate", None)
+            _pk = Path(res["run_dir"]) / "travel_surrogate.pkl"
+            if _ts is not None and _pk.exists():
+                _ts.load(str(_pk))          # the object the run trained on
+            run_probes(res["run_dir"], res["agent"], res["env"], _ts, raw)
     finally:
         if tmp_path and Path(tmp_path).exists():
             os.unlink(tmp_path)

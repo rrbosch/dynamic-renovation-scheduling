@@ -1,0 +1,912 @@
+[
+ {
+  "config": "configs/exp3b_ana20_T_s42.json",
+  "run_name": null,
+  "seed": null,
+  "posthoc_only": true,
+  "block": "posthoc:T"
+ },
+ {
+  "config": "configs/exp3b_ana20_HT_PT_T_s42.json",
+  "run_name": null,
+  "seed": null,
+  "posthoc_only": true,
+  "block": "posthoc:HT_PT_T"
+ },
+ {
+  "config": "configs/exp3b_ana20_CV_T_s42.json",
+  "run_name": null,
+  "seed": null,
+  "posthoc_only": true,
+  "block": "posthoc:CV_T"
+ },
+ {
+  "config": "configs/exp3b_ana20_T_s43.json",
+  "run_name": null,
+  "seed": null,
+  "posthoc_only": true,
+  "block": "posthoc:T"
+ },
+ {
+  "config": "configs/exp3b_ana20_HT_PT_T_s43.json",
+  "run_name": null,
+  "seed": null,
+  "posthoc_only": true,
+  "block": "posthoc:HT_PT_T"
+ },
+ {
+  "config": "configs/exp3b_ana20_CV_T_s43.json",
+  "run_name": null,
+  "seed": null,
+  "posthoc_only": true,
+  "block": "posthoc:CV_T"
+ },
+ {
+  "config": "configs/exp3b_ana20_T_s44.json",
+  "run_name": null,
+  "seed": null,
+  "posthoc_only": true,
+  "block": "posthoc:T"
+ },
+ {
+  "config": "configs/exp3b_ana20_HT_PT_T_s44.json",
+  "run_name": null,
+  "seed": null,
+  "posthoc_only": true,
+  "block": "posthoc:HT_PT_T"
+ },
+ {
+  "config": "configs/exp3b_ana20_CV_T_s44.json",
+  "run_name": null,
+  "seed": null,
+  "posthoc_only": true,
+  "block": "posthoc:CV_T"
+ },
+ {
+  "config": "configs/exp3b_ana20_T_s45.json",
+  "run_name": null,
+  "seed": null,
+  "posthoc_only": true,
+  "block": "posthoc:T"
+ },
+ {
+  "config": "configs/exp3b_ana20_HT_PT_T_s45.json",
+  "run_name": null,
+  "seed": null,
+  "posthoc_only": true,
+  "block": "posthoc:HT_PT_T"
+ },
+ {
+  "config": "configs/exp3b_ana20_CV_T_s45.json",
+  "run_name": null,
+  "seed": null,
+  "posthoc_only": true,
+  "block": "posthoc:CV_T"
+ },
+ {
+  "config": "configs/exp3b_ana20_T_s46.json",
+  "run_name": null,
+  "seed": null,
+  "posthoc_only": true,
+  "block": "posthoc:T"
+ },
+ {
+  "config": "configs/exp3b_ana20_HT_PT_T_s46.json",
+  "run_name": null,
+  "seed": null,
+  "posthoc_only": true,
+  "block": "posthoc:HT_PT_T"
+ },
+ {
+  "config": "configs/exp3b_ana20_CV_T_s46.json",
+  "run_name": null,
+  "seed": null,
+  "posthoc_only": true,
+  "block": "posthoc:CV_T"
+ },
+ {
+  "config": "configs/exp3b_ana20_mk_T_s42.json",
+  "run_name": null,
+  "seed": null,
+  "posthoc_only": true,
+  "block": "posthoc:T"
+ },
+ {
+  "config": "configs/exp3b_ana20_mk_HT_PT_T_s42.json",
+  "run_name": null,
+  "seed": null,
+  "posthoc_only": true,
+  "block": "posthoc:HT_PT_T"
+ },
+ {
+  "config": "configs/exp3b_ana20_mk_CV_T_s42.json",
+  "run_name": null,
+  "seed": null,
+  "posthoc_only": true,
+  "block": "posthoc:CV_T"
+ },
+ {
+  "config": "configs/exp3b_ana20_mk_T_s43.json",
+  "run_name": null,
+  "seed": null,
+  "posthoc_only": true,
+  "block": "posthoc:T"
+ },
+ {
+  "config": "configs/exp3b_ana20_mk_HT_PT_T_s43.json",
+  "run_name": null,
+  "seed": null,
+  "posthoc_only": true,
+  "block": "posthoc:HT_PT_T"
+ },
+ {
+  "config": "configs/exp3b_ana20_mk_CV_T_s43.json",
+  "run_name": null,
+  "seed": null,
+  "posthoc_only": true,
+  "block": "posthoc:CV_T"
+ },
+ {
+  "config": "configs/exp3b_ana20_mk_T_s44.json",
+  "run_name": null,
+  "seed": null,
+  "posthoc_only": true,
+  "block": "posthoc:T"
+ },
+ {
+  "config": "configs/exp3b_ana20_mk_HT_PT_T_s44.json",
+  "run_name": null,
+  "seed": null,
+  "posthoc_only": true,
+  "block": "posthoc:HT_PT_T"
+ },
+ {
+  "config": "configs/exp3b_ana20_mk_CV_T_s44.json",
+  "run_name": null,
+  "seed": null,
+  "posthoc_only": true,
+  "block": "posthoc:CV_T"
+ },
+ {
+  "config": "configs/exp3b_ana20_mk_T_s45.json",
+  "run_name": null,
+  "seed": null,
+  "posthoc_only": true,
+  "block": "posthoc:T"
+ },
+ {
+  "config": "configs/exp3b_ana20_mk_HT_PT_T_s45.json",
+  "run_name": null,
+  "seed": null,
+  "posthoc_only": true,
+  "block": "posthoc:HT_PT_T"
+ },
+ {
+  "config": "configs/exp3b_ana20_mk_CV_T_s45.json",
+  "run_name": null,
+  "seed": null,
+  "posthoc_only": true,
+  "block": "posthoc:CV_T"
+ },
+ {
+  "config": "configs/exp3b_ana20_mk_T_s46.json",
+  "run_name": null,
+  "seed": null,
+  "posthoc_only": true,
+  "block": "posthoc:T"
+ },
+ {
+  "config": "configs/exp3b_ana20_mk_HT_PT_T_s46.json",
+  "run_name": null,
+  "seed": null,
+  "posthoc_only": true,
+  "block": "posthoc:HT_PT_T"
+ },
+ {
+  "config": "configs/exp3b_ana20_mk_CV_T_s46.json",
+  "run_name": null,
+  "seed": null,
+  "posthoc_only": true,
+  "block": "posthoc:CV_T"
+ },
+ {
+  "config": "configs/exp3b_ana40_T_s42.json",
+  "run_name": null,
+  "seed": null,
+  "posthoc_only": true,
+  "block": "posthoc:T"
+ },
+ {
+  "config": "configs/exp3b_ana40_HT_PT_T_s42.json",
+  "run_name": null,
+  "seed": null,
+  "posthoc_only": true,
+  "block": "posthoc:HT_PT_T"
+ },
+ {
+  "config": "configs/exp3b_ana40_CV_T_s42.json",
+  "run_name": null,
+  "seed": null,
+  "posthoc_only": true,
+  "block": "posthoc:CV_T"
+ },
+ {
+  "config": "configs/exp3b_ana40_T_s43.json",
+  "run_name": null,
+  "seed": null,
+  "posthoc_only": true,
+  "block": "posthoc:T"
+ },
+ {
+  "config": "configs/exp3b_ana40_HT_PT_T_s43.json",
+  "run_name": null,
+  "seed": null,
+  "posthoc_only": true,
+  "block": "posthoc:HT_PT_T"
+ },
+ {
+  "config": "configs/exp3b_ana40_CV_T_s43.json",
+  "run_name": null,
+  "seed": null,
+  "posthoc_only": true,
+  "block": "posthoc:CV_T"
+ },
+ {
+  "config": "configs/exp3b_ana40_T_s44.json",
+  "run_name": null,
+  "seed": null,
+  "posthoc_only": true,
+  "block": "posthoc:T"
+ },
+ {
+  "config": "configs/exp3b_ana40_HT_PT_T_s44.json",
+  "run_name": null,
+  "seed": null,
+  "posthoc_only": true,
+  "block": "posthoc:HT_PT_T"
+ },
+ {
+  "config": "configs/exp3b_ana40_CV_T_s44.json",
+  "run_name": null,
+  "seed": null,
+  "posthoc_only": true,
+  "block": "posthoc:CV_T"
+ },
+ {
+  "config": "configs/exp3b_ana40_T_s45.json",
+  "run_name": null,
+  "seed": null,
+  "posthoc_only": true,
+  "block": "posthoc:T"
+ },
+ {
+  "config": "configs/exp3b_ana40_HT_PT_T_s45.json",
+  "run_name": null,
+  "seed": null,
+  "posthoc_only": true,
+  "block": "posthoc:HT_PT_T"
+ },
+ {
+  "config": "configs/exp3b_ana40_CV_T_s45.json",
+  "run_name": null,
+  "seed": null,
+  "posthoc_only": true,
+  "block": "posthoc:CV_T"
+ },
+ {
+  "config": "configs/exp3b_ana40_T_s46.json",
+  "run_name": null,
+  "seed": null,
+  "posthoc_only": true,
+  "block": "posthoc:T"
+ },
+ {
+  "config": "configs/exp3b_ana40_HT_PT_T_s46.json",
+  "run_name": null,
+  "seed": null,
+  "posthoc_only": true,
+  "block": "posthoc:HT_PT_T"
+ },
+ {
+  "config": "configs/exp3b_ana40_CV_T_s46.json",
+  "run_name": null,
+  "seed": null,
+  "posthoc_only": true,
+  "block": "posthoc:CV_T"
+ },
+ {
+  "config": "configs/exp3b_ana40_mk_T_s42.json",
+  "run_name": null,
+  "seed": null,
+  "posthoc_only": true,
+  "block": "posthoc:T"
+ },
+ {
+  "config": "configs/exp3b_ana40_mk_HT_PT_T_s42.json",
+  "run_name": null,
+  "seed": null,
+  "posthoc_only": true,
+  "block": "posthoc:HT_PT_T"
+ },
+ {
+  "config": "configs/exp3b_ana40_mk_CV_T_s42.json",
+  "run_name": null,
+  "seed": null,
+  "posthoc_only": true,
+  "block": "posthoc:CV_T"
+ },
+ {
+  "config": "configs/exp3b_ana40_mk_T_s43.json",
+  "run_name": null,
+  "seed": null,
+  "posthoc_only": true,
+  "block": "posthoc:T"
+ },
+ {
+  "config": "configs/exp3b_ana40_mk_HT_PT_T_s43.json",
+  "run_name": null,
+  "seed": null,
+  "posthoc_only": true,
+  "block": "posthoc:HT_PT_T"
+ },
+ {
+  "config": "configs/exp3b_ana40_mk_CV_T_s43.json",
+  "run_name": null,
+  "seed": null,
+  "posthoc_only": true,
+  "block": "posthoc:CV_T"
+ },
+ {
+  "config": "configs/exp3b_ana40_mk_T_s44.json",
+  "run_name": null,
+  "seed": null,
+  "posthoc_only": true,
+  "block": "posthoc:T"
+ },
+ {
+  "config": "configs/exp3b_ana40_mk_HT_PT_T_s44.json",
+  "run_name": null,
+  "seed": null,
+  "posthoc_only": true,
+  "block": "posthoc:HT_PT_T"
+ },
+ {
+  "config": "configs/exp3b_ana40_mk_CV_T_s44.json",
+  "run_name": null,
+  "seed": null,
+  "posthoc_only": true,
+  "block": "posthoc:CV_T"
+ },
+ {
+  "config": "configs/exp3b_ana40_mk_T_s45.json",
+  "run_name": null,
+  "seed": null,
+  "posthoc_only": true,
+  "block": "posthoc:T"
+ },
+ {
+  "config": "configs/exp3b_ana40_mk_HT_PT_T_s45.json",
+  "run_name": null,
+  "seed": null,
+  "posthoc_only": true,
+  "block": "posthoc:HT_PT_T"
+ },
+ {
+  "config": "configs/exp3b_ana40_mk_CV_T_s45.json",
+  "run_name": null,
+  "seed": null,
+  "posthoc_only": true,
+  "block": "posthoc:CV_T"
+ },
+ {
+  "config": "configs/exp3b_ana40_mk_T_s46.json",
+  "run_name": null,
+  "seed": null,
+  "posthoc_only": true,
+  "block": "posthoc:T"
+ },
+ {
+  "config": "configs/exp3b_ana40_mk_HT_PT_T_s46.json",
+  "run_name": null,
+  "seed": null,
+  "posthoc_only": true,
+  "block": "posthoc:HT_PT_T"
+ },
+ {
+  "config": "configs/exp3b_ana40_mk_CV_T_s46.json",
+  "run_name": null,
+  "seed": null,
+  "posthoc_only": true,
+  "block": "posthoc:CV_T"
+ },
+ {
+  "config": "configs/exp3b_ana80_T_s42.json",
+  "run_name": null,
+  "seed": null,
+  "posthoc_only": true,
+  "block": "posthoc:T"
+ },
+ {
+  "config": "configs/exp3b_ana80_HT_PT_T_s42.json",
+  "run_name": null,
+  "seed": null,
+  "posthoc_only": true,
+  "block": "posthoc:HT_PT_T"
+ },
+ {
+  "config": "configs/exp3b_ana80_CV_T_s42.json",
+  "run_name": null,
+  "seed": null,
+  "posthoc_only": true,
+  "block": "posthoc:CV_T"
+ },
+ {
+  "config": "configs/exp3b_ana80_T_s43.json",
+  "run_name": null,
+  "seed": null,
+  "posthoc_only": true,
+  "block": "posthoc:T"
+ },
+ {
+  "config": "configs/exp3b_ana80_HT_PT_T_s43.json",
+  "run_name": null,
+  "seed": null,
+  "posthoc_only": true,
+  "block": "posthoc:HT_PT_T"
+ },
+ {
+  "config": "configs/exp3b_ana80_CV_T_s43.json",
+  "run_name": null,
+  "seed": null,
+  "posthoc_only": true,
+  "block": "posthoc:CV_T"
+ },
+ {
+  "config": "configs/exp3b_ana80_T_s44.json",
+  "run_name": null,
+  "seed": null,
+  "posthoc_only": true,
+  "block": "posthoc:T"
+ },
+ {
+  "config": "configs/exp3b_ana80_HT_PT_T_s44.json",
+  "run_name": null,
+  "seed": null,
+  "posthoc_only": true,
+  "block": "posthoc:HT_PT_T"
+ },
+ {
+  "config": "configs/exp3b_ana80_CV_T_s44.json",
+  "run_name": null,
+  "seed": null,
+  "posthoc_only": true,
+  "block": "posthoc:CV_T"
+ },
+ {
+  "config": "configs/exp3b_ana80_T_s45.json",
+  "run_name": null,
+  "seed": null,
+  "posthoc_only": true,
+  "block": "posthoc:T"
+ },
+ {
+  "config": "configs/exp3b_ana80_HT_PT_T_s45.json",
+  "run_name": null,
+  "seed": null,
+  "posthoc_only": true,
+  "block": "posthoc:HT_PT_T"
+ },
+ {
+  "config": "configs/exp3b_ana80_CV_T_s45.json",
+  "run_name": null,
+  "seed": null,
+  "posthoc_only": true,
+  "block": "posthoc:CV_T"
+ },
+ {
+  "config": "configs/exp3b_ana80_T_s46.json",
+  "run_name": null,
+  "seed": null,
+  "posthoc_only": true,
+  "block": "posthoc:T"
+ },
+ {
+  "config": "configs/exp3b_ana80_HT_PT_T_s46.json",
+  "run_name": null,
+  "seed": null,
+  "posthoc_only": true,
+  "block": "posthoc:HT_PT_T"
+ },
+ {
+  "config": "configs/exp3b_ana80_CV_T_s46.json",
+  "run_name": null,
+  "seed": null,
+  "posthoc_only": true,
+  "block": "posthoc:CV_T"
+ },
+ {
+  "config": "configs/exp3b_ana80_mk_T_s42.json",
+  "run_name": null,
+  "seed": null,
+  "posthoc_only": true,
+  "block": "posthoc:T"
+ },
+ {
+  "config": "configs/exp3b_ana80_mk_HT_PT_T_s42.json",
+  "run_name": null,
+  "seed": null,
+  "posthoc_only": true,
+  "block": "posthoc:HT_PT_T"
+ },
+ {
+  "config": "configs/exp3b_ana80_mk_CV_T_s42.json",
+  "run_name": null,
+  "seed": null,
+  "posthoc_only": true,
+  "block": "posthoc:CV_T"
+ },
+ {
+  "config": "configs/exp3b_ana80_mk_T_s43.json",
+  "run_name": null,
+  "seed": null,
+  "posthoc_only": true,
+  "block": "posthoc:T"
+ },
+ {
+  "config": "configs/exp3b_ana80_mk_HT_PT_T_s43.json",
+  "run_name": null,
+  "seed": null,
+  "posthoc_only": true,
+  "block": "posthoc:HT_PT_T"
+ },
+ {
+  "config": "configs/exp3b_ana80_mk_CV_T_s43.json",
+  "run_name": null,
+  "seed": null,
+  "posthoc_only": true,
+  "block": "posthoc:CV_T"
+ },
+ {
+  "config": "configs/exp3b_ana80_mk_T_s44.json",
+  "run_name": null,
+  "seed": null,
+  "posthoc_only": true,
+  "block": "posthoc:T"
+ },
+ {
+  "config": "configs/exp3b_ana80_mk_HT_PT_T_s44.json",
+  "run_name": null,
+  "seed": null,
+  "posthoc_only": true,
+  "block": "posthoc:HT_PT_T"
+ },
+ {
+  "config": "configs/exp3b_ana80_mk_CV_T_s44.json",
+  "run_name": null,
+  "seed": null,
+  "posthoc_only": true,
+  "block": "posthoc:CV_T"
+ },
+ {
+  "config": "configs/exp3b_ana80_mk_T_s45.json",
+  "run_name": null,
+  "seed": null,
+  "posthoc_only": true,
+  "block": "posthoc:T"
+ },
+ {
+  "config": "configs/exp3b_ana80_mk_HT_PT_T_s45.json",
+  "run_name": null,
+  "seed": null,
+  "posthoc_only": true,
+  "block": "posthoc:HT_PT_T"
+ },
+ {
+  "config": "configs/exp3b_ana80_mk_CV_T_s45.json",
+  "run_name": null,
+  "seed": null,
+  "posthoc_only": true,
+  "block": "posthoc:CV_T"
+ },
+ {
+  "config": "configs/exp3b_ana80_mk_T_s46.json",
+  "run_name": null,
+  "seed": null,
+  "posthoc_only": true,
+  "block": "posthoc:T"
+ },
+ {
+  "config": "configs/exp3b_ana80_mk_HT_PT_T_s46.json",
+  "run_name": null,
+  "seed": null,
+  "posthoc_only": true,
+  "block": "posthoc:HT_PT_T"
+ },
+ {
+  "config": "configs/exp3b_ana80_mk_CV_T_s46.json",
+  "run_name": null,
+  "seed": null,
+  "posthoc_only": true,
+  "block": "posthoc:CV_T"
+ },
+ {
+  "config": "configs/exp3b_ana150_T_s42.json",
+  "run_name": null,
+  "seed": null,
+  "posthoc_only": true,
+  "block": "posthoc:T"
+ },
+ {
+  "config": "configs/exp3b_ana150_HT_PT_T_s42.json",
+  "run_name": null,
+  "seed": null,
+  "posthoc_only": true,
+  "block": "posthoc:HT_PT_T"
+ },
+ {
+  "config": "configs/exp3b_ana150_CV_T_s42.json",
+  "run_name": null,
+  "seed": null,
+  "posthoc_only": true,
+  "block": "posthoc:CV_T"
+ },
+ {
+  "config": "configs/exp3b_ana150_T_s43.json",
+  "run_name": null,
+  "seed": null,
+  "posthoc_only": true,
+  "block": "posthoc:T"
+ },
+ {
+  "config": "configs/exp3b_ana150_HT_PT_T_s43.json",
+  "run_name": null,
+  "seed": null,
+  "posthoc_only": true,
+  "block": "posthoc:HT_PT_T"
+ },
+ {
+  "config": "configs/exp3b_ana150_CV_T_s43.json",
+  "run_name": null,
+  "seed": null,
+  "posthoc_only": true,
+  "block": "posthoc:CV_T"
+ },
+ {
+  "config": "configs/exp3b_ana150_T_s44.json",
+  "run_name": null,
+  "seed": null,
+  "posthoc_only": true,
+  "block": "posthoc:T"
+ },
+ {
+  "config": "configs/exp3b_ana150_HT_PT_T_s44.json",
+  "run_name": null,
+  "seed": null,
+  "posthoc_only": true,
+  "block": "posthoc:HT_PT_T"
+ },
+ {
+  "config": "configs/exp3b_ana150_CV_T_s44.json",
+  "run_name": null,
+  "seed": null,
+  "posthoc_only": true,
+  "block": "posthoc:CV_T"
+ },
+ {
+  "config": "configs/exp3b_ana150_T_s45.json",
+  "run_name": null,
+  "seed": null,
+  "posthoc_only": true,
+  "block": "posthoc:T"
+ },
+ {
+  "config": "configs/exp3b_ana150_HT_PT_T_s45.json",
+  "run_name": null,
+  "seed": null,
+  "posthoc_only": true,
+  "block": "posthoc:HT_PT_T"
+ },
+ {
+  "config": "configs/exp3b_ana150_CV_T_s45.json",
+  "run_name": null,
+  "seed": null,
+  "posthoc_only": true,
+  "block": "posthoc:CV_T"
+ },
+ {
+  "config": "configs/exp3b_ana150_T_s46.json",
+  "run_name": null,
+  "seed": null,
+  "posthoc_only": true,
+  "block": "posthoc:T"
+ },
+ {
+  "config": "configs/exp3b_ana150_HT_PT_T_s46.json",
+  "run_name": null,
+  "seed": null,
+  "posthoc_only": true,
+  "block": "posthoc:HT_PT_T"
+ },
+ {
+  "config": "configs/exp3b_ana150_CV_T_s46.json",
+  "run_name": null,
+  "seed": null,
+  "posthoc_only": true,
+  "block": "posthoc:CV_T"
+ },
+ {
+  "config": "configs/exp3b_ana150_mk_T_s42.json",
+  "run_name": null,
+  "seed": null,
+  "posthoc_only": true,
+  "block": "posthoc:T"
+ },
+ {
+  "config": "configs/exp3b_ana150_mk_HT_PT_T_s42.json",
+  "run_name": null,
+  "seed": null,
+  "posthoc_only": true,
+  "block": "posthoc:HT_PT_T"
+ },
+ {
+  "config": "configs/exp3b_ana150_mk_CV_T_s42.json",
+  "run_name": null,
+  "seed": null,
+  "posthoc_only": true,
+  "block": "posthoc:CV_T"
+ },
+ {
+  "config": "configs/exp3b_ana150_mk_T_s43.json",
+  "run_name": null,
+  "seed": null,
+  "posthoc_only": true,
+  "block": "posthoc:T"
+ },
+ {
+  "config": "configs/exp3b_ana150_mk_HT_PT_T_s43.json",
+  "run_name": null,
+  "seed": null,
+  "posthoc_only": true,
+  "block": "posthoc:HT_PT_T"
+ },
+ {
+  "config": "configs/exp3b_ana150_mk_CV_T_s43.json",
+  "run_name": null,
+  "seed": null,
+  "posthoc_only": true,
+  "block": "posthoc:CV_T"
+ },
+ {
+  "config": "configs/exp3b_ana150_mk_T_s44.json",
+  "run_name": null,
+  "seed": null,
+  "posthoc_only": true,
+  "block": "posthoc:T"
+ },
+ {
+  "config": "configs/exp3b_ana150_mk_HT_PT_T_s44.json",
+  "run_name": null,
+  "seed": null,
+  "posthoc_only": true,
+  "block": "posthoc:HT_PT_T"
+ },
+ {
+  "config": "configs/exp3b_ana150_mk_CV_T_s44.json",
+  "run_name": null,
+  "seed": null,
+  "posthoc_only": true,
+  "block": "posthoc:CV_T"
+ },
+ {
+  "config": "configs/exp3b_ana150_mk_T_s45.json",
+  "run_name": null,
+  "seed": null,
+  "posthoc_only": true,
+  "block": "posthoc:T"
+ },
+ {
+  "config": "configs/exp3b_ana150_mk_HT_PT_T_s45.json",
+  "run_name": null,
+  "seed": null,
+  "posthoc_only": true,
+  "block": "posthoc:HT_PT_T"
+ },
+ {
+  "config": "configs/exp3b_ana150_mk_CV_T_s45.json",
+  "run_name": null,
+  "seed": null,
+  "posthoc_only": true,
+  "block": "posthoc:CV_T"
+ },
+ {
+  "config": "configs/exp3b_ana150_mk_T_s46.json",
+  "run_name": null,
+  "seed": null,
+  "posthoc_only": true,
+  "block": "posthoc:T"
+ },
+ {
+  "config": "configs/exp3b_ana150_mk_HT_PT_T_s46.json",
+  "run_name": null,
+  "seed": null,
+  "posthoc_only": true,
+  "block": "posthoc:HT_PT_T"
+ },
+ {
+  "config": "configs/exp3b_ana150_mk_CV_T_s46.json",
+  "run_name": null,
+  "seed": null,
+  "posthoc_only": true,
+  "block": "posthoc:CV_T"
+ },
+ {
+  "config": "configs/exp3b_ana20_HT_PT_TS_T_s42.json",
+  "run_name": null,
+  "seed": null,
+  "posthoc_only": true,
+  "block": "posthoc:HT_PT_TS_T"
+ },
+ {
+  "config": "configs/exp3b_ana20_HT_PT_TS_T_s43.json",
+  "run_name": null,
+  "seed": null,
+  "posthoc_only": true,
+  "block": "posthoc:HT_PT_TS_T"
+ },
+ {
+  "config": "configs/exp3b_ana20_HT_PT_TS_T_s44.json",
+  "run_name": null,
+  "seed": null,
+  "posthoc_only": true,
+  "block": "posthoc:HT_PT_TS_T"
+ },
+ {
+  "config": "configs/exp3b_ana20_HT_PT_TS_T_s45.json",
+  "run_name": null,
+  "seed": null,
+  "posthoc_only": true,
+  "block": "posthoc:HT_PT_TS_T"
+ },
+ {
+  "config": "configs/exp3b_ana20_HT_PT_TS_T_s46.json",
+  "run_name": null,
+  "seed": null,
+  "posthoc_only": true,
+  "block": "posthoc:HT_PT_TS_T"
+ },
+ {
+  "config": "configs/exp3b_ana20_mk_HT_PT_TS_T_s42.json",
+  "run_name": null,
+  "seed": null,
+  "posthoc_only": true,
+  "block": "posthoc:HT_PT_TS_T"
+ },
+ {
+  "config": "configs/exp3b_ana20_mk_HT_PT_TS_T_s43.json",
+  "run_name": null,
+  "seed": null,
+  "posthoc_only": true,
+  "block": "posthoc:HT_PT_TS_T"
+ },
+ {
+  "config": "configs/exp3b_ana20_mk_HT_PT_TS_T_s44.json",
+  "run_name": null,
+  "seed": null,
+  "posthoc_only": true,
+  "block": "posthoc:HT_PT_TS_T"
+ },
+ {
+  "config": "configs/exp3b_ana20_mk_HT_PT_TS_T_s45.json",
+  "run_name": null,
+  "seed": null,
+  "posthoc_only": true,
+  "block": "posthoc:HT_PT_TS_T"
+ },
+ {
+  "config": "configs/exp3b_ana20_mk_HT_PT_TS_T_s46.json",
+  "run_name": null,
+  "seed": null,
+  "posthoc_only": true,
+  "block": "posthoc:HT_PT_TS_T"
+ }
+]

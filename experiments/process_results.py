@@ -44,18 +44,45 @@ _T975 = {1: 12.706, 2: 4.303, 3: 3.182, 4: 2.776, 5: 2.571,
          6: 2.447, 7: 2.365, 8: 2.306, 9: 2.262}
 
 
+_EVAL_SOURCE: dict[str, str] = {}   # run dir name -> where its costs came from
+_POLICY = 'final'                    # 'final' | 'selected' (--policy)
+
+
 def _episode_costs(run_dir: Path) -> np.ndarray | None:
-    """Per-episode discounted costs of the run's FINAL policy, CRN-ordered."""
-    candidates = [run_dir / 'posthoc_eval' / 'eval_summary.csv']
+    """Per-episode discounted costs of the run's FINAL policy, CRN-ordered.
+
+    Source precedence: posthoc_eval/eval_summary.csv (the final agent), else
+    the NEWEST scored interval snapshot (a stand-in: fewer episodes, earlier
+    policy) — recorded in _EVAL_SOURCE and reported in the `eval_source`
+    column / a warning, so a snapshot stand-in is never mistaken for a final
+    result (exp3b-ladder-v2, 2026-09-28: 113 finished runs had only early
+    snapshots scored)."""
+    candidates = []
+    if _POLICY == 'selected':
+        # decision #14: the snapshot chosen on validation episodes, scored on
+        # the test seed (posthoc_eval(select_on_validation=True))
+        candidates.append((run_dir / 'posthoc_eval_selected' / 'eval_summary.csv', 'selected'))
+        sj = run_dir / 'selected.json'
+        if sj.exists():
+            try:
+                _sel = json.loads(sj.read_text())
+                if _sel.get('tag') == 'final_val':      # the final agent won selection
+                    candidates.append((run_dir / 'posthoc_eval' / 'eval_summary.csv',
+                                       'selected=final'))
+            except Exception:
+                pass
+    candidates.append((run_dir / 'posthoc_eval' / 'eval_summary.csv', 'posthoc'))
     snap_root = run_dir / 'snapshots'
     if snap_root.exists():
         snaps = sorted(snap_root.glob('t_*s'),
                        key=lambda d: int(d.name[2:-1]))
-        candidates += [d / 'eval_summary.csv' for d in reversed(snaps)]
-    for p in candidates:
+        candidates += [(d / 'eval_summary.csv',
+                        f'snapshot@{int(d.name[2:-1]) / 3600:.0f}h') for d in reversed(snaps)]
+    for p, src in candidates:
         if p.exists():
             rows = list(csv.DictReader(io.open(p, newline='')))
             if rows:
+                _EVAL_SOURCE[run_dir.name] = src
                 return np.array([float(r['disc_cost']) for r in rows])
     # wrap arms (rollout-on-eval) write only the online per-epoch trace:
     # discount it here (gamma from config.json -> instance file)
@@ -76,6 +103,7 @@ def _episode_costs(run_dir: Path) -> np.ndarray | None:
             for row in rd:
                 ep.append(int(row[ie])); t.append(int(row[it])); c.append(float(row[ic]))
         if ep:
+            _EVAL_SOURCE[run_dir.name] = 'online-trace'
             ep = np.array(ep); t = np.array(t); c = np.array(c)
             T = t.max() + 1
             disc = np.zeros(ep.max() + 1)
@@ -232,7 +260,13 @@ def _secondary_metrics(inst, arm, seed_dirs: dict, critic_csv: dict) -> dict:
 
 
 def process(namespace: str, baseline: str | None = None,
-            out: str | None = None, cvar_alpha: float = 0.1):
+            out: str | None = None, cvar_alpha: float = 0.1,
+            policy: str = 'final'):
+    global _POLICY
+    if policy not in ('final', 'selected'):
+        raise ValueError(f"policy must be 'final' or 'selected', got {policy!r}")
+    _POLICY = policy
+    _EVAL_SOURCE.clear()
     ns_dir = _ROOT / 'results' / namespace
     if not ns_dir.exists():
         raise SystemExit(f'{ns_dir} does not exist')
@@ -257,6 +291,11 @@ def process(namespace: str, baseline: str | None = None,
             critic_csv[(r['instance'], r['arm'], int(r['seed']))] = r
     if skipped:
         print(f'skipped (no eval_summary): {", ".join(skipped)}')
+    _standins = sorted(k for k, v in _EVAL_SOURCE.items() if v.startswith('snapshot'))
+    if _standins:
+        print(f'WARNING: {len(_standins)} run(s) have NO final-agent evaluation; their '
+              f'costs are the newest scored interval snapshot (see eval_source): '
+              f'{", ".join(_standins)}')
 
     rows = []
     # per-instance baseline episode profile (episode-indexed mean over seeds)
@@ -296,11 +335,14 @@ def process(namespace: str, baseline: str | None = None,
                           if n_paired > 1 and np.any(delta != 0) else 1.0)
                 except Exception:
                     wp = ''
+        _srcs = sorted({_EVAL_SOURCE.get(run_dirs[(inst, arm)][sd].name, '?')
+                        for sd in seeds})
         rows.append({
             'instance': inst, 'arm': arm, 'n_seeds': n_seeds,
             'n_episodes_per_seed': min(int((~np.isnan(c)).sum())
                                        for c in seeds.values()),
             'n_paired': n_paired,
+            'eval_source': '/'.join(_srcs),
             'seeds': '/'.join(str(s) for s in sorted(seeds)),
             'mean': mean, 'seed_std': seed_std,
             'ci95_lo': mean - half, 'ci95_hi': mean + half,
@@ -312,7 +354,8 @@ def process(namespace: str, baseline: str | None = None,
                                  critic_csv),
         })
 
-    out_p = Path(out) if out else ns_dir / 'summary.csv'
+    out_p = Path(out) if out else ns_dir / ('summary.csv' if policy == 'final'
+                                            else 'summary_selected.csv')
     with io.open(out_p, 'w', newline='') as f:
         w = csv.DictWriter(f, fieldnames=list(rows[0].keys()))
         w.writeheader()
@@ -335,16 +378,17 @@ def process(namespace: str, baseline: str | None = None,
                           _f(r.get('actor_entropy'), 2), _f(r.get('renov_per_ep')),
                           _f(r.get('mean_closures'), 2)))
 
-    fmt = '{:16s} {:22s} {:>2s} {:>10s} {:>9s} {:>10s} {:>8s} {:>9s}'
+    fmt = '{:16s} {:22s} {:>2s} {:>10s} {:>9s} {:>10s} {:>8s} {:>9s}  {:s}'
     print(fmt.format('instance', 'arm', 'ns', 'mean(M)', 'std(M)',
-                     'cvar10(M)', 'd_base%', 'wilcoxon'))
+                     'cvar10(M)', 'd_base%', 'wilcoxon', 'source'))
     for r in rows:
         print(fmt.format(
             r['instance'][:16], r['arm'][:22], str(r['n_seeds']),
             f"{r['mean']/1e6:,.0f}", f"{r['seed_std']/1e6:,.0f}",
             f"{r[f'cvar{int(cvar_alpha*100)}']/1e6:,.0f}",
             (f"{r['d_vs_base_pct']:+.1f}" if r['d_vs_base_pct'] != '' else ''),
-            (f"{r['wilcoxon_p']:.3f}" if isinstance(r['wilcoxon_p'], float) else '')))
+            (f"{r['wilcoxon_p']:.3f}" if isinstance(r['wilcoxon_p'], float) else ''),
+            ('' if r['eval_source'] == 'posthoc' else r['eval_source'])))
     return rows
 
 
@@ -698,6 +742,10 @@ def main():
                     help='arm name for paired-delta columns (e.g. T)')
     ap.add_argument('--out', default=None, help='output CSV (default results/<ns>/summary.csv)')
     ap.add_argument('--cvar-alpha', type=float, default=0.1)
+    ap.add_argument('--policy', default='final', choices=('final', 'selected'),
+                    help="which reported policy: the final agent (posthoc_eval/) or the "
+                         "snapshot selected on validation episodes (posthoc_eval_selected/, "
+                         "decision #14); output summary_selected.csv for the latter")
     ap.add_argument('--probe-surrogate', action='store_true',
                     help='held-out F2-vs-exact accuracy per run with a saved '
                          'travel_surrogate.pkl (writes surrogate_probe.csv)')

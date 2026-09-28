@@ -199,6 +199,29 @@ class PPOConfig:
     # the phase-exit probes from those evaluations.
     snapshot_interval_seconds: float = 0.0
     defer_eval: bool = False
+    # 2026-09-28 (exp3b-ladder-v2 post-mortem; EXPERIMENTS.md W8):
+    # - curriculum_ts_warmup_episodes: a Phase-1 (TS) arm WITHOUT a PT stage
+    #   starts with only the 2N single-closure seed labels; below
+    #   travel_surrogate.min_labels the surrogate is unfitted, and the spawn
+    #   workers of the surrogate env have no fallback (the exact fallback is
+    #   stripped in SurrogateTravel.__getstate__) -> RuntimeError in the first
+    #   batch (every TS_T/CVTS_T run at N <= 40 died at t=0 in both exp3b
+    #   batches; N >= 80 seeds >= 100 labels and never saw it). The warm-up
+    #   collects this many real-env episodes under the initial policy (label
+    #   harvest only, no policy update; repeated until min_labels is reached,
+    #   at most 8 rounds) and then fits, so Phase 1 always starts on a fitted
+    #   surrogate. 0 = off (then an unfitted surrogate raises in the parent
+    #   before Phase 1 instead of in the workers).
+    # - harvest_labels_phase2: keep harvesting exact solves into the label
+    #   store during Phase 2 (legacy behaviour). The store grows with every
+    #   distinct closure pattern (~50-100k per hour at N >= 80) and is pickled
+    #   into all n_workers spawn workers every batch, so every surrogate arm
+    #   at N >= 40 was OOM-killed ~40 h into Phase 2 (identical death times
+    #   across seeds). Phase 2 acts on the exact env and never reads the
+    #   surrogate, so the default is off: the store is frozen at the TS exit
+    #   (the post-hoc surrogate probe measures that object).
+    curriculum_ts_warmup_episodes: int = 16
+    harvest_labels_phase2: bool = False
 
 
 class _DetBlendLadder:
@@ -586,6 +609,7 @@ class PPOTrainer:
         if cfg.curriculum_phase1_max_episodes < 0:
             print("[Curriculum] Phase 1 skipped (curriculum_phase1_max_episodes < 0).")
         elif self.curriculum_env is not None:
+            self._ts_warmup(global_ep, _ph_start, _ph_end, _budget_exceeded)
             print("[Curriculum] Phase 1: PPO acting on simplified env")
             _ph_start('TS', global_ep)
             phase1_costs = []
@@ -735,6 +759,18 @@ class PPOTrainer:
         base_env_cfg = self.env.config
         assert base_env_cfg.det_blend == 0.0, \
             "Phase 2 must start on real dynamics (det_blend=0)"
+        # Label-store freeze (2026-09-28): Phase 2 acts on the exact env and
+        # never queries the surrogate; harvesting every exact solve here only
+        # grows the store (and its per-batch worker pickles) without bound.
+        _p2_sink = None
+        self._harvest_labels = bool(cfg.harvest_labels_phase2)
+        self._n_labels_phase2_start = (self.travel_surrogate.n_labels
+                                       if self.travel_surrogate is not None else 0)
+        if self.travel_surrogate is not None and not self._harvest_labels:
+            _p2_sink = getattr(self.env, '_travel_label_sink', None)
+            self.env.set_travel_label_sink(None)
+            print(f"[surrogate] label store frozen for Phase 2 at "
+                  f"{self._n_labels_phase2_start} labels (harvest_labels_phase2=False)")
         _t_ladder = None
         if _ladder_phase == 'T' and int(cfg.det_blend_rungs) > 1:
             _t_ladder = _DetBlendLadder(
@@ -791,6 +827,9 @@ class PPOTrainer:
                           f"l_clip={stats['l_clip']:.4f} entropy={stats['entropy']:.4f}")
         finally:
             self.env.config = base_env_cfg      # train() always exits clean
+            self._harvest_labels = True
+            if _p2_sink is not None:
+                self.env.set_travel_label_sink(_p2_sink)
             if (self._train_gap is not None and self._strict_gap is not None
                     and hasattr(self.env.tap_fn, 'set_rel_gap')):
                 self.env.tap_fn.set_rel_gap(float(self._strict_gap))
@@ -804,6 +843,48 @@ class PPOTrainer:
                     _json.dump(self._phase_events, _f, indent=2)
             except Exception as _e:          # timing must never fail a run
                 print(f"[phase-timing] not written: {_e}")
+
+    # ------------------------------------------------------------------
+    # TS warm-up (2026-09-28): fitted surrogate before Phase 1, always
+    # ------------------------------------------------------------------
+
+    def _ts_warmup(self, global_ep: int, _ph_start, _ph_end, _budget_exceeded) -> None:
+        """Guarantee a FITTED surrogate before Phase 1 starts on the surrogate
+        env. Arms with a PT stage arrive here fitted (PT's exact solves seed the
+        store); a TS-only arm has just the 2N single-closure seed labels, which
+        is below min_labels at N <= 40. Collect curriculum_ts_warmup_episodes
+        real-env episodes under the current policy (label harvest only: the
+        policy is not updated, the episode counter does not advance, the noise
+        stream is keyed on its own phase name) until the store reaches
+        min_labels, then fit. Raises in the parent if the surrogate is still
+        unfitted afterwards (previously every spawn worker raised instead)."""
+        ts = self.travel_surrogate
+        if ts is None or ts.fitted:
+            return
+        cfg = self.config
+        n_warm = int(cfg.curriculum_ts_warmup_episodes)
+        if n_warm > 0:
+            _ph_start('TSW', global_ep)
+            done = 0
+            for _round in range(8):
+                if _budget_exceeded():
+                    break
+                self._collect_batch(self.env, "ts_warmup", global_ep + done, n_warm)
+                done += n_warm
+                if ts.n_labels >= ts.min_labels:
+                    break
+            if ts.n_labels >= 2:
+                ts.fit()
+            _ph_end('TSW', global_ep + done, n_labels=int(ts.n_labels))
+            print(f"[Curriculum] TS warm-up: {done} real-env episodes harvested "
+                  f"-> {ts.n_labels} labels, "
+                  f"{'fitted' if ts.fitted else 'NOT fitted'}")
+        if not ts.fitted:
+            raise RuntimeError(
+                f"Phase 1 would start on an UNFITTED surrogate ({ts.n_labels} labels < "
+                f"min_labels={ts.min_labels}) whose spawn workers have no fallback; "
+                f"set training.curriculum_ts_warmup_episodes > 0 (default 16) or add a "
+                f"PT stage.")
 
     # ------------------------------------------------------------------
     # Rollout collection
@@ -828,7 +909,10 @@ class PPOTrainer:
             from multiprocessing import get_context
             from training.trainer import _init_worker
             curriculum = collect_env is self.curriculum_env
-            surr = self.travel_surrogate
+            # Real-env workers get the surrogate only to harvest labels (PT,
+            # TS warm-up); in Phase 2 the store is frozen (harvest gate).
+            surr = (self.travel_surrogate
+                    if (curriculum or getattr(self, '_harvest_labels', True)) else None)
             additive_lut = None if surr is not None else collect_env._additive_travel
             args_list = [
                 (self.agent, collect_env.config, collect_env.network,
@@ -906,7 +990,8 @@ class PPOTrainer:
     # ------------------------------------------------------------------
 
     def evaluate(self, n_episodes: int | None = None, resume: bool = False,
-                 save_episodes: bool = False, env: InfraEnv | None = None) -> dict:
+                 save_episodes: bool = False, env: InfraEnv | None = None,
+                 eval_seed: int | None = None) -> dict:
         """Shared-CRN evaluation at the STRICT TAP tolerance: when training runs
         relaxed (train_tap_rel_gap), the full env's solver is switched to the
         construction tolerance for the duration of the eval and restored
@@ -920,7 +1005,8 @@ class PPOTrainer:
             env_.tap_fn.set_rel_gap(float(strict))
         try:
             return self._evaluate_impl(n_episodes=n_episodes, resume=resume,
-                                       save_episodes=save_episodes, env=env)
+                                       save_episodes=save_episodes, env=env,
+                                       eval_seed=eval_seed)
         finally:
             if switch and prev is not None and prev != strict:
                 env_.tap_fn.set_rel_gap(float(prev))
@@ -990,7 +1076,8 @@ class PPOTrainer:
             print(f"[probe:{tag}] skipped: {e}")
 
     def _evaluate_impl(self, n_episodes: int | None = None, resume: bool = False,
-                       save_episodes: bool = False, env: InfraEnv | None = None) -> dict:
+                       save_episodes: bool = False, env: InfraEnv | None = None,
+                       eval_seed: int | None = None) -> dict:
         """Greedy rollout using agent.act() (argmax).
 
         Signature and persistence protocol mirror ``Trainer.evaluate`` so PPO
@@ -1069,8 +1156,11 @@ class PPOTrainer:
                 # Reporting eval: decouple scenarios from the training seed when
                 # eval_seed is configured; the curriculum diagnostic keeps the
                 # env default (base_seed=None).
-                env.begin_episode(eval_phase, ep_idx,
-                                  self.config.eval_seed if is_full_env else None)
+                # eval_seed=... overrides the configured CRN base seed for this
+                # call only (2026-09-28: VALIDATION episodes for snapshot
+                # selection, disjoint from the reporting/test episodes).
+                _seed = self.config.eval_seed if eval_seed is None else int(eval_seed)
+                env.begin_episode(eval_phase, ep_idx, _seed if is_full_env else None)
                 state = env.reset()
                 total_cost = 0.0
                 ep_data = []

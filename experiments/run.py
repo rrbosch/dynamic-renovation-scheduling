@@ -123,6 +123,30 @@ def _find_incomplete_checkpoint(config_hash: str) -> str | None:
     return best
 
 
+def run_probes(run_dir, agent, env, travel_surrogate, raw: dict) -> None:
+    """The W8 on-node probes after a post-hoc evaluation: surrogate accuracy
+    (held-out exact solves against the run's surrogate) and critic calibration
+    on the final agent's eval traces -> <run>/{surrogate,critic}_probe.json.
+    Shared by the in-job path (_run_one) and the eval-only registry entries
+    (hpc/run_task.py, posthoc_only)."""
+    from experiments.process_results import (
+        probe_surrogate_one, probe_critic_one, _eval_episode_frames)
+    _rd = str(run_dir)
+    if travel_surrogate is not None:
+        _m = probe_surrogate_one(
+            travel_surrogate, int((raw.get('training') or {}).get('probe_solves', 1000)))
+        with open(os.path.join(_rd, 'surrogate_probe.json'), 'w') as f:
+            json.dump(_m, f, indent=2)
+        print(f"[probe] surrogate: {_m}")
+    if hasattr(agent, 'predict_value'):
+        _frames = _eval_episode_frames(Path(_rd))
+        if _frames:
+            _m = probe_critic_one(agent, env.config.gamma, _frames)
+            with open(os.path.join(_rd, 'critic_probe.json'), 'w') as f:
+                json.dump(_m, f, indent=2)
+            print(f"[probe] critic: {_m}")
+
+
 def _run_one(config_path: str, args, auto_resume: bool = False) -> None:
     """Run a single experiment config. auto_resume=True skips interactive prompts."""
     with open(config_path) as f:
@@ -227,29 +251,19 @@ def _run_one(config_path: str, args, auto_resume: bool = False) -> None:
         posthoc_eval(trainer=trainer, agent=agent, n_episodes=_n_pe,
                      save_episodes=True,
                      snapshot_eval_episodes=int((raw.get('training') or {})
-                                                .get('snapshot_eval_episodes', 10)))
+                                                .get('snapshot_eval_episodes', 10)),
+                     # 2026-09-28: final agent first, snapshots coarse-to-fine
+                     # under the SLURM deadline, and the reported policy
+                     # selected on validation episodes (decision #14)
+                     select_on_validation=bool((raw.get('training') or {})
+                                               .get('posthoc_select_on_validation', True)))
 
         # W8 on-node probes (training.run_probes, default on with posthoc_eval):
         # the complete pipeline — train, eval, surrogate accuracy, critic
         # calibration — happens in the job; per-run JSONs feed
         # process_results.py, which then only aggregates.
         if bool((raw.get('training') or {}).get('run_probes', True)):
-            from experiments.process_results import (
-                probe_surrogate_one, probe_critic_one, _eval_episode_frames)
-            _rd = trainer.logger.run_dir
-            if _ts is not None:
-                _m = probe_surrogate_one(
-                    _ts, int((raw.get('training') or {}).get('probe_solves', 1000)))
-                with open(os.path.join(_rd, 'surrogate_probe.json'), 'w') as f:
-                    json.dump(_m, f, indent=2)
-                print(f"[probe] surrogate: {_m}")
-            if hasattr(agent, 'predict_value'):
-                _frames = _eval_episode_frames(Path(_rd))
-                if _frames:
-                    _m = probe_critic_one(agent, env.config.gamma, _frames)
-                    with open(os.path.join(_rd, 'critic_probe.json'), 'w') as f:
-                        json.dump(_m, f, indent=2)
-                    print(f"[probe] critic: {_m}")
+            run_probes(trainer.logger.run_dir, agent, env, _ts, raw)
     elif _defer:
         trainer.logger.save_agent(agent)
         print("\ndefer_eval=True: skipped in-line final eval. Evaluate the snapshots with:")

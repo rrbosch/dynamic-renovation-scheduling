@@ -922,6 +922,84 @@ extract the new sync bundle; `WALLTIME=120:00:00 bash hpc/submit.sh
 hpc/registries/exp3b.json 0-239`. For the download: pack with `--exclude='*.pkl'` (the
 surrogate probe JSON is computed in-job; the pickles are only for ad-hoc analysis).
 
+**exp3b-ladder-v2 LANDED 2026-09-28 — half a batch, two more bugs, one protocol finding**
+(`results/rl_exp3b.tar.gz`, 3.2 GB, all 240 run dirs; paper note
+`RL Paper/notes/exp3b-batch-postmortem-2026-09-28.md`; per-run inventory
+`results/_exp3b2_runs.csv`, rung events `_exp3b2_rungs.csv`, curves `_exp3b2_curves.csv`).
+- **130 runs finished training** (T, HT_PT_T, CV_T on all eight instances; HT_PT_TS_T on
+  ana20/ana20_mk): 54 interval snapshots each, phase_timing.json, final agent saved. **Only
+  17 have a final post-hoc evaluation** (ana20/ana20_mk): the in-job pass scored the
+  snapshots chronologically and reached the final agent LAST; at N ≥ 40 the 10 h reserve
+  ran out after 15–20 snapshots (≈ 40 min per 10-episode snapshot at N = 150). Every
+  other artifact of these runs is intact — only the evaluation is missing.
+- **110 runs died**, all surrogate arms, two mechanisms, both reproduced locally from
+  commit 4b7170f:
+  (i) **TS_T and CVTS_T at N ≤ 40 died at t = 0** (config.json only — the dead batch of
+  2026-09-14 showed the same signature, misread then as "queued"). Cause: a TS-only arm
+  starts with the 2N single-closure seed labels (40 / 80 at N = 20 / 40) < `min_labels`
+  = 100, so the surrogate is unfitted at Phase 1, and `SurrogateTravel.__getstate__`
+  strips the exact fallback for the spawn workers → `RuntimeError: SurrogateTravel is
+  not fitted and has no fallback` in the first batch (reproduced in 60 s). At N ≥ 80 the
+  2N ≥ 160 seed labels exceed `min_labels`, the model is fitted before Phase 1, and the
+  runs proceeded — which is why only the small instances died.
+  (ii) **Every surrogate arm at N ≥ 40 died ~40 h into Phase 2** (TS_T 41.4–41.7 h at
+  ana80/ana150, 34.5 h ana150_mk; CVTS_T 41–47 h; HT_PT_TS_T 28–52 h; identical across
+  seeds, no phase_timing.json = hard kill). Cause: the exact-env phase kept harvesting
+  every exact solve into the label store (PT alone adds 60k–135k distinct patterns per
+  hour) and the whole store is pickled into all 16 spawn workers every batch → memory
+  grows with the distinct-pattern count until the 28 GiB slot is exhausted (the dead
+  batch's 37–39 h TS_T "exits" were the same thing: an ENOMEM OSError at a snapshot
+  write, which I filed under the disk quota). ana20 survived because its pattern space
+  saturates. ana20 HT_PT_TS_T (finished) confirms the mechanism is size-dependent.
+- **Fixes (branch `exp3b-ts-fixes`, tests `tests/test_exp3b_fixes.py`, 11):**
+  `PPOConfig.curriculum_ts_warmup_episodes` (default 16) — before Phase 1 an unfitted
+  surrogate harvests real-env episodes under the initial policy (no policy update)
+  until `min_labels`, then fits; still unfitted → a clear RuntimeError in the parent.
+  `PPOConfig.harvest_labels_phase2` (default False) — the label store is frozen at the
+  Phase-2 boundary (sink detached, surrogate not shipped to real-env workers); the
+  post-hoc surrogate probe measures the TS-exit object. Configs unchanged.
+- **Post-hoc evaluation order + deadline** (`evaluate_checkpoints.posthoc_eval`): the
+  final agent first, then the tagged PT/TS exits, then interval snapshots coarse-to-fine
+  (`_bisection_order`); entries whose projected duration crosses the SLURM job end
+  (`SLURM_JOB_END_TIME`, margin 15–20 min) are skipped; `skip_existing` keeps
+  already-scored entries (`eval_meta.json` records the seed); the curve is rewritten
+  chronologically. `process_results` now prints an `eval_source` column and WARNS when a
+  cell's costs are a snapshot stand-in (the old code silently reported the newest scored
+  snapshot as the final result — the 110-run "results" table this session first produced
+  was exactly that).
+- **Protocol finding → decision #14 (validation-based selection).** On the same CRN
+  episodes the FINAL policy is 2.5 × worse than the run's best 2 h snapshot in all 17
+  evaluated runs (final ≈ 1.04 × the last snapshot; 50-episode and 10-episode means agree
+  to 0.4 %). The curves at ana20 dip to a consistent ≈ 38 B basin (ana20_mk ≈ 46 B) between
+  hours 10 and 40 — high-activity policies (renov 250/ep, restrict 140/ep, closures 8.3,
+  actor entropy 0.34, critic bias −30 %) — and then degrade to 60–150 B by hour 110
+  (entropy 0.5–0.67, critic bias −70…−110 %). The v1 48 h finals (T ≈ 43 B at ana20) sat
+  in that basin; the 110 h finals are ~2 × worse. The partial N ≥ 40 curves show the same
+  turn after 20–30 h. So (a) the reported policy must be chosen by early stopping on
+  VALIDATION episodes, never the final agent or the test-best snapshot, and (b) more
+  training time hurts under the current PPO settings — a §5 finding, not a footnote.
+  Implemented: `trainer.evaluate(eval_seed=...)`; `posthoc_eval(select_on_validation=
+  True)` scores every snapshot + the final agent on `eval_seed + 1000` (10 episodes),
+  evaluates the argmin on the test seed → `posthoc_eval_selected/` + `selected.json`,
+  reserving the time for that evaluation under the deadline; `process_results --policy
+  selected` (→ `summary_selected.csv`, `eval_source` = selected). The in-job pass and the
+  eval-only entries do this by default (`training.posthoc_select_on_validation`).
+- **Follow-up registries** (`configs/gen_exp3b_followup.py`):
+  `hpc/registries/exp3b_posthoc.json` — 130 eval-only entries (`posthoc_only`,
+  `hpc/run_task.py`), 24 h walltime, re-runs the post-hoc pass from the saved agents and
+  snapshots with validation selection (≈ 130 × 24 h × 16 cores ≈ 50k SBU worst case; the
+  17 evaluated runs keep their final evaluation);
+  `hpc/registries/exp3b_ts_rerun.json` — the 110 dead configs (TS_T, CVTS_T everywhere;
+  HT_PT_TS_T at N ≥ 40), 120 h walltime; their run dirs must be removed first
+  (`python configs/gen_exp3b_followup.py --rm-script | bash`) because auto-resume finds
+  no checkpoint and the stale snapshots would mix into the new curve.
+- What the finished half already says (snapshot stand-ins at N ≥ 40, so indicative
+  only): the critic-EV ladder behaved (CV_T rungs 1–5 h each, all plateau exits at EV
+  0.71–0.85, the α = 0 rung got 95–102 h); HT_PT_T is worse than T on every instance by
+  the snapshot stand-ins (+3 … +59 %) and on the evaluated ana20 finals; CV_T is within
+  ±5 % of T at N ≥ 40 and worse at N = 20. Nothing is quotable until the eval-only batch
+  lands.
+
 **Exit:** every cell of the 8-instance × ladder table has 5-seed mean ± CI from the
 standardized processor; PPO-narrative §5 built from it.
 
