@@ -1055,6 +1055,25 @@ re-applied lifts 3–12 assets per instance by at most 2.6× (no extreme ratios 
 result before this commit is superseded (already true since #15). Check on ana20 (clairvoyant
 GA, 15 min per episode): see the paper note §9.
 
+**exp4-arteries — READY TO DISPATCH (2026-09-29): the Exp-3 programme on the #15/#16
+instances.** `configs/gen_exp4_arteries.py` (refuses instances without the per-asset risk rule
+or the artery candidate set) → `hpc/registries/exp4_arteries_ladder.json` (240: T / HT_PT_T /
+HT_PT_TS_T / TS_T / CV_T / CVTS_T × 8 × 5 seeds, protocol v2, 110 h budget in 120 h walltime,
+validation-selected reported policy, ≈ 461k SBU) and `exp4_arteries_clairvoyant.json` (16:
+PLBE-GA 0–7, DP/BCD 8–15, 27 h per episode, ≈ 31k SBU). Results namespaces
+`results/exp4_arteries/` and `results/exp4_arteries_clairvoyant/` — nothing shares a directory
+with the superseded exp3 / exp3b / exp_clairvoyant runs. Canary: eight configs build (null TAP)
+with the new instances (tcf 10, max risk lift 2.6×, TS warm-up 16, Phase-2 harvest off,
+selection on); `run_task.py --dry-run` resolves both registry ends. Dispatch:
+`WALLTIME=120:00:00 bash hpc/submit.sh hpc/registries/exp4_arteries_clairvoyant.json 0-15` and
+`... exp4_arteries_ladder.json 0-239` after extracting `exp4-arteries_sync.tar.gz`; cancel the
+obsolete `rl_exp3b_ts_rerun` array first. Process with `process_results.py --namespace
+exp4_arteries --baseline T --policy selected` (and `--policy final` for the selection story).
+The R5 rollout wrapper on the best actors follows once the ladder lands (needs the actors).
+Budget note: the exp3b curves peaked at 10–40 h; with validation selection the extra hours only
+add candidates, so `--budget-hours 48` would cut the ladder to ≈ 200k SBU at little expected
+loss — Robbert's call at dispatch (decision #12 says 110 h).
+
 **Exit:** every cell of the 8-instance × ladder table has 5-seed mean ± CI from the
 standardized processor; PPO-narrative §5 built from it.
 

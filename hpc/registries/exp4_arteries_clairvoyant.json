@@ -1,0 +1,98 @@
+[
+ {
+  "config": "configs/exp4a_ana20_clairvoyant_ga.json",
+  "run_name": null,
+  "seed": null,
+  "block": "GA"
+ },
+ {
+  "config": "configs/exp4a_ana20_mk_clairvoyant_ga.json",
+  "run_name": null,
+  "seed": null,
+  "block": "GA"
+ },
+ {
+  "config": "configs/exp4a_ana40_clairvoyant_ga.json",
+  "run_name": null,
+  "seed": null,
+  "block": "GA"
+ },
+ {
+  "config": "configs/exp4a_ana40_mk_clairvoyant_ga.json",
+  "run_name": null,
+  "seed": null,
+  "block": "GA"
+ },
+ {
+  "config": "configs/exp4a_ana80_clairvoyant_ga.json",
+  "run_name": null,
+  "seed": null,
+  "block": "GA"
+ },
+ {
+  "config": "configs/exp4a_ana80_mk_clairvoyant_ga.json",
+  "run_name": null,
+  "seed": null,
+  "block": "GA"
+ },
+ {
+  "config": "configs/exp4a_ana150_clairvoyant_ga.json",
+  "run_name": null,
+  "seed": null,
+  "block": "GA"
+ },
+ {
+  "config": "configs/exp4a_ana150_mk_clairvoyant_ga.json",
+  "run_name": null,
+  "seed": null,
+  "block": "GA"
+ },
+ {
+  "config": "configs/exp4a_ana20_clairvoyant.json",
+  "run_name": null,
+  "seed": null,
+  "block": "DP"
+ },
+ {
+  "config": "configs/exp4a_ana20_mk_clairvoyant.json",
+  "run_name": null,
+  "seed": null,
+  "block": "DP"
+ },
+ {
+  "config": "configs/exp4a_ana40_clairvoyant.json",
+  "run_name": null,
+  "seed": null,
+  "block": "DP"
+ },
+ {
+  "config": "configs/exp4a_ana40_mk_clairvoyant.json",
+  "run_name": null,
+  "seed": null,
+  "block": "DP"
+ },
+ {
+  "config": "configs/exp4a_ana80_clairvoyant.json",
+  "run_name": null,
+  "seed": null,
+  "block": "DP"
+ },
+ {
+  "config": "configs/exp4a_ana80_mk_clairvoyant.json",
+  "run_name": null,
+  "seed": null,
+  "block": "DP"
+ },
+ {
+  "config": "configs/exp4a_ana150_clairvoyant.json",
+  "run_name": null,
+  "seed": null,
+  "block": "DP"
+ },
+ {
+  "config": "configs/exp4a_ana150_mk_clairvoyant.json",
+  "run_name": null,
+  "seed": null,
+  "block": "DP"
+ }
+]
