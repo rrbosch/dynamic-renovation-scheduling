@@ -1028,6 +1028,33 @@ floors, exp3 v1 and exp3b must be redone on the re-costed instances; expected sp
 change: travel ≫ maintenance > risk (hubs renovated at 15–148 B per closure epoch). A terminal
 condition cost for the horizon end is still open (70 % of the ana150 floor's risk sat in the tail).
 
+**INSTANCE CHANGE 2026-09-29 (decision #16): candidate set = interior freeway arteries;
+traffic cost factor 10.** Follow-up of #15 (paper note `RL Paper/notes/cost-model-risk-rule-
+2026-09-29.md` §7–9, figures `notes/figures/hub_filter/`). With the per-asset risk rule the
+floor renovated the hubs, and the objective became 95 % hub closure travel (1,686 B per episode
+at ana20, one link at 148 B per epoch). Diagnosis: the 14 freeway-class hubs are exactly the
+bridges of the through-road graph (all links minus centroid connectors) — the stubs by which
+the freeway leaves the study area; closing one to 5 % capacity forces the gateway flow through
+a 20× overloaded link (BPR power 4 → 148 B per epoch; 237 M at 25 % capacity, 14 M at 50 %).
+Filtering them by cost (q = closure travel per renovation / c_ren > 5) and by structure give
+the same set (structural rule: 14/14, no false positives among 163 freeway-class assets; the
+simpler "freeway dead-end" rule has 6 false positives; zone-disconnection catches nothing).
+Ranking by V²/(C·closure) instead selects the links nobody would notice closing (0 of the
+current top-20 kept, 15/20 with zero closure cost) — rejected. `configs/gen_exp3_instances.py`:
+candidates = top speed class among candidate links (4842 ft/min, 55 mph) minus
+`_through_bridges` (Tarjan), ranked by V²/C as before: 149 arteries (+ 1 arterial-class asset
+for N = 150); selections keep 16/32/66/123 of the previous ones; max single-closure cost 5.2 M
+per epoch (was 148 B). With interior arteries only, one renovation's closure travel is 0.1–0.8 ×
+its construction cost at factor 1, so maintenance would dominate (first-order 83–90 %).
+`traffic_cost_factor` 1 → 10 (user: the traffic weight is the knob): the TAP assigns ONE modelled
+peak hour (105k trips/h) and the cost counts it once per day (× dt × 365), while a day carries
+about ten peak-hour equivalents (AADT ≈ 10 × peak hour) — a daily expansion factor, not a fudge.
+First-order travel share at factor 10: 67 / 66 / 59 / 53 % (N = 20/40/80/150); the risk rule
+re-applied lifts 3–12 assets per instance by at most 2.6× (no extreme ratios left). All eight
+`instance_exp3_*.json` regenerated (asset sets changed; the mk twins share them). Every Exp-3
+result before this commit is superseded (already true since #15). Check on ana20 (clairvoyant
+GA, 15 min per episode): see the paper note §9.
+
 **Exit:** every cell of the 8-instance × ladder table has 5-seed mean ± CI from the
 standardized processor; PPO-narrative §5 built from it.
 

@@ -102,22 +102,26 @@ def test_clairvoyant_and_ga_and_heuristic_read_per_asset():
 
 @pytest.mark.slow
 def test_apply_risk_rule_on_exp3_ana20_copy(tmp_path):
-    """The script lifts exactly the hubs of exp3_ana20 (assets 0, 1, 5, 7) and is
-    idempotent; configs.py loads the array into EnvConfig."""
+    """The script reproduces the instance's stored rule, is idempotent, and on the
+    decision-#16 artery instance no asset is lifted by more than 10x (the gateway
+    hubs, lifted 680-6,800x before #16, are no longer candidates); configs.py
+    loads the array into EnvConfig."""
     src = ROOT / 'instances' / 'instance_exp3_ana20.json'
     dst = ROOT / 'instances' / '_risk_rule_test_ana20.json'
     shutil.copy(src, dst)
     try:
         from experiments.apply_risk_rule import apply
         inst0 = json.loads(dst.read_text())
-        inst0.pop('risk_base_per_asset', None); inst0.pop('risk_rule', None)
+        stored = np.array(inst0.pop('risk_base_per_asset')); inst0.pop('risk_rule', None)
         dst.write_text(json.dumps(inst0))
         s1 = apply(dst, k_years=4.0)
-        assert s1['lifted_assets'] == [0, 1, 5, 7]
         inst = json.loads(dst.read_text())
         r = np.array(inst['risk_base_per_asset'])
-        assert r.shape == (20,) and r.min() == 10_000.0 and r.max() > 1e7
+        assert r.shape == (20,) and r.min() == 10_000.0
+        assert np.allclose(r, stored, rtol=1e-6)               # reproduces the committed rule
+        assert 0 < len(s1['lifted_assets']) and r.max() < 10 * 10_000.0   # arteries only (#16)
         assert inst['risk_rule']['kind'] == 'closure_anchored_floored'
+        assert inst['comments']['candidate_set']['n_freeway_bridges'] == 14
         s2 = apply(dst, k_years=4.0)
         assert s2 == s1 and np.array_equal(np.array(json.loads(dst.read_text())['risk_base_per_asset']), r)
         from experiments.apply_risk_rule import build_env

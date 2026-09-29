@@ -5,7 +5,19 @@ Twins share EVERYTHING except the `dynamics` block (and the markov twin's d_init
 snapped to the 4-state grid), so gamma-vs-markov is a paired comparison.
 
 Asset selection (user-decided 2026-08-31, replaces Exp-2's synergy/corridor/
-dispersed rules):
+dispersed rules; candidate set narrowed 2026-09-29, decision #16):
+  0. candidates = the INTERIOR FREEWAY ARTERIES: links of the top speed class
+     of the TNTP file (Anaheim: 4842 ft/min = 55 mph, capacity 7200-9000 veh/h)
+     that are NOT bridges of the through-road graph (all links minus centroid
+     connectors). The 14 freeway bridges are the stubs through which the freeway
+     leaves the study area: closing one to 5 % capacity forces the whole
+     gateway flow through a 20x overloaded link and the BPR term explodes
+     (15-148 B per epoch vs 0.4-5 M for an interior link), so every policy —
+     the perfect-information floor included — abandoned them for the whole
+     horizon and risk was 60-95 % of every cost. Those stubs are not a
+     scheduling decision the agency faces. (Rule verified 2026-09-29: the 14
+     through-graph bridges are exactly the 14 freeway-class hubs, no false
+     positives; RL Paper/notes/cost-model-risk-rule-2026-09-29.md);
   1. merge chains — wherever two bidirectional links meet in a node with only
      those two links (degree-2 pass-through, no route choice), they form ONE
      asset (renovated as one project; closes all member edges);
@@ -13,7 +25,8 @@ dispersed rules):
      volume = the UE flow on the unclosed network summed over both directions
      (chain: mean over members) and capacity = both directions (chain:
      bottleneck = min over members);
-  3. take the top N down the list.
+  3. take the top N down the list (N = 150 needs 149 arteries + the best
+     arterial-class link).
 Zone-centroid connector links (an endpoint < first_thru_node) are never
 candidates and never merge partners (TNTP artifacts, not physical roads).
 
@@ -55,9 +68,16 @@ PER_N = {
     80:  {'e_fail': 65.0,  't_tail': 20.0, 'lengths_mean': 795.0},
     150: {'e_fail': 120.0, 't_tail': 20.0, 'lengths_mean': 535.0},
 }
+# traffic_cost_factor = 10 (2026-09-29, decision #16): the TAP assigns ONE
+# modelled peak hour (Anaheim OD: 105k trips/h) and the cost formula counts it
+# once per day (x dt x 365); a day carries roughly ten peak-hour equivalents
+# (AADT ~ 10 x peak-hour volume), so 10 is the daily expansion factor, not a
+# tuning fudge. With interior arteries only (closure travel per renovation
+# 0.1-0.8 x construction cost at factor 1) it makes travel the dominant term:
+# first-order travel share 67 / 66 / 59 / 53 % at N = 20 / 40 / 80 / 150.
 SCALARS = dict(years=80.0, dt=0.5, gamma=0.97, d_fail=1.0, eta_ren=0.05,
                eta_load=0.5, delta_repair=0.1, vot=10.76,
-               traffic_cost_factor=1.0, risk_base=10_000.0,
+               traffic_cost_factor=10.0, risk_base=10_000.0,
                restrict_degrad_multiplier=0.9)
 ALPHA0 = 0.8
 LENGTHS_CV = 0.3
@@ -137,6 +157,87 @@ def _chain_components(net):
 
     components = [order_chain(m) for m in groups.values()]
     return components, n_merge_nodes
+
+
+def _link_speeds(net) -> np.ndarray:
+    """Free-flow speed per bidirectional link (forward edge), from the TNTP
+    file's speed column (Anaheim: 2640 / 3960 / 4842 ft/min = 30 / 45 / 55 mph)."""
+    path = ROOT / 'env' / 'data' / 'Anaheim_net.tntp'
+    spd = {}
+    for line in open(path):
+        if line.startswith('~') or line.startswith('<') or not line.strip():
+            continue
+        p = line.replace(';', '').split()
+        if len(p) < 10:
+            continue
+        spd[(int(p[0]) - 1, int(p[1]) - 1)] = float(p[7])
+    ends = net.edge_list[net.link_edges[:, 0]]
+    return np.array([spd[(int(a), int(b))] for a, b in ends])
+
+
+def _through_bridges(net) -> set:
+    """Bidirectional links that are bridges of the through-road graph (every
+    link whose endpoints are both thru nodes; centroid connectors excluded).
+    Removing one disconnects the through network: these are the stubs by which
+    a road leaves the study area. Tarjan lowpoint DFS, iterative."""
+    ends = net.edge_list[net.link_edges[:, 0]]
+    ft = net.first_thru_node
+    adj: dict[int, list[tuple[int, int]]] = {}
+    for l, (a, b) in enumerate(ends):
+        a, b = int(a), int(b)
+        if a < ft or b < ft or a == b:
+            continue
+        adj.setdefault(a, []).append((b, l))
+        adj.setdefault(b, []).append((a, l))
+    disc, low = {}, {}
+    bridges: set[int] = set()
+    t = 0
+    for root in adj:
+        if root in disc:
+            continue
+        disc[root] = low[root] = t; t += 1
+        stack = [(root, -1, iter(adj[root]))]
+        while stack:
+            v, pl, it = stack[-1]
+            advanced = False
+            for w, l in it:
+                if l == pl:
+                    continue
+                if w not in disc:
+                    disc[w] = low[w] = t; t += 1
+                    stack.append((w, l, iter(adj[w])))
+                    advanced = True
+                    break
+                low[v] = min(low[v], disc[w])
+            if not advanced:
+                stack.pop()
+                if stack:
+                    u = stack[-1][0]
+                    low[u] = min(low[u], low[v])
+                    if low[v] > disc[u]:
+                        bridges.add(pl)
+    return bridges
+
+
+def _artery_candidates(net, components):
+    """Filter components to the interior freeway arteries (decision #16):
+    every member link in the top speed class and none a through-graph bridge.
+    Returns (kept components, info dict)."""
+    spd = _link_speeds(net)
+    # top speed class AMONG CANDIDATE links (centroid connectors are faster
+    # in the TNTP file but are never candidates)
+    top = float(max(spd[l] for comp in components for l in comp))
+    bridges = _through_bridges(net)
+    kept, n_fw, n_br = [], 0, 0
+    for comp in components:
+        fw = all(spd[l] == top for l in comp)
+        br = any(l in bridges for l in comp)
+        n_fw += fw
+        n_br += fw and br
+        if fw and not br:
+            kept.append(comp)
+    return kept, {'top_speed': top, 'n_freeway_class': n_fw,
+                  'n_freeway_bridges': n_br, 'n_arteries': len(kept)}
 
 
 def _scores(net, components):
@@ -220,7 +321,10 @@ def _build_instance(n, comps_sorted, rng, markov: bool):
     n_merged = sum(1 for c in sel if len(c) > 1)
     inst['comments'] = {
         'suite': 'exp3 (W8, decision #9)',
-        'selection': 'top-N baseline (volume)^2/capacity, degree-2 chains merged',
+        'selection': 'top-N baseline (volume)^2/capacity among INTERIOR FREEWAY '
+                     'ARTERIES (top speed class minus through-graph bridges, '
+                     'decision #16 2026-09-29), degree-2 chains merged',
+        'candidate_set': getattr(_build_instance, 'selection_info', None),
         'n_merged_assets': n_merged,
         'members_max': max(len(c) for c in sel),
         'e_fail_mean': e_fail, 'alpha0_mean': ALPHA0,
@@ -235,15 +339,36 @@ def _build_instance(n, comps_sorted, rng, markov: bool):
 def main():
     net = load_anaheim(asset_links=[0])       # full network structures
     comps, n_merge_nodes = _chain_components(net)
-    scores = _scores(net, comps)
-    order = np.argsort(-scores)
-    comps_sorted = [comps[i] for i in order]
     print(f"{len(comps)} candidate assets after merging "
           f"({n_merge_nodes} degree-2 merge nodes; "
           f"{sum(1 for c in comps if len(c) > 1)} multi-link chains, "
           f"longest {max(len(c) for c in comps)})")
+    arteries, info = _artery_candidates(net, comps)
+    print(f"interior freeway arteries: {info['n_arteries']} of {info['n_freeway_class']} "
+          f"freeway-class assets ({info['n_freeway_bridges']} through-graph bridges "
+          f"excluded; top speed {info['top_speed']:.0f} ft/min)")
+    scores = _scores(net, comps)
+    art_ids = {id(c) for c in arteries}
+    order = [int(i) for i in np.argsort(-scores) if id(comps[int(i)]) in art_ids]
+    comps_sorted = [comps[i] for i in order]
+    if len(comps_sorted) < max(SIZES):
+        # N = 150 > 149 arteries: top up with the best non-bridge links of the
+        # next speed class (arterials), still ranked by V^2/C
+        spd = _link_speeds(net)
+        second = max(float(spd[l]) for c in comps for l in c if spd[l] < info['top_speed'])
+        bridges = _through_bridges(net)
+        extra = [int(i) for i in np.argsort(-scores)
+                 if id(comps[int(i)]) not in art_ids
+                 and all(spd[l] == second for l in comps[int(i)])
+                 and not any(l in bridges for l in comps[int(i)])]
+        need = max(SIZES) - len(comps_sorted)
+        print(f"topping up N={max(SIZES)} with {need} arterial-class asset(s) "
+              f"({second:.0f} ft/min)")
+        comps_sorted += [comps[i] for i in extra[:need]]
+        info['n_arterial_topup'] = need
     if len(comps_sorted) < max(SIZES):
         raise SystemExit(f"only {len(comps_sorted)} candidates < N={max(SIZES)}")
+    _build_instance.selection_info = info
 
     out_dir = ROOT / 'instances'
     for n in SIZES:
