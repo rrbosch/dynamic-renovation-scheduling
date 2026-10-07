@@ -130,19 +130,138 @@ class PerAssetPolicyNetwork:
 
     def forward(self, x: 'torch.Tensor') -> 'torch.Tensor':
         """x: (batch, 5N[+1]) flat state features → (batch, N, 4) logits."""
-        import torch
         B = x.shape[0]
         N = self.n_assets
-        d, h, ell, r, nf = (x[:, i * N:(i + 1) * N] for i in range(5))
-        t = (x[:, 5 * N:5 * N + 1] if self.finite_horizon
-             else torch.zeros(B, 1, dtype=x.dtype, device=x.device))
-        idx = self._idx.expand(B, N)
-        mean_d = d.mean(dim=1, keepdim=True).expand(B, N)
-        mean_nf = nf.mean(dim=1, keepdim=True).expand(B, N)
-        t_col = t.expand(B, N)
-        feats = torch.stack([d, h, ell, r, nf, idx, mean_d, mean_nf, t_col],
-                            dim=-1)                       # (B, N, 9)
+        feats = _per_asset_feats(x, N, self.finite_horizon, self._idx)   # (B, N, 9)
         return self._model(feats.reshape(B * N, 9)).view(B, N, self.n_actions)
+
+
+def _per_asset_feats(x: 'torch.Tensor', n_assets: int, finite_horizon: bool,
+                     idx: 'torch.Tensor') -> 'torch.Tensor':
+    """(B, 5N[+1]) flat state → (B, N, 9) per-asset observations
+    [d_i, h_i, ell_i, r_i, n_fail_i, idx_i, mean_d, mean_n_fail, t_norm]
+    (PerAssetPolicyNetwork's layout, shared with the AR actor)."""
+    import torch
+    B = x.shape[0]
+    N = n_assets
+    d, h, ell, r, nf = (x[:, i * N:(i + 1) * N] for i in range(5))
+    t = (x[:, 5 * N:5 * N + 1] if finite_horizon
+         else torch.zeros(B, 1, dtype=x.dtype, device=x.device))
+    idx = idx.expand(B, N)
+    mean_d = d.mean(dim=1, keepdim=True).expand(B, N)
+    mean_nf = nf.mean(dim=1, keepdim=True).expand(B, N)
+    t_col = t.expand(B, N)
+    return torch.stack([d, h, ell, r, nf, idx, mean_d, mean_nf, t_col], dim=-1)
+
+
+class ARPolicyNetwork:
+    """Autoregressive per-asset actor (exp4-collapse AR arm, 2026-10-07).
+
+    Assets are decided one at a time in a fixed `order`; the decision for
+    asset i sees its 9 per-asset features (as PerAssetPolicyNetwork), a 4N
+    one-hot of the actions already committed this epoch (zeros for undecided
+    assets — the LocalSearchStopDecomposition layout) and its position k/N.
+    ONE shared MLP maps that to 4 logits. The joint log-probability is the sum
+    of the conditional log-probabilities. Unlike the factorised actors this
+    can represent "do not start asset j when asset i starts this epoch".
+
+    `forward(x)` is deliberately unsupported: the logits depend on the
+    committed prefix. Use `teacher_forced(x, actions)` (batched, for the PPO
+    update: one forward of B*N rows) or `decode(x, mask, pick)` (sequential,
+    for acting). `order` is persisted with the agent (ppo_norm.pt).
+    """
+
+    def __init__(self, input_dim: int, n_assets: int, n_actions: int = 4,
+                 hidden_dims: list[int] | None = None, lr: float = 1e-3,
+                 order=None):
+        import torch
+        import torch.nn as nn
+        if hidden_dims is None:
+            hidden_dims = [256, 256]
+        self.input_dim = input_dim
+        self.n_assets = n_assets
+        self.n_actions = n_actions
+        self.hidden_dims = hidden_dims
+        self.lr = lr
+        self.finite_horizon = input_dim == 5 * n_assets + 1
+        self.in_dim = 9 + n_actions * n_assets + 1
+        layers = []
+        in_dim = self.in_dim
+        for h in hidden_dims:
+            layers += [nn.Linear(in_dim, h), nn.ReLU()]
+            in_dim = h
+        layers.append(nn.Linear(in_dim, n_actions))
+        self._model = nn.Sequential(*layers).float()
+        self._optimizer = torch.optim.Adam(self._model.parameters(), lr=lr)
+        self._idx = torch.arange(n_assets, dtype=torch.float32).unsqueeze(0) / n_assets
+        self.set_order(np.arange(n_assets) if order is None else order)
+
+    def set_order(self, order) -> None:
+        import torch
+        order = np.asarray(order, dtype=int)
+        if sorted(order.tolist()) != list(range(self.n_assets)):
+            raise ValueError("AR order must be a permutation of range(n_assets)")
+        self.order = order
+        self.position = np.empty(self.n_assets, dtype=int)   # position[i] = k with order[k] = i
+        self.position[order] = np.arange(self.n_assets)
+        pos = torch.as_tensor(self.position, dtype=torch.float32)
+        # prefix[i, 4j:4j+4] = 1 when asset j is decided before asset i
+        before = (pos.unsqueeze(1) > pos.unsqueeze(0))               # (N, N): j before i
+        self._prefix = before.repeat_interleave(self.n_actions, dim=1).float()   # (N, 4N)
+        self._pos_feat = (pos / self.n_assets).view(1, self.n_assets, 1)
+
+    def forward(self, x):
+        raise NotImplementedError(
+            "ARPolicyNetwork has no prefix-free forward(); use teacher_forced(x, actions) "
+            "or decode(x, mask, pick).")
+
+    def teacher_forced(self, x: 'torch.Tensor', actions: 'torch.Tensor') -> 'torch.Tensor':
+        """(B, F) states, (B, N) long actions → (B, N, 4) logits in asset
+        indexing, each row conditioned on the recorded actions of the assets
+        decided before it."""
+        import torch
+        import torch.nn.functional as F
+        B = x.shape[0]
+        N, A = self.n_assets, self.n_actions
+        feats = _per_asset_feats(x, N, self.finite_horizon, self._idx)        # (B, N, 9)
+        oh = F.one_hot(actions.long(), A).to(x.dtype).view(B, 1, N * A)        # (B, 1, 4N)
+        ctx = oh.expand(B, N, N * A) * self._prefix.unsqueeze(0)              # (B, N, 4N)
+        pos = self._pos_feat.expand(B, N, 1).to(x.dtype)
+        inp = torch.cat([feats, ctx, pos], dim=-1)                             # (B, N, in_dim)
+        return self._model(inp.reshape(B * N, self.in_dim)).view(B, N, A)
+
+    def decode(self, x: 'torch.Tensor', mask: np.ndarray, pick, partner=None):
+        """Sequential decoding for one state. `pick(dist) -> (1,) long` picks
+        from a Categorical (sample or argmax). With `partner` (N, N) bool the
+        pair rule is applied on the fly: a renovation blocks action 2 for the
+        asset's still-undecided partners. Returns (action (N,) long, log_prob
+        float, final mask (N, 4) bool)."""
+        import torch
+        from torch.distributions import Categorical
+        N, A = self.n_assets, self.n_actions
+        mask = mask.copy()
+        feats = _per_asset_feats(x, N, self.finite_horizon, self._idx)[0]     # (N, 9)
+        committed = torch.zeros(N * A, dtype=x.dtype)
+        action = torch.zeros(N, dtype=torch.long)
+        decided = np.zeros(N, dtype=bool)
+        log_prob = 0.0
+        for k, i in enumerate(self.order):
+            i = int(i)
+            inp = torch.cat([feats[i], committed, torch.tensor([k / N], dtype=x.dtype)])
+            logits = self._model(inp.unsqueeze(0))[0]
+            logits = logits.masked_fill(~torch.as_tensor(mask[i]), -1e9)
+            dist = Categorical(logits=logits.unsqueeze(0))
+            a = pick(dist)
+            a_i = int(a.reshape(-1)[0])
+            log_prob += float(dist.log_prob(a.reshape(1))[0])
+            action[i] = a_i
+            committed[i * A + a_i] = 1.0
+            decided[i] = True
+            if partner is not None and a_i == 2:
+                js = np.flatnonzero(partner[i] & ~decided)
+                if js.size:
+                    mask[js, 2] = False
+        return action, log_prob, mask
 
 
 # ---------------------------------------------------------------------------

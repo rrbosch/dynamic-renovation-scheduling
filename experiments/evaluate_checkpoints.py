@@ -26,18 +26,26 @@ from utils.logging import write_episode_csv
 from utils.metrics import cost_summary
 
 
-def _episode_costs(episodes, gamma):
-    """Per-episode discounted total + component splits from evaluate()'s step dicts."""
+def _episode_costs(episodes, gamma, partner=None, T=None):
+    """Per-episode discounted total + component splits from evaluate()'s step
+    dicts, plus (exp4-collapse) `pair_hits`: the number of decision epochs
+    (t < T) in which a zone-splitting asset pair was closed post-decision
+    ((h > 0) | (action == 2)); 0 when `partner` is None or has no pair."""
+    from env.zone_pairs import pair_hit
     rows = []
     for ep in episodes:
         D = Dt = Dm = Dr = 0.0
+        hits = 0
         for step in ep:
             t = int(step['t']); g = gamma ** t
             D += g * float(step['cost'])
             Dt += g * float(step.get('c_travel', 0.0))
             Dm += g * float(step.get('c_maint', 0.0))
             Dr += g * float(step.get('c_risk', 0.0))
-        rows.append((D, Dt, Dm, Dr))
+            if partner is not None and (T is None or t < int(T)) and 'state' in step:
+                closed = (np.asarray(step['state'].h) > 0) | (np.asarray(step['action']) == 2)
+                hits += int(pair_hit(closed, partner))
+        rows.append((D, Dt, Dm, Dr, hits))
     return rows
 
 
@@ -103,15 +111,18 @@ def _posthoc_deadline(deadline_s):
 def _row_from_summary_csv(path: Path, cvar_alpha: float):
     """Rebuild an eval_curve row from an existing per-episode eval_summary.csv
     (skip_existing: entries scored by an earlier pass are not re-evaluated)."""
-    tot, tr, mt, rk = [], [], [], []
+    tot, tr, mt, rk, ph = [], [], [], [], []
     with open(path, newline='') as f:
         for r in csv.DictReader(f):
             tot.append(float(r['disc_cost'])); tr.append(float(r.get('c_travel', 0.0)))
             mt.append(float(r.get('c_maint', 0.0))); rk.append(float(r.get('c_risk', 0.0)))
+            if r.get('pair_hits', '') not in ('', None):
+                ph.append(float(r['pair_hits']))
     if not tot:
         return None
     s = cost_summary(tot, cvar_alpha=cvar_alpha)
-    return s, float(np.mean(tr)), float(np.mean(mt)), float(np.mean(rk))
+    return (s, float(np.mean(tr)), float(np.mean(mt)), float(np.mean(rk)),
+            float(np.mean(ph)) if ph else '')
 
 
 def _find_snapshots(run_dir: Path):
@@ -310,7 +321,10 @@ def posthoc_eval(config_path=None, *, trainer=None, agent=None, n_episodes=50,
     curve_path = run_dir / 'eval_curve.csv'
     curve_hdr = ['elapsed_seconds', 'episode', 'n', 'mean', 'p50', 'p90',
                  f'cvar{int(cvar_alpha*100)}', 'std', 'cv', 'max',
-                 'mean_travel', 'mean_maint', 'mean_risk', 'phase']
+                 'mean_travel', 'mean_maint', 'mean_risk', 'mean_pair_hits', 'phase']
+    _PH = curve_hdr.index('phase')
+    _partner = env.pair_partner if env.zone_pairs else None
+    _T_dec = int(env.config.T)
     curve_rows = []
     sec_per_ep = 0.0          # slowest per-episode time seen so far (deadline projection)
     n_done = n_skipped = 0
@@ -341,9 +355,9 @@ def posthoc_eval(config_path=None, *, trainer=None, agent=None, n_episodes=50,
                     and _meta_matches(out_dir, seed_here):
                 prev = _row_from_summary_csv(out_dir / 'eval_summary.csv', cvar_alpha)
                 if prev is not None:
-                    s, mt, mm, mr = prev
+                    s, mt, mm, mr, mph = prev
                     row = [elapsed, episode, s['n'], s['mean'], s['p50'], s['p90'], s['cvar'],
-                           s['std'], s['cv'], s['max'], mt, mm, mr, tag]
+                           s['std'], s['cv'], s['max'], mt, mm, mr, mph, tag]
                     if tag != 'final_val':          # selection record only, not a curve point
                         curve_rows.append(row); cw.writerow(row); cf.flush()
                     if not is_test:
@@ -371,13 +385,13 @@ def posthoc_eval(config_path=None, *, trainer=None, agent=None, n_episodes=50,
             if _ts is not None and _sur_path.exists():
                 _ts.load(str(_sur_path))
             res = _evaluate(n_eps, seed_here)
-            rows = _episode_costs(res['episodes'], gamma)
+            rows = _episode_costs(res['episodes'], gamma, _partner, _T_dec)
             totals = [r[0] for r in rows]
             s = cost_summary(totals, cvar_alpha=cvar_alpha)
             mt = float(np.mean([r[1] for r in rows])); mm = float(np.mean([r[2] for r in rows]))
-            mr = float(np.mean([r[3] for r in rows]))
+            mr = float(np.mean([r[3] for r in rows])); mph = float(np.mean([r[4] for r in rows]))
             row = [elapsed, episode, s['n'], s['mean'], s['p50'], s['p90'], s['cvar'],
-                   s['std'], s['cv'], s['max'], mt, mm, mr, tag]
+                   s['std'], s['cv'], s['max'], mt, mm, mr, mph, tag]
             if tag != 'final_val':                  # selection record only, not a curve point
                 curve_rows.append(row); cw.writerow(row); cf.flush()
             n_done += 1
@@ -390,7 +404,8 @@ def posthoc_eval(config_path=None, *, trainer=None, agent=None, n_episodes=50,
                 val_scores.append((float(s['mean']), elapsed, episode, tag,
                                    agent_path, out_dir))
             with open(out_dir / 'eval_summary.csv', 'w', newline='') as sf:
-                sw = csv.writer(sf); sw.writerow(['episode', 'disc_cost', 'c_travel', 'c_maint', 'c_risk'])
+                sw = csv.writer(sf)
+                sw.writerow(['episode', 'disc_cost', 'c_travel', 'c_maint', 'c_risk', 'pair_hits'])
                 for i, r in enumerate(rows):
                     sw.writerow([i, *r])
             if save_episodes and (episode_traces == 'all' or tag in ('final', 'agent')):
@@ -458,11 +473,11 @@ def posthoc_eval(config_path=None, *, trainer=None, agent=None, n_episodes=50,
                 if _ts is not None and _sur_path.exists():
                     _ts.load(str(_sur_path))
                 res = _evaluate(int(n_episodes), None)
-                rows = _episode_costs(res['episodes'], gamma)
+                rows = _episode_costs(res['episodes'], gamma, _partner, _T_dec)
                 s = cost_summary([r[0] for r in rows], cvar_alpha=cvar_alpha)
                 with open(sel_dir / 'eval_summary.csv', 'w', newline='') as sf:
                     sw = csv.writer(sf)
-                    sw.writerow(['episode', 'disc_cost', 'c_travel', 'c_maint', 'c_risk'])
+                    sw.writerow(['episode', 'disc_cost', 'c_travel', 'c_maint', 'c_risk', 'pair_hits'])
                     for i, r in enumerate(rows):
                         sw.writerow([i, *r])
                 _write_meta(sel_dir, None, s['n'], 'test')
@@ -490,7 +505,7 @@ def posthoc_eval(config_path=None, *, trainer=None, agent=None, n_episodes=50,
 
     # chronological curve (entries were evaluated final-first / coarse-to-fine);
     # the final agent is the end of training and always the last row
-    curve_rows.sort(key=lambda r: (r[13] in ('final', 'agent'), float(r[0]), int(r[1])))
+    curve_rows.sort(key=lambda r: (r[_PH] in ('final', 'agent'), float(r[0]), int(r[1])))
     with open(curve_path, 'w', newline='') as cf:
         cw = csv.writer(cf)
         cw.writerow(curve_hdr)

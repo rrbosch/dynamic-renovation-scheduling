@@ -1074,6 +1074,42 @@ Budget note: the exp3b curves peaked at 10–40 h; with validation selection the
 add candidates, so `--budget-hours 48` would cut the ladder to ≈ 200k SBU at little expected
 loss — Robbert's call at dispatch (decision #12 says 110 h).
 
+**exp4-arteries first download (2026-10-07) and exp4-collapse — READY TO DISPATCH.** The
+download was a mid-flight snapshot (wave-1 training done, post-hoc pass not yet). Floors are
+complete on all 8 instances (DP 2.3–6.1 B, GA +3–32 %; travel > maintenance > risk everywhere).
+PPO at N = 20 reaches 1.35× the DP floor with no late collapse; at N ≥ 40 every policy except
+the floors sits at 40–100× the floor with ~97 % risk (best point 47 B at 52 h, then 330 B).
+Cause: **pairs of candidate assets whose joint renovation splits the zone set** — ana40 pair
+(26, 33) costs 82.7 B/epoch against 0.02 B for each alone; 1 / 3 / 4 / 13 such pairs at
+N = 20 / 40 / 80 / 150 (`env/zone_pairs.py`: strong connectivity over the zones with both
+assets' directed edges removed; the TAP pair scan agrees exactly). Decision #16 removed single
+bridges only. Random exploration hits a pair, every asset-action of the epoch gets the same
+huge negative advantage (factorised policy, joint return), the policy stops renovating, assets
+fail, the escalating risk takes over. Write-up: `RL Paper/notes/exp4-arteries-wave1-2026-10-07.md`.
+Robbert lets exp4-arteries finish (a negative result at N ≥ 40 is a result) and runs four
+diagnostic arms, each = the exp4 `T` arm + ONE change (`configs/gen_exp4_collapse.py` →
+`hpc/registries/exp4_collapse.json`, 60 = 4 arms × {ana40, ana40_mk, ana20} × 5 seeds, 110 h in
+120 h, validation selection, ≈ 115k SBU; control = the exp4_arteries `T` runs via
+`process_results.py --baseline T --baseline-from exp4_arteries`):
+- **MASK** `agent.extra.ppo_kwargs.pair_mask` — the pair rule in the feasible set (closure =
+  renovation; partner under renovation blocks action 2; same-epoch co-starts resolved by
+  sequential masking of the pair members, the final mask is stored so `update_ppo` scores the
+  exact sampling distribution). Diagnostic only: if MASK alone fixes N = 40, cause 1 is confirmed.
+- **AR** `agent.extra.actor_arch='ar'` — autoregressive per-asset actor (`agents/fn/policy.py
+  ARPolicyNetwork`): assets decided in a fixed order with the committed prefix as input; order =
+  pair involvement desc, then standalone closure cost (`ar_order.json`, persisted in `ppo_norm.pt`).
+- **POPART** `ppo_kwargs.value_norm='popart'` (`popart_beta` 0.05 per update) — critic head
+  rescaled when the return statistics move (raw predictions preserved).
+- **SYMLOG** `training.reward_transform='symlog'` — training reward −symlog(cost / mean c_ren);
+  evaluation, selection and all logged costs stay in euros (critic probes are in transformed units).
+Every arm (and every future run) logs **`pair_hits`** — epochs per episode with a zone-splitting
+pair closed at once — in `training_log.csv`, `eval_summary.csv` (+ `mean_pair_hits` in
+`eval_curve.csv`) and the `process_results` table (recounted from the trace for older runs).
+Also fixed: `process_results --policy selected` was a no-op (the flag was never forwarded).
+Default arms are bit-identical to b1b4dc1 (checked on a seeded sf20 episode + update).
+Tests: `tests/test_exp4_collapse.py`. Dispatch: `WALLTIME=120:00:00 bash hpc/submit.sh
+hpc/registries/exp4_collapse.json 0-59` after extracting `exp4-collapse_sync.tar.gz`.
+
 **Exit:** every cell of the 8-instance × ladder table has 5-seed mean ± CI from the
 standardized processor; PPO-narrative §5 built from it.
 

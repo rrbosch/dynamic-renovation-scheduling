@@ -571,6 +571,9 @@ def build_experiment(config: ExperimentConfig):
             defer_eval=bool(tc_dict.get('defer_eval', False)),
             curriculum_ts_warmup_episodes=int(tc_dict.get('curriculum_ts_warmup_episodes', 16)),
             harvest_labels_phase2=bool(tc_dict.get('harvest_labels_phase2', False)),
+            reward_transform=str(tc_dict.get('reward_transform', 'none')),
+            reward_cost_scale=(float(tc_dict['reward_cost_scale'])
+                               if tc_dict.get('reward_cost_scale') is not None else None),
             # Surrogate curriculum (report §3.3): Phase 0 collects on the REAL
             # env by default so its exact solves seed the label store.
             # 2026-09-07: F1 retired — PT collects on the exact env by default
@@ -583,6 +586,18 @@ def build_experiment(config: ExperimentConfig):
             n_workers=_n_workers,
             eval_seed=(int(tc_dict['eval_seed']) if tc_dict.get('eval_seed') is not None else None),
         )
+
+        # exp4-collapse SYMLOG arm: training reward = -symlog(cost / scale), scale =
+        # the instance's mean renovation cost unless given. Only the PPO rollout
+        # rewards are transformed (agents/ppo.py shape_reward); evaluation stays in euros.
+        if ppo_config.reward_transform != 'none':
+            _scale = ppo_config.reward_cost_scale or float(np.mean(env.config.c_ren))
+            agent.set_reward_transform(ppo_config.reward_transform, _scale)
+            print(f"[reward] {ppo_config.reward_transform} transform of the training cost, "
+                  f"cost_scale={_scale:,.0f} EUR")
+        if getattr(agent, 'ar_order_info', None) is not None:
+            with open(os.path.join(run_dir, 'ar_order.json'), 'w') as _f:
+                json.dump(agent.ar_order_info, _f, indent=1)
 
         # Naive-additive curriculum travel (item 4): default on. The curriculum env keeps
         # maintenance + risk and gains a cheap, non-zero, per-project travel signal (sum of
@@ -834,6 +849,38 @@ def _asset_flow_proxy(env: InfraEnv) -> np.ndarray:
     """
     flows = np.asarray(env.tap_fn.solve(env.network.nominal_capacities))
     return flows[env.network.asset_indices]
+
+
+# Keyword arguments PPOAgent.__init__ accepts through agent.extra.ppo_kwargs
+# (exp4-collapse added pair_mask / value_norm / popart_beta; ar_order is set
+# by the builder, not by configs).
+_PPO_KWARGS = {'n_actions', 'actor_lr', 'critic_lr', 'clip_eps', 'entropy_coef',
+               'value_coef', 'gae_lambda', 'ppo_epochs', 'mini_batch_size',
+               'pair_mask', 'value_norm', 'popart_beta'}
+
+
+def _ar_asset_order(env: InfraEnv) -> tuple[np.ndarray, dict]:
+    """Decision order of the autoregressive PPO actor (exp4-collapse AR arm):
+    assets sorted by the number of zone-splitting pairs they belong to
+    (descending — the assets others must condition on decide first), ties by
+    standalone single-closure travel cost (descending; `compute_additive_travel_lut`,
+    N exact TAP solves on the real-TAP env — zeros under a null TAP, then the
+    asset index breaks the tie). Returns (order, provenance dict)."""
+    n = env.config.n_assets
+    pair_count = env.pair_partner.sum(axis=1).astype(int)
+    single = np.zeros(n)
+    try:
+        if env._additive_travel is None and env._travel_model is None:
+            from env.mdp import compute_additive_travel_lut
+            single = np.asarray(compute_additive_travel_lut(env)[0], dtype=float)
+    except Exception as e:            # order must never block a build
+        print(f"[ar-order] single-closure costs unavailable ({e}); index tie-break only")
+    order = np.array(sorted(range(n), key=lambda i: (-int(pair_count[i]), -float(single[i]), i)),
+                     dtype=int)
+    info = {'order': order.tolist(), 'pair_count': pair_count.tolist(),
+            'single_closure_cost': single.tolist(),
+            'pairs': [list(map(int, p)) for p in env.zone_pairs]}
+    return order, info
 
 
 def _perasset_extra_keys(n: int) -> set:
@@ -1096,16 +1143,28 @@ def _build_agent(agent_config: AgentConfig, env: InfraEnv, seed: int, n_workers:
         from agents.ppo import PPOAgent
         finite_horizon = extra.get('finite_horizon', True)
         input_dim = (5 * env.config.n_assets + 1) if finite_horizon else 5 * env.config.n_assets
-        ppo_kwargs = extra.get('ppo_kwargs', {})
-        return PPOAgent(
+        ppo_kwargs = dict(extra.get('ppo_kwargs', {}))
+        # exp4-collapse switches live in ppo_kwargs; a misspelt one must fail here.
+        _check_extra_keys('ppo.ppo_kwargs', ppo_kwargs, _PPO_KWARGS)
+        actor_arch = extra.get('actor_arch', 'flat')
+        ar_info = None
+        if actor_arch == 'ar':
+            # AR arm: fixed decision order = pair involvement desc, then
+            # standalone single-closure travel cost desc (N TAP solves at build time).
+            ar_order, ar_info = _ar_asset_order(env)
+            ppo_kwargs['ar_order'] = ar_order
+        agent = PPOAgent(
             env=env,
             input_dim=input_dim,
             n_assets=env.config.n_assets,
             hidden_dims=extra.get('hidden_dims', [256, 256]),
             finite_horizon=finite_horizon,
-            actor_arch=extra.get('actor_arch', 'flat'),
+            actor_arch=actor_arch,
             **ppo_kwargs,
         )
+        if ar_info is not None:
+            agent.ar_order_info = ar_info      # written to <run_dir>/ar_order.json
+        return agent
 
     if at == 'marl':
         from agents.marl import CTDEAgent

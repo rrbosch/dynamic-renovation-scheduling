@@ -10,6 +10,7 @@ from typing import TYPE_CHECKING
 from tqdm import tqdm
 
 from env.mdp import InfraEnv
+from env.zone_pairs import pair_hit
 from agents.ppo import PPOAgent, RolloutBuffer
 
 if TYPE_CHECKING:
@@ -31,14 +32,17 @@ def _collect_ppo_rollout(agent: PPOAgent, env: InfraEnv, phase: str,
     done = False
 
     while not done:
-        action, log_prob, value = agent.act_with_info(state)
-        mask = env.feasible_actions(state)            # (N, 4) bool
+        # The agent returns the (N, 4) mask the action was drawn under (equals
+        # env.feasible_actions(state) unless the pair mask is on) — stored, never
+        # recomputed, so update_ppo scores exactly the sampling distribution.
+        action, log_prob, value, mask = agent.act_with_info(state)
+        buf.pair_hits += int(pair_hit((state.h > 0) | (action == 2), agent.pair_partner))
         next_state, cost, done = env.step(state, action)
         buf.append(
             state_feat=agent._state_to_tensor(state).squeeze(0).numpy(),
             action=action,
             mask=mask,
-            reward=-cost,                             # PPO maximises reward
+            reward=agent.shape_reward(cost),          # -cost unless SYMLOG arm
             log_prob=log_prob,
             value=value,
         )
@@ -222,6 +226,13 @@ class PPOConfig:
     #   (the post-hoc surrogate probe measures that object).
     curriculum_ts_warmup_episodes: int = 16
     harvest_labels_phase2: bool = False
+    # 2026-10-07 (exp4-collapse SYMLOG arm): training reward = -symlog(cost /
+    # reward_cost_scale) instead of -cost; the scale defaults to the instance's
+    # mean c_ren (configs.py). Evaluation, validation selection and every logged
+    # cost stay in euros; only the PPO rollout rewards (and hence the critic's
+    # targets and the det-blend EMAs) are transformed. 'none' = unchanged.
+    reward_transform: str = 'none'
+    reward_cost_scale: float | None = None
 
 
 class _DetBlendLadder:
@@ -569,6 +580,7 @@ class PPOTrainer:
                         'mean_cost': results['mean_cost'],
                         'std_cost': results['std_cost'],
                         'phase': 0,
+                        'pair_hits': float(getattr(rollout, 'pair_hits', 0)),
                     })
                     _al = stats.get('l_bc', stats.get('l_clip', 0.0))
                     print(f"[Phase 0/{cfg.curriculum_phase0_mode}] ep {global_ep:5d} | {elapsed:6.0f}s | "
@@ -685,9 +697,11 @@ class PPOTrainer:
                     for _k in range(n_batch):
                         self.surrogate_schedule.on_episode_end(phase1_eps - n_batch + _k)
 
+                _ph_hits = float(getattr(rollout, 'pair_hits', 0)) / max(1, n_batch)   # per episode
                 if cfg.defer_eval and _eval_due(_prev_ge, global_ep):
                     self.logger.log_step(global_ep, {**stats, 'phase': 1,
-                                                     'det_blend': _p1_alpha})
+                                                     'det_blend': _p1_alpha,
+                                                     'pair_hits': _ph_hits})
                     print(f"[Phase 1] ep {global_ep:5d} | "
                           f"{time.monotonic() - t_start:6.0f}s | (eval deferred)"
                           f" | det_blend={_p1_alpha:.2f}")
@@ -702,6 +716,7 @@ class PPOTrainer:
                         'mean_cost': mean_cost,
                         'std_cost': results['std_cost'],
                         'phase': 1,
+                        'pair_hits': _ph_hits,
                     })
                     print(f"[Phase 1] ep {global_ep:5d} | {elapsed:6.0f}s | "
                           f"mean_cost={mean_cost:.2f}")
@@ -805,9 +820,11 @@ class PPOTrainer:
                     _ret = float(np.sum(rollout.rewards)) / n_batch
                     _t_ladder.observe(_ret, stats.get('critic_ev'), global_ep)
 
+                _ph_hits = float(getattr(rollout, 'pair_hits', 0)) / max(1, n_batch)   # per episode
                 if cfg.defer_eval and _eval_due(_prev_ge, global_ep):
                     self.logger.log_step(global_ep, {**stats, 'phase': 2,
-                                                     'det_blend': _alpha})
+                                                     'det_blend': _alpha,
+                                                     'pair_hits': _ph_hits})
                     print(f"[Phase 2] ep {global_ep:5d} | "
                           f"{time.monotonic() - t_start:6.0f}s | (eval deferred) | "
                           f"l_clip={stats['l_clip']:.4f} entropy={stats['entropy']:.4f}")
@@ -820,6 +837,7 @@ class PPOTrainer:
                         'std_cost': results['std_cost'],
                         'phase': 2,
                         'det_blend': _alpha,
+                        'pair_hits': _ph_hits,
                     })
                     print(f"[Phase 2] ep {global_ep:5d} | {elapsed:6.0f}s | "
                           f"mean_cost={results['mean_cost']:.2f} "
@@ -947,14 +965,15 @@ class PPOTrainer:
 
         while not done:
             action = heuristic.act(state)                   # heuristic decides
-            mask = env.feasible_actions(state)              # (N, 4) bool
+            mask = agent.mask_for_action(state, action)     # (N, 4) bool (= env mask unless pair_mask)
             log_prob, value = agent.evaluate_action(state, action, mask)
+            buf.pair_hits += int(pair_hit((state.h > 0) | (action == 2), agent.pair_partner))
             next_state, cost, done = env.step(state, action)
             buf.append(
                 state_feat=agent._state_to_tensor(state).squeeze(0).numpy(),
                 action=action,
                 mask=mask,
-                reward=-cost,
+                reward=agent.shape_reward(cost),
                 log_prob=log_prob,
                 value=value,
             )

@@ -45,6 +45,7 @@ _T975 = {1: 12.706, 2: 4.303, 3: 3.182, 4: 2.776, 5: 2.571,
 
 
 _EVAL_SOURCE: dict[str, str] = {}   # run dir name -> where its costs came from
+_EVAL_PATH: dict[str, Path] = {}    # run dir name -> the eval_summary.csv that was used
 _POLICY = 'final'                    # 'final' | 'selected' (--policy)
 
 
@@ -83,6 +84,7 @@ def _episode_costs(run_dir: Path) -> np.ndarray | None:
             rows = list(csv.DictReader(io.open(p, newline='')))
             if rows:
                 _EVAL_SOURCE[run_dir.name] = src
+                _EVAL_PATH[run_dir.name] = p
                 return np.array([float(r['disc_cost']) for r in rows])
     # wrap arms (rollout-on-eval) write only the online per-epoch trace:
     # discount it here (gamma from config.json -> instance file)
@@ -172,11 +174,61 @@ _SECONDARY_KEYS = ('HT_trials', 'PT_eps_per_h', 'TS_eps_per_h', 'T_eps_per_h',
                    'actor_entropy', 'train_entropy_last', 'critic_ev_last',
                    'renov_per_ep', 'repair_per_ep', 'restrict_per_ep',
                    'mean_closures', 'mean_restricted',
+                   # exp4-collapse: epochs per episode with a zone-splitting
+                   # asset pair closed at once (policy of record)
+                   'pair_hits',
                    # phase-exit probes (post-hoc on the tagged snapshots)
                    'PT_critic_bias_pct', 'PT_critic_corr', 'PT_actor_entropy',
                    'PT_heur_agree', 'PT_mean_cost',
                    'TS_critic_bias_pct', 'TS_critic_corr', 'TS_actor_entropy',
                    'TS_heur_agree', 'TS_mean_cost')
+
+
+_PAIR_CACHE: dict[str, tuple] = {}   # instance path -> (partner matrix, T)
+
+
+def _pair_partner_for_run(rd: Path):
+    """(partner matrix, decision horizon T) of the run's instance, from the
+    graph (env/zone_pairs.py); cached per instance file. None when unavailable."""
+    try:
+        cfg = json.loads((rd / 'config.json').read_text())
+        inst_p = str(cfg['instance'])
+        if inst_p not in _PAIR_CACHE:
+            inst = json.loads((_ROOT / inst_p).read_text())
+            from env.zone_pairs import partner_matrix, zone_splitting_pairs
+            if cfg.get('network', 'anaheim') == 'anaheim':
+                from env.network import load_anaheim as _load
+            else:
+                from env.network import load_sioux_falls as _load
+            net = _load(n_assets=inst['n_assets'], asset_links=inst.get('asset_links'))
+            pairs = zone_splitting_pairs(net)
+            T = int(round(float(inst['years']) / float(inst['dt'])))
+            _PAIR_CACHE[inst_p] = (partner_matrix(pairs, net.n_assets), T)
+        return _PAIR_CACHE[inst_p]
+    except Exception:
+        return None
+
+
+def _pair_hits_of_run(rd: Path) -> float | None:
+    """Mean pair_hits per episode of the policy of record: the column of the
+    eval_summary.csv the costs came from, else recounted from the episode
+    trace (runs scored before the column existed, e.g. the exp4_arteries control)."""
+    p = _EVAL_PATH.get(rd.name)
+    if p is not None and p.exists():
+        vals = [float(r['pair_hits']) for r in csv.DictReader(io.open(p, newline=''))
+                if r.get('pair_hits', '') not in ('', None)]
+        if vals:
+            return float(np.mean(vals))
+    frames = _eval_episode_frames(rd)
+    pp = _pair_partner_for_run(rd)
+    if not frames or pp is None or 'a' not in frames[0] or 'h' not in frames[0]:
+        return None
+    from env.zone_pairs import count_pair_hits
+    partner, T = pp
+    if not partner.any():
+        return 0.0
+    return float(np.mean([count_pair_hits(fr['h'], fr['a'], partner, T, fr['t'])
+                          for fr in frames]))
 
 
 def _secondary_metrics(inst, arm, seed_dirs: dict, critic_csv: dict) -> dict:
@@ -185,6 +237,9 @@ def _secondary_metrics(inst, arm, seed_dirs: dict, critic_csv: dict) -> dict:
     training_log.csv, eval episode traces). Missing sources -> blank."""
     acc: dict[str, list] = {k: [] for k in _SECONDARY_KEYS}
     for seed, rd in seed_dirs.items():
+        _ph = _pair_hits_of_run(rd)
+        if _ph is not None:
+            acc['pair_hits'].append(_ph)
         pt = rd / 'phase_timing.json'
         if pt.exists():
             try:
@@ -261,12 +316,17 @@ def _secondary_metrics(inst, arm, seed_dirs: dict, critic_csv: dict) -> dict:
 
 def process(namespace: str, baseline: str | None = None,
             out: str | None = None, cvar_alpha: float = 0.1,
-            policy: str = 'final'):
+            policy: str = 'final', baseline_from: str | None = None):
+    """baseline_from (exp4-collapse): a second namespace whose runs of the
+    `baseline` arm serve as the control for cells this namespace lacks (the
+    exp4_arteries T runs for exp4_collapse); their eval_source is tagged
+    '@<namespace>'."""
     global _POLICY
     if policy not in ('final', 'selected'):
         raise ValueError(f"policy must be 'final' or 'selected', got {policy!r}")
     _POLICY = policy
     _EVAL_SOURCE.clear()
+    _EVAL_PATH.clear()
     ns_dir = _ROOT / 'results' / namespace
     if not ns_dir.exists():
         raise SystemExit(f'{ns_dir} does not exist')
@@ -283,6 +343,23 @@ def process(namespace: str, baseline: str | None = None,
         instance, arm, seed = _parse_run(run_dir)
         cells.setdefault((instance, arm), {})[seed] = costs
         run_dirs.setdefault((instance, arm), {})[seed] = run_dir
+    if baseline_from and baseline:
+        b_dir = _ROOT / 'results' / baseline_from
+        if not b_dir.exists():
+            raise SystemExit(f'--baseline-from: {b_dir} does not exist')
+        n_imported = 0
+        for run_dir in sorted(d for d in b_dir.iterdir() if d.is_dir()):
+            instance, arm, seed = _parse_run(run_dir)
+            if arm != baseline or seed in cells.get((instance, arm), {}):
+                continue
+            costs = _episode_costs(run_dir)
+            if costs is None:
+                continue
+            _EVAL_SOURCE[run_dir.name] = f"{_EVAL_SOURCE.get(run_dir.name, '?')}@{baseline_from}"
+            cells.setdefault((instance, arm), {})[seed] = costs
+            run_dirs.setdefault((instance, arm), {})[seed] = run_dir
+            n_imported += 1
+        print(f'baseline {baseline!r}: {n_imported} run(s) imported from results/{baseline_from}')
     # namespace-level critic probe CSV (legacy runs without per-run JSON)
     critic_csv: dict[tuple[str, str, int], dict] = {}
     cp = ns_dir / 'critic_probe.csv'
@@ -362,10 +439,10 @@ def process(namespace: str, baseline: str | None = None,
         w.writerows(rows)
     print(f'wrote {out_p} ({len(rows)} cells)')
 
-    fmt2 = '{:14s} {:16s} {:>7s} {:>7s} {:>6s} {:>7s} {:>7s} {:>6s} {:>6s} {:>6s} {:>6s}'
+    fmt2 = '{:14s} {:16s} {:>7s} {:>7s} {:>6s} {:>7s} {:>7s} {:>6s} {:>6s} {:>6s} {:>6s} {:>7s}'
     print('\nsecondary metrics (seed means; blank = not logged for these runs):')
     print(fmt2.format('instance', 'arm', 'T ep/h', 'TS ep/h', 'HT tr', 'V bias%',
-                      'V mae%', 'V corr', 'pi H', 'ren/ep', 'closr'))
+                      'V mae%', 'V corr', 'pi H', 'ren/ep', 'closr', 'pairhit'))
 
     def _f(v, d=1):
         return '' if v in ('', None) else f'{v:.{d}f}'
@@ -376,7 +453,7 @@ def process(namespace: str, baseline: str | None = None,
                           _f(r.get('HT_trials'), 0), _f(r.get('critic_bias_pct')),
                           _f(r.get('critic_mae_pct')), _f(r.get('critic_corr'), 2),
                           _f(r.get('actor_entropy'), 2), _f(r.get('renov_per_ep')),
-                          _f(r.get('mean_closures'), 2)))
+                          _f(r.get('mean_closures'), 2), _f(r.get('pair_hits'), 2)))
 
     fmt = '{:16s} {:22s} {:>2s} {:>10s} {:>9s} {:>10s} {:>8s} {:>9s}  {:s}'
     print(fmt.format('instance', 'arm', 'ns', 'mean(M)', 'std(M)',
@@ -414,9 +491,24 @@ def _build_shell(run_dir: Path, null_tap: bool):
 
 
 def _eval_episode_frames(run_dir: Path):
-    """Parse eval_episodes.csv -> list of per-episode dicts of arrays."""
-    for cand in (run_dir / 'posthoc_eval' / 'eval_episodes.csv',
-                 run_dir / 'eval_episodes.csv'):
+    """Parse eval_episodes.csv -> list of per-episode dicts of arrays. Under
+    --policy selected the selected snapshot's trace is preferred (unless the
+    final agent won the selection), so the action statistics describe the
+    policy of record."""
+    cands = []
+    if _POLICY == 'selected':
+        sel_final = False
+        sj = run_dir / 'selected.json'
+        if sj.exists():
+            try:
+                sel_final = json.loads(sj.read_text()).get('tag') == 'final_val'
+            except Exception:
+                sel_final = False
+        if not sel_final:
+            cands.append(run_dir / 'posthoc_eval_selected' / 'eval_episodes.csv')
+    cands += [run_dir / 'posthoc_eval' / 'eval_episodes.csv',
+              run_dir / 'eval_episodes.csv']
+    for cand in cands:
         if cand.exists():
             break
     else:
@@ -538,6 +630,26 @@ def actor_entropy(agent, frames) -> float | None:
     import torch
     ents = []
     with torch.no_grad():
+        if hasattr(agent, 'log_probs_and_entropy') and 'a' in frames[0]:
+            # actor-agnostic (the AR actor has no prefix-free forward): the
+            # entropy of the sampling distribution along the recorded actions,
+            # per asset, in chunks of states
+            N = int(agent.n_assets)
+            X, A, M = [], [], []
+            for fr in frames:
+                for j in range(len(fr['t'])):
+                    st = State(d=fr['d'][j], h=fr['h'][j], ell=fr['ell'][j],
+                               r=fr['r'][j], n_fail=fr['n_fail'][j], t=int(fr['t'][j]))
+                    a = np.asarray(fr['a'][j]).astype(int)
+                    X.append(agent._state_to_tensor(st)); A.append(a)
+                    M.append(agent.mask_for_action(st, a))
+            for lo in range(0, len(X), 512):
+                xs = torch.cat(X[lo:lo + 512])
+                aa = torch.as_tensor(np.stack(A[lo:lo + 512]), dtype=torch.long)
+                mm = torch.as_tensor(np.stack(M[lo:lo + 512]))
+                _lp, ent = agent.log_probs_and_entropy(xs, aa, mm)
+                ents.extend((ent / N).tolist())
+            return float(np.mean(ents)) if ents else None
         for fr in frames:
             for j in range(len(fr['t'])):
                 st = State(d=fr['d'][j], h=fr['h'][j], ell=fr['ell'][j],
@@ -754,8 +866,13 @@ def main():
     ap.add_argument('--probe-critic', action='store_true',
                     help='critic calibration (expected vs realized future '
                          'cost) per PPO run (writes critic_probe.csv)')
+    ap.add_argument('--baseline-from', default=None,
+                    help='second namespace whose runs of the --baseline arm serve as '
+                         'the control for cells this namespace lacks (exp4-collapse: '
+                         '--baseline T --baseline-from exp4_arteries)')
     a = ap.parse_args()
-    process(a.namespace, baseline=a.baseline, out=a.out, cvar_alpha=a.cvar_alpha)
+    process(a.namespace, baseline=a.baseline, out=a.out, cvar_alpha=a.cvar_alpha,
+            policy=a.policy, baseline_from=a.baseline_from)
     if a.probe_surrogate:
         probe_surrogate(a.namespace, max_solves=a.probe_solves)
     if a.probe_critic:

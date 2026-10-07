@@ -170,6 +170,24 @@ class InfraEnv:
         # evaluation phases — report §4 rule 1). None ⇒ zero hot-path cost.
         self._travel_label_sink = None
         self._phase: Optional[str] = None    # phase tag of the current episode
+        # exp4-collapse (2026-10-07): zone-splitting asset pairs, computed
+        # lazily from the graph (env/zone_pairs.py); read by the PPO agent for
+        # the pair_hits diagnostic and the MASK arm. Never touches step()/reset().
+        self._zone_pairs: Optional[list] = None
+
+    @property
+    def zone_pairs(self) -> list:
+        """Sorted (i, j) asset pairs whose joint renovation splits the zone set."""
+        if self._zone_pairs is None:
+            from env.zone_pairs import zone_splitting_pairs
+            self._zone_pairs = zone_splitting_pairs(self.network)
+        return self._zone_pairs
+
+    @property
+    def pair_partner(self) -> np.ndarray:
+        """(N, N) bool partner matrix of zone_pairs."""
+        from env.zone_pairs import partner_matrix
+        return partner_matrix(self.zone_pairs, self.config.n_assets)
 
     # ------------------------------------------------------------------
     # Episode randomness keying

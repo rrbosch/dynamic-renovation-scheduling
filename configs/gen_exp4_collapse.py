@@ -1,0 +1,124 @@
+"""exp4-collapse: four PPO arms to isolate the N >= 40 collapse (2026-10-07).
+
+exp4-arteries first download (RL Paper/notes/exp4-arteries-wave1-2026-10-07.md):
+PPO reaches 1.35x the DP floor at N = 20 and collapses at N >= 40 (best 47 B at
+52 h, then 330 B; final agents 40-100x the floor, 97 % risk). Cause: pairs of
+candidate assets whose joint renovation splits the zone set (ana40 pair (26,33)
+= 82.7 B/epoch vs 0.02 B each alone; 1/3/4/13 such pairs at N = 20/40/80/150,
+env/zone_pairs.py). Random exploration hits a pair, every asset-action of the
+epoch gets the same huge negative advantage (factorised policy, joint return),
+the policy stops renovating, assets fail, the escalating risk takes over.
+
+Each arm = the exp4 `T` arm (configs/gen_exp4_arteries.py) + ONE change:
+  MASK    agent.extra.ppo_kwargs.pair_mask = true      (diagnostic: the pair rule
+          in the feasible set; closure = renovation; sequential masking so the
+          stored masks are exact)
+  AR      agent.extra.actor_arch = 'ar'                 (autoregressive per-asset
+          actor; order = pair involvement desc, then standalone closure cost)
+  POPART  agent.extra.ppo_kwargs.value_norm = 'popart'  (+ popart_beta)
+  SYMLOG  training.reward_transform = 'symlog'          (training reward
+          -symlog(cost / mean c_ren); evaluation in euros)
+on exp3_ana40, exp3_ana40_mk (the collapse) and exp3_ana20 (no-harm check),
+5 seeds, 110 h budget inside a 120 h walltime, validation-selected policy.
+Control = the exp4_arteries `T` runs (process_results --baseline-from).
+Every arm logs `pair_hits` (epochs per episode with a zone-splitting pair closed
+at once) in training_log.csv and eval_summary.csv.
+
+Run:      python configs/gen_exp4_collapse.py [--budget-hours 110]
+Dispatch: WALLTIME=120:00:00 bash hpc/submit.sh hpc/registries/exp4_collapse.json 0-59
+Process:  python experiments/process_results.py --namespace exp4_collapse --baseline T \
+              --baseline-from exp4_arteries --policy selected
+"""
+from __future__ import annotations
+
+import argparse
+import copy
+import json
+import sys
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+ROOT = HERE.parent
+sys.path.insert(0, str(HERE))
+from gen_exp3_configs import SEEDS, _short, _arm_T          # noqa: E402
+from gen_exp3b_configs import _check_v2                      # noqa: E402
+import gen_exp3b_configs as _g3b                             # noqa: E402
+from gen_exp4_arteries import _verify_instances              # noqa: E402
+
+NS = 'exp4_collapse'
+PREFIX = 'exp4c'
+INSTANCES_C = ('exp3_ana40', 'exp3_ana40_mk', 'exp3_ana20')
+POPART_BETA = 0.05        # per PPO update (one update per 16-episode batch)
+
+
+def _arm_MASK(inst, seed):
+    cfg = _arm_T(inst, seed)
+    cfg['agent']['extra'].setdefault('ppo_kwargs', {})['pair_mask'] = True
+    return cfg
+
+
+def _arm_AR(inst, seed):
+    cfg = _arm_T(inst, seed)
+    cfg['agent']['extra']['actor_arch'] = 'ar'
+    return cfg
+
+
+def _arm_POPART(inst, seed):
+    cfg = _arm_T(inst, seed)
+    kw = cfg['agent']['extra'].setdefault('ppo_kwargs', {})
+    kw['value_norm'] = 'popart'
+    kw['popart_beta'] = POPART_BETA
+    return cfg
+
+
+def _arm_SYMLOG(inst, seed):
+    cfg = _arm_T(inst, seed)
+    cfg['training']['reward_transform'] = 'symlog'      # scale = mean c_ren (configs.py)
+    return cfg
+
+
+ARMS = (('MASK', _arm_MASK), ('AR', _arm_AR), ('POPART', _arm_POPART), ('SYMLOG', _arm_SYMLOG))
+
+
+def build(budget_s: int) -> list[tuple[str, dict, str]]:
+    """(config file stem, config dict, block) for every run; protocol-v2 checked."""
+    _g3b.BUDGET_S = budget_s
+    out = []
+    for inst in INSTANCES_C:
+        for seed in SEEDS:
+            for arm, fn in ARMS:
+                cfg = copy.deepcopy(fn(inst, seed))
+                cfg['training']['time_budget'] = budget_s
+                cfg['training']['posthoc_select_on_validation'] = True
+                _check_v2(cfg, arm)
+                name = f'{PREFIX}_{_short(inst)}_{arm}_s{seed}'
+                cfg['run_name'] = f'{NS}/{_short(inst)}_{arm}_s{seed}'
+                out.append((name, cfg, arm))
+    return out
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    ap.add_argument('--budget-hours', type=float, default=110.0)
+    a = ap.parse_args()
+    _verify_instances()
+    budget_s = int(round(a.budget_hours * 3600))
+    runs = build(budget_s)
+    reg = []
+    for name, cfg, arm in runs:
+        p = ROOT / 'configs' / f'{name}.json'
+        p.write_text(json.dumps(cfg, indent=2) + '\n')
+        reg.append({'config': f'configs/{name}.json', 'run_name': None, 'seed': None, 'block': arm})
+    reg_p = ROOT / 'hpc' / 'registries' / 'exp4_collapse.json'
+    reg_p.write_text(json.dumps(reg, indent=1) + '\n')
+    n = len(reg)
+    print(f'wrote {n} configs ({len(ARMS)} arms x {len(INSTANCES_C)} instances x {len(SEEDS)} seeds), '
+          f'budget {a.budget_hours:.0f} h in a 120 h walltime; registry {reg_p.relative_to(ROOT)}')
+    print(f'SBU estimate: {n} x 120 h x 16 cores = {n * 120 * 16 / 1000:.0f} k')
+    print(f'dispatch:  WALLTIME=120:00:00 bash hpc/submit.sh hpc/registries/exp4_collapse.json 0-{n - 1}')
+    print('process:   python experiments/process_results.py --namespace exp4_collapse --baseline T '
+          '--baseline-from exp4_arteries --policy selected')
+
+
+if __name__ == '__main__':
+    main()

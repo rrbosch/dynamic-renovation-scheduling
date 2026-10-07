@@ -9,6 +9,7 @@ from agents.base import Agent
 from agents.fn.policy import PolicyNetwork
 from agents.fn.value_net import ValueNetwork
 from env.mdp import State
+from env.zone_pairs import pair_hit, partner_matrix
 
 if TYPE_CHECKING:
     from env.mdp import InfraEnv
@@ -47,6 +48,49 @@ class _RunningMeanStd:
         return float(np.sqrt(self.var)) + 1e-8
 
 
+class _PopArtStats:
+    """PopArt return statistics (Hessel et al. 2019; exp4-collapse POPART arm):
+    debiased EMAs of the first two moments of the batch returns, updated once
+    per rollout batch (beta is per update, not per gradient step). Same
+    attribute surface as _RunningMeanStd (mean / var / std / update); the
+    agent rescales the critic head whenever (mean, std) move so that the
+    critic's RAW-unit predictions are preserved across the update
+    (`PPOAgent._update_return_stats`). With a Welford tracker the head is not
+    rescaled and every statistics shift jumps the raw values the GAE uses."""
+
+    def __init__(self, beta: float = 0.05) -> None:
+        self.beta = float(beta)
+        self.m1: float = 0.0
+        self.m2: float = 1.0
+        self.n_updates: int = 0
+        self.mean: float = 0.0
+        self.var: float = 1.0
+
+    def update(self, x: np.ndarray) -> None:
+        x = np.asarray(x, dtype=np.float64)
+        if x.size == 0:
+            return
+        b = self.beta
+        self.m1 = (1.0 - b) * self.m1 + b * float(x.mean())
+        self.m2 = (1.0 - b) * self.m2 + b * float(np.mean(x * x))
+        self.n_updates += 1
+        corr = 1.0 - (1.0 - b) ** self.n_updates
+        m1 = self.m1 / corr
+        m2 = self.m2 / corr
+        self.mean = m1
+        self.var = max(m2 - m1 * m1, 1e-8)
+
+    @property
+    def std(self) -> float:
+        return float(np.sqrt(self.var)) + 1e-8
+
+
+def symlog(x: float) -> float:
+    """sign(x) * ln(1 + |x|) (exp4-collapse SYMLOG arm: the per-step training
+    reward becomes -symlog(cost / cost_scale); evaluation stays in euros)."""
+    return float(np.sign(x) * np.log1p(abs(x)))
+
+
 # ---------------------------------------------------------------------------
 # RolloutBuffer
 # ---------------------------------------------------------------------------
@@ -73,6 +117,9 @@ class RolloutBuffer:
         self.values: list[float] = []
         self._advantages: np.ndarray | None = None
         self._returns: np.ndarray | None = None
+        # exp4-collapse diagnostic: epochs in which a zone-splitting asset pair
+        # was closed at once (post-decision), summed over the buffer's episodes.
+        self.pair_hits: int = 0
 
     def append(
         self,
@@ -161,6 +208,7 @@ class RolloutBuffer:
             merged.rewards += b.rewards
             merged.old_log_probs += b.old_log_probs
             merged.values += b.values
+            merged.pair_hits += int(getattr(b, 'pair_hits', 0))
         merged._advantages = np.concatenate([b._advantages for b in buffers])
         merged._returns = np.concatenate([b._returns for b in buffers])
         return merged
@@ -196,9 +244,15 @@ class PPOAgent(Agent):
         mini_batch_size: int = 256,
         finite_horizon: bool = True,
         actor_arch: str = 'flat',
+        pair_mask: bool = False,
+        value_norm: str = 'welford',
+        popart_beta: float = 0.05,
+        ar_order: 'np.ndarray | list[int] | None' = None,
     ):
-        if actor_arch not in ('flat', 'per_asset'):
-            raise ValueError(f"actor_arch must be 'flat' or 'per_asset', got {actor_arch!r}")
+        if actor_arch not in ('flat', 'per_asset', 'ar'):
+            raise ValueError(f"actor_arch must be 'flat', 'per_asset' or 'ar', got {actor_arch!r}")
+        if value_norm not in ('welford', 'popart'):
+            raise ValueError(f"value_norm must be 'welford' or 'popart', got {value_norm!r}")
         if hidden_dims is None:
             hidden_dims = [256, 256]
         self._env = env
@@ -213,8 +267,35 @@ class PPOAgent(Agent):
         self.finite_horizon = finite_horizon
         self.input_dim = input_dim
 
+        # --- exp4-collapse (2026-10-07) ----------------------------------
+        # Zone-splitting asset pairs (env/zone_pairs.py): always known to the
+        # agent (pickled into the spawn workers with it) for the `pair_hits`
+        # diagnostic; `pair_mask=True` (MASK arm) additionally forbids closing
+        # both assets of a pair at once — see action_mask / _resolve_pairs.
+        # Closure = renovation (action 2 / h > 0).
+        self.zone_pairs = [tuple(int(k) for k in p) for p in env.zone_pairs]
+        self.pair_partner = partner_matrix(self.zone_pairs, n_assets)
+        self.pair_members = np.flatnonzero(self.pair_partner.any(axis=1))
+        self.pair_mask = bool(pair_mask)
+        # Training-reward transform (SYMLOG arm): set by set_reward_transform;
+        # 'none' keeps reward = -cost literally (bit-identical default path).
+        self.reward_transform = 'none'
+        self.reward_cost_scale: float | None = None
+
         self.actor_arch = actor_arch
-        if actor_arch == 'per_asset':
+        if actor_arch == 'ar':
+            # Autoregressive per-asset actor (AR arm): assets decided one by
+            # one in a fixed order; each decision sees the committed prefix.
+            from agents.fn.policy import ARPolicyNetwork
+            self.actor = ARPolicyNetwork(
+                input_dim=input_dim,
+                n_assets=n_assets,
+                n_actions=n_actions,
+                hidden_dims=hidden_dims,
+                lr=actor_lr,
+                order=ar_order,
+            )
+        elif actor_arch == 'per_asset':
             # Shared per-asset MLP (the _asset_features/NNPolicy architecture);
             # same forward/_model/_optimizer surface as PolicyNetwork.
             from agents.fn.policy import PerAssetPolicyNetwork
@@ -254,7 +335,9 @@ class PPOAgent(Agent):
         #       ell, r) with n_fail in [0, T]. We rescale the n_fail block by
         #       1/T so every input column is ~O(1) (t is already normalized in
         #       _state_to_tensor). Static, stateless, deterministic.
-        self._ret_rms = _RunningMeanStd()
+        self.value_norm = value_norm
+        self._ret_rms = (_PopArtStats(popart_beta) if value_norm == 'popart'
+                         else _RunningMeanStd())
         feat_scale = np.ones(input_dim, dtype=np.float32)
         T = max(int(self._env.config.T), 1)
         feat_scale[4 * n_assets:5 * n_assets] = 1.0 / T  # n_fail block
@@ -288,6 +371,123 @@ class PPOAgent(Agent):
             return float(self._value_raw(self._state_to_tensor(state)).item())
 
     # ------------------------------------------------------------------
+    # exp4-collapse helpers: pair mask, reward transform, actor-agnostic logits
+    # ------------------------------------------------------------------
+
+    def action_mask(self, state: State) -> np.ndarray:
+        """(N, 4) feasibility mask for `state`: the env's per-asset mask, plus
+        (pair_mask) renovation blocked for every asset whose zone-splitting
+        partner is already under renovation."""
+        mask = self._env.feasible_actions(state)
+        if self.pair_mask and self.pair_members.size:
+            blocked = self.pair_partner[:, state.h > 0].any(axis=1)
+            if blocked.any():
+                mask = mask.copy()
+                mask[blocked, self._env.ACTION_RENOVATE] = False
+        return mask
+
+    def _block_partners(self, mask: np.ndarray, i: int, undecided: np.ndarray) -> None:
+        """Asset i starts a renovation: forbid action 2 for its not-yet-decided partners."""
+        js = np.flatnonzero(self.pair_partner[i] & undecided)
+        if js.size:
+            mask[js, self._env.ACTION_RENOVATE] = False
+
+    def _resolve_pairs(self, logits: 'torch.Tensor', mask: np.ndarray, pick) -> tuple:
+        """Sequential pair resolution for the factorised actor (MASK arm).
+
+        All assets are picked jointly first (one draw per asset, as in the
+        default path); the pair members are then re-picked in index order,
+        each under the current row mask, and a member that picks 2 blocks
+        action 2 for its still-undecided partners. A row is only ever changed
+        BEFORE its asset is (re-)picked, so the returned mask is exactly the
+        mask every stored action was drawn under: `update_ppo` recomputes the
+        same log-probabilities from (states, actions, masks).
+        Returns (action (N,) long tensor, final mask (N, 4) bool ndarray)."""
+        import torch
+        mask = mask.copy()
+        logits = logits.clone()
+        logits[~torch.as_tensor(mask)] = -1e9
+        action = pick(logits)                                   # (N,)
+        undecided = np.zeros(self.n_assets, dtype=bool)
+        undecided[self.pair_members] = True
+        for i in self.pair_members:
+            undecided[i] = False
+            row = logits[i].clone()
+            row[~torch.as_tensor(mask[i])] = -1e9
+            a_i = int(pick(row.unsqueeze(0))[0])
+            action[i] = a_i
+            if a_i == self._env.ACTION_RENOVATE:
+                self._block_partners(mask, int(i), undecided)
+        return action, mask
+
+    def mask_for_action(self, state: State, action: np.ndarray) -> np.ndarray:
+        """The mask the sampler would have produced for this (state, action):
+        env mask (+ pair rule on the state), then, for pair members in index
+        order that renovate, action 2 blocked for later partners. Used where an
+        action comes from outside the sampler (Phase-0 BC, ExIt, probes)."""
+        mask = self.action_mask(state).copy()
+        if self.pair_mask and self.pair_members.size:
+            undecided = np.zeros(self.n_assets, dtype=bool)
+            undecided[self.pair_members] = True
+            for i in self.pair_members:
+                undecided[i] = False
+                if int(action[i]) == self._env.ACTION_RENOVATE:
+                    if not mask[i, self._env.ACTION_RENOVATE]:
+                        raise ValueError(f"action violates the pair mask at asset {i}")
+                    self._block_partners(mask, int(i), undecided)
+        return mask
+
+    def _logits_for(self, states: 'torch.Tensor', actions: 'torch.Tensor') -> 'torch.Tensor':
+        """(B, N, 4) logits that scored `actions` in `states`: the factorised
+        actors ignore `actions`; the AR actor is teacher-forced on them."""
+        if self.actor_arch == 'ar':
+            return self.actor.teacher_forced(states, actions)
+        return self.actor.forward(states)
+
+    def log_probs_and_entropy(self, states: 'torch.Tensor', actions: 'torch.Tensor',
+                              masks: 'torch.Tensor') -> tuple:
+        """Per-sample joint log-probability (B,) and entropy (B,) of `actions`
+        under the current policy, masks applied as at sampling time."""
+        from torch.distributions import Categorical
+        logits = self._logits_for(states, actions).masked_fill(~masks, -1e9)
+        dist = Categorical(logits=logits)
+        return dist.log_prob(actions).sum(dim=-1), dist.entropy().sum(dim=-1)
+
+    def set_reward_transform(self, kind: str = 'none', cost_scale: float | None = None) -> None:
+        if kind not in ('none', 'symlog'):
+            raise ValueError(f"reward_transform must be 'none' or 'symlog', got {kind!r}")
+        if kind == 'symlog' and not (cost_scale and cost_scale > 0):
+            raise ValueError("symlog reward transform needs a positive cost_scale")
+        self.reward_transform = kind
+        self.reward_cost_scale = float(cost_scale) if cost_scale else None
+
+    def shape_reward(self, cost: float) -> float:
+        """Training reward for a step cost: -cost (default, literal), or
+        -symlog(cost / cost_scale) in the SYMLOG arm."""
+        if self.reward_transform == 'symlog':
+            return -symlog(cost / self.reward_cost_scale)
+        return -cost
+
+    def _update_return_stats(self, returns: np.ndarray) -> None:
+        """Update the return statistics once per rollout. PopArt: rescale the
+        critic head so raw-unit predictions are unchanged by the shift
+        (W <- W*s0/s1, b <- (s0*b + m0 - m1)/s1). The head is fetched here, not
+        cached, because curriculum_reset_critic rebuilds critic._model."""
+        if returns is None:
+            return
+        if self.value_norm != 'popart':
+            self._ret_rms.update(returns)
+            return
+        import torch
+        m0, s0 = self._ret_rms.mean, self._ret_rms.std
+        self._ret_rms.update(returns)
+        m1, s1 = self._ret_rms.mean, self._ret_rms.std
+        head = self.critic._model[-1]
+        with torch.no_grad():
+            head.weight.mul_(s0 / s1)
+            head.bias.copy_((s0 * head.bias + (m0 - m1)) / s1)
+
+    # ------------------------------------------------------------------
     # Action selection
     # ------------------------------------------------------------------
 
@@ -296,7 +496,16 @@ class PPOAgent(Agent):
         import torch
         with torch.no_grad():
             x = self._state_to_tensor(state)
+            if self.actor_arch == 'ar':
+                action, _lp, _m = self.actor.decode(
+                    x, self.action_mask(state), lambda d: d.probs.argmax(dim=-1),
+                    partner=self.pair_partner if self.pair_mask else None)
+                return action.numpy()
             logits = self.actor.forward(x)[0]          # (N, 4)
+            if self.pair_mask and self.pair_members.size:
+                action, _m = self._resolve_pairs(logits, self.action_mask(state),
+                                                 lambda lg: lg.argmax(dim=-1))
+                return action.numpy()
             mask = self._env.feasible_actions(state)    # (N, 4) bool
             logits[~mask] = -1e9
             action = logits.argmax(dim=-1)
@@ -304,20 +513,35 @@ class PPOAgent(Agent):
 
     def act_with_info(
         self, state: State
-    ) -> tuple[np.ndarray, float, float]:
-        """Stochastic action + log-prob sum + value estimate for rollout collection."""
+    ) -> tuple[np.ndarray, float, float, np.ndarray]:
+        """Stochastic action + log-prob sum + value estimate + the (N, 4) mask
+        the action was drawn under, for rollout collection. The default path
+        (factorised actor, no pair mask) draws exactly as before."""
         import torch
         from torch.distributions import Categorical
         with torch.no_grad():
             x = self._state_to_tensor(state)
+            if self.actor_arch == 'ar':
+                value = self._value_raw(x).item()
+                action, log_prob, mask = self.actor.decode(
+                    x, self.action_mask(state), lambda d: d.sample(),
+                    partner=self.pair_partner if self.pair_mask else None)
+                return action.numpy(), float(log_prob), value, mask
             logits = self.actor.forward(x)[0]           # (N, 4)
             value = self._value_raw(x).item()           # scalar, raw euro units
+            if self.pair_mask and self.pair_members.size:
+                action, mask = self._resolve_pairs(
+                    logits, self.action_mask(state),
+                    lambda lg: Categorical(logits=lg).sample())
+                lp, _ent = self.log_probs_and_entropy(
+                    x, action.unsqueeze(0), torch.as_tensor(mask).unsqueeze(0))
+                return action.numpy(), float(lp[0]), value, mask
             mask = self._env.feasible_actions(state)    # (N, 4) bool
             logits[~mask] = -1e9
             dist = Categorical(logits=logits)           # N independent
             action = dist.sample()                      # (N,)
             log_prob = dist.log_prob(action).sum()      # scalar
-        return action.numpy(), log_prob.item(), value
+        return action.numpy(), log_prob.item(), value, mask
 
     # ------------------------------------------------------------------
     # PPO update
@@ -339,8 +563,7 @@ class PPOAgent(Agent):
         # predict STANDARDIZED returns (O(1) targets). Stats are frozen for the
         # duration of this update so the critic head and the (already-collected)
         # raw value estimates remain mutually consistent.
-        if rollout._returns is not None:
-            self._ret_rms.update(rollout._returns)
+        self._update_return_stats(rollout._returns)
         ret_mean, ret_std = self._ret_rms.mean, self._ret_rms.std
 
         # Critic fit diagnostic: explained variance of the collection-time value
@@ -353,7 +576,7 @@ class PPOAgent(Agent):
 
         for _ in range(self.ppo_epochs):
             for batch in rollout.mini_batches(self.mini_batch_size):
-                logits = self.actor.forward(batch.states)   # (B, N, 4)
+                logits = self._logits_for(batch.states, batch.actions)   # (B, N, 4)
                 logits = logits.masked_fill(~batch.masks, -1e9)
 
                 dist = Categorical(logits=logits)
@@ -416,8 +639,7 @@ class PPOAgent(Agent):
         n_updates = 0
 
         # Critic target normalization: identical to update_ppo (frozen for this update).
-        if rollout._returns is not None:
-            self._ret_rms.update(rollout._returns)
+        self._update_return_stats(rollout._returns)
         ret_mean, ret_std = self._ret_rms.mean, self._ret_rms.std
 
         # Critic fit diagnostic: explained variance of the collection-time value
@@ -430,7 +652,7 @@ class PPOAgent(Agent):
 
         for _ in range(self.ppo_epochs):
             for batch in rollout.mini_batches(self.mini_batch_size):
-                logits = self.actor.forward(batch.states)   # (B, N, 4)
+                logits = self._logits_for(batch.states, batch.actions)   # (B, N, 4)
                 logits = logits.masked_fill(~batch.masks, -1e9)
 
                 # Actor BC: -log pi(a_heuristic | s), summed over assets, averaged over batch.
@@ -476,18 +698,19 @@ class PPOAgent(Agent):
         Compute log_prob and value for an externally supplied action.
         Used in Phase 0 to train on heuristic trajectories.
 
-        mask: (N, 4) bool from env.feasible_actions(state)
+        mask: (N, 4) bool — agent.mask_for_action(state, action) (equals
+              env.feasible_actions(state) unless the pair mask is on)
         Returns (log_prob, value) — scalars.
         """
         import torch
         from torch.distributions import Categorical
         with torch.no_grad():
             x = self._state_to_tensor(state)             # (1, input_dim)
-            logits = self.actor.forward(x)[0]            # (N, 4)
+            action_t = torch.tensor(action, dtype=torch.long)
+            logits = self._logits_for(x, action_t.unsqueeze(0))[0]   # (N, 4)
             logits_masked = logits.clone()
             logits_masked[~torch.tensor(mask)] = -1e9
             dist = Categorical(logits=logits_masked)
-            action_t = torch.tensor(action, dtype=torch.long)
             log_prob = dist.log_prob(action_t).sum().item()
             value = self._value_raw(x).item()
         return log_prob, value
@@ -517,7 +740,8 @@ class PPOAgent(Agent):
 
         X = torch.cat([self._state_to_tensor(s) for s in states])       # (n, F)
         A = torch.tensor(np.asarray(actions, dtype=np.int64))           # (n, N)
-        M = torch.tensor(np.stack([self._env.feasible_actions(s) for s in states]))
+        M = torch.tensor(np.stack([self.mask_for_action(s, a)
+                                   for s, a in zip(states, np.asarray(actions))]))
 
         n = len(states)
         total_bc = total_ent = 0.0
@@ -528,7 +752,7 @@ class PPOAgent(Agent):
             perm = torch.randperm(n, generator=g)
             for lo in range(0, n, batch_size):
                 idx = perm[lo:lo + batch_size]
-                logits = self.actor.forward(X[idx]).masked_fill(~M[idx], -1e9)
+                logits = self._logits_for(X[idx], A[idx]).masked_fill(~M[idx], -1e9)
                 log_probs = F.log_softmax(logits, dim=-1)
                 chosen = log_probs.gather(-1, A[idx].unsqueeze(-1)).squeeze(-1)
                 l_bc = -chosen.sum(dim=-1).mean()
@@ -543,7 +767,7 @@ class PPOAgent(Agent):
                 n_upd += 1
         self.actor._model.eval()
         with torch.no_grad():
-            logits = self.actor.forward(X).masked_fill(~M, -1e9)
+            logits = self._logits_for(X, A).masked_fill(~M, -1e9)
             match = (logits.argmax(dim=-1) == A).float()
         return {'bc_loss': total_bc / max(n_upd, 1),
                 'bc_entropy': total_ent / max(n_upd, 1),
@@ -557,9 +781,18 @@ class PPOAgent(Agent):
         torch.save(self.critic._model.state_dict(), os.path.join(path, 'ppo_critic.pt'))
         # Return-normalization stats: needed to interpret the critic's
         # standardized output in raw units (e.g. for analysis / warm restart).
-        torch.save({'ret_mean': self._ret_rms.mean, 'ret_var': self._ret_rms.var,
-                    'ret_count': self._ret_rms.count},
-                   os.path.join(path, 'ppo_norm.pt'))
+        norm = {'ret_mean': self._ret_rms.mean, 'ret_var': self._ret_rms.var,
+                'ret_count': getattr(self._ret_rms, 'count', 0.0),
+                'norm_kind': self.value_norm}
+        if self.value_norm == 'popart':
+            norm.update({'beta': self._ret_rms.beta, 'n_updates': self._ret_rms.n_updates,
+                         'm1': self._ret_rms.m1, 'm2': self._ret_rms.m2})
+        if self.actor_arch == 'ar':
+            # The decision order is part of the policy (posthoc shells rebuild
+            # the agent with a null TAP and would tie-break the order differently).
+            norm['actor_arch'] = 'ar'
+            norm['ar_order'] = [int(k) for k in self.actor.order]
+        torch.save(norm, os.path.join(path, 'ppo_norm.pt'))
 
     def load(self, path: str) -> None:
         """Restore actor/critic weights + return-normalization stats from save().
@@ -577,4 +810,17 @@ class PPOAgent(Agent):
             d = torch.load(norm_p, weights_only=False)
             self._ret_rms.mean = d['ret_mean']
             self._ret_rms.var = d['ret_var']
-            self._ret_rms.count = d['ret_count']
+            if self.value_norm == 'popart':
+                if d.get('norm_kind') == 'popart':
+                    self._ret_rms.beta = float(d.get('beta', self._ret_rms.beta))
+                    self._ret_rms.n_updates = int(d.get('n_updates', 0))
+                    self._ret_rms.m1 = float(d.get('m1', d['ret_mean']))
+                    self._ret_rms.m2 = float(d.get('m2', d['ret_var'] + d['ret_mean'] ** 2))
+                else:                           # Welford file into a PopArt agent
+                    self._ret_rms.n_updates = 1
+                    self._ret_rms.m1 = float(d['ret_mean']) * self._ret_rms.beta
+                    self._ret_rms.m2 = float(d['ret_var'] + d['ret_mean'] ** 2) * self._ret_rms.beta
+            else:
+                self._ret_rms.count = float(d.get('ret_count', 1e-4)) or 1e-4
+            if self.actor_arch == 'ar' and d.get('ar_order') is not None:
+                self.actor.set_order(np.asarray(d['ar_order'], dtype=int))
