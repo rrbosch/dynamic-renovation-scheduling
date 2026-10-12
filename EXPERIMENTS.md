@@ -1110,6 +1110,14 @@ Default arms are bit-identical to b1b4dc1 (checked on a seeded sf20 episode + up
 Tests: `tests/test_exp4_collapse.py`. Dispatch: `WALLTIME=120:00:00 bash hpc/submit.sh
 hpc/registries/exp4_collapse.json 0-59` after extracting `exp4-collapse_sync.tar.gz`.
 
+**Instance acceptance audit (2026-10-12).** `experiments/instance_audit.py` turns every problem that
+cost a batch into a check with a threshold: C1 zone cuts (single and pair), C2 parameters /
+concurrency / risk-rule presence, C3 hub criterion and first-order travel share, C4 risk rule
+reproduced and abandonment never pays, C5 reactive-policy cost ordering, risk share, travel
+spikes, do-nothing penalty and tail risk, C6 clairvoyant-vs-reactive gap, C7 TAP time.
+`gen_exp3_instances.py` refuses instances failing C1/C2; run `--all-exp3 --episodes 2
+--clairvoyant` on every new family before dispatch (rules: `.claude/rules/experiments-and-instances.md`).
+
 **Exit:** every cell of the 8-instance × ladder table has 5-seed mean ± CI from the
 standardized processor; PPO-narrative §5 built from it.
 

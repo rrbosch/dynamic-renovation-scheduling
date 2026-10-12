@@ -370,7 +370,14 @@ def main():
         raise SystemExit(f"only {len(comps_sorted)} candidates < N={max(SIZES)}")
     _build_instance.selection_info = info
 
+    import argparse
+    ap = argparse.ArgumentParser(description='Exp-3 Anaheim instance family')
+    ap.add_argument('--allow-structural-fail', action='store_true',
+                    help='write instances even when the structural audit (zone cuts, parameters) fails')
+    args = ap.parse_args()
+
     out_dir = ROOT / 'instances'
+    failed = []
     for n in SIZES:
         for markov in (False, True):
             rng = np.random.default_rng(SEED + n)   # twins share the rng seed
@@ -380,10 +387,22 @@ def main():
             tag = 'markov/escalating' if markov else 'gamma_wiener'
             print(f"wrote {name}  ({tag}, e_fail={PER_N[n]['e_fail']}y, "
                   f"{inst['comments']['n_merged_assets']} merged assets)")
+            # 2026-10-12: structural acceptance audit (experiments/instance_audit.py C1/C2):
+            # no asset and no PAIR of assets may split the zones (the exp4 collapse),
+            # every asset fails within the horizon, renovations finish, sane concurrency.
+            from experiments.instance_audit import structural_audit
+            rep = structural_audit(out_dir / name, inst=inst)
+            rep.print()
+            if rep.worst == 'FAIL':
+                failed.append(name)
     # decision #15 (2026-09-29): the per-asset closure-anchored risk base needs
     # 2N exact TAP solves per instance and is written afterwards:
     print('now run:  python experiments/apply_risk_rule.py --all-exp3   '
-          '(per-asset risk_base_per_asset, decision #15)')
+          '(per-asset risk_base_per_asset, decision #15), then '
+          'python experiments/instance_audit.py --all-exp3 --episodes 2 --clairvoyant')
+    if failed and not args.allow_structural_fail:
+        raise SystemExit(f"structural audit FAILED for {failed}: fix the candidate set "
+                         f"(or pass --allow-structural-fail to keep these files)")
 
 
 if __name__ == '__main__':

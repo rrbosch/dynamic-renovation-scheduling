@@ -53,3 +53,30 @@ converts it to epochs and adds it past the planning horizon `T = round(years / d
 ## `experiments/configs.py`
 
 `input_dim = 5 * env.config.n_assets` (line ~213) — correct, 5N not 4N.
+
+## Instance acceptance audit (2026-10-12)
+
+Every new instance (or instance family) passes `experiments/instance_audit.py` before a batch is
+dispatched on it; the checks are the problems that cost batches in exp3/exp3b/exp4, each with a
+threshold that traces to a decision or a measured failure:
+
+- **C1 connectivity** (graph only, seconds): no single asset and no *pair* of assets splits the
+  zone set when closed (strong connectivity with the assets' directed edges removed;
+  `env/zone_pairs.py`). The exp4 collapse: ana40 pair (26,33) = 82.7 B/epoch vs 0.02 B alone.
+  `configs/gen_exp3_instances.py` refuses to write an instance that fails C1/C2
+  (`--allow-structural-fail` overrides); `gen_exp4_*` print the status.
+- **C2 parameters**: every asset fails within the horizon, renovations finish well inside it,
+  expected concurrent renovations sane (decision #8), risk rule keys present, tcf, lengths/costs.
+- **C3 single closures** (2N TAP solves): closure travel over one renovation / c_ren ≤ 5 per
+  asset (the decision-#16 hub criterion), first-order travel share in [0.35, 0.75].
+- **C4 risk rule**: `risk_base_per_asset` reproduces `closure_anchored_risk_base` on the current
+  network (stale rule → FAIL) and holding an asset failed K years costs ≥ one renovation.
+- **C5 reference policies** (CRN episodes, training TAP gap): reactive renovate-at-0.8 has
+  travel ≥ maintenance ≥ risk, risk share ≤ 0.25 (FAIL > 0.5), no epoch whose travel exceeds
+  20× the closed assets' single costs (the pair-blow-up signature), do-nothing ≥ 2× reactive
+  (abandonment punished), risk in the evaluation tail ≤ 30 %.
+- **C6 non-trivial strategy** (`--clairvoyant`): DP/BCD clairvoyant beats reactive by ≥ 15 %
+  (FAIL < 5 %: nothing to learn). **C7** TAP seconds per step (budget planning).
+
+Run `python experiments/instance_audit.py --all-exp3 --episodes 2 --clairvoyant` (report JSON in
+`results/_instance_audit/`; exit 1 on any FAIL). Tests: `tests/test_instance_audit.py`.

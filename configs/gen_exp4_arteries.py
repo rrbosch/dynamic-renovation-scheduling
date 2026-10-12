@@ -59,6 +59,21 @@ def _verify_instances():
             raise SystemExit(f'{p.name}: not a decision-#16 instance (candidate_set={cs}, '
                              f'tcf={d.get("traffic_cost_factor")}) — regenerate with '
                              f'configs/gen_exp3_instances.py')
+    # 2026-10-12: structural acceptance audit (zone-splitting pairs etc.). Reported,
+    # not blocking: exp4-arteries / exp4-collapse run on the flawed instances on purpose.
+    try:
+        sys.path.insert(0, str(ROOT))
+        from experiments.instance_audit import structural_audit
+        bad = []
+        for inst in INSTANCES:
+            rep = structural_audit(ROOT / 'instances' / f'instance_{inst}.json')
+            if rep.worst == 'FAIL':
+                bad.append(f"{inst}: " + '; '.join(f"{c['check']}={c['value']}" for c in rep.checks
+                                                   if c['status'] == 'FAIL'))
+        if bad:
+            print('WARNING structural audit FAIL (experiments/instance_audit.py):\n  ' + '\n  '.join(bad))
+    except Exception as e:               # the audit must not block a dispatch script
+        print(f'[instance-audit] skipped: {e}')
 
 
 def main():
