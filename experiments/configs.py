@@ -574,6 +574,12 @@ def build_experiment(config: ExperimentConfig):
             reward_transform=str(tc_dict.get('reward_transform', 'none')),
             reward_cost_scale=(float(tc_dict['reward_cost_scale'])
                                if tc_dict.get('reward_cost_scale') is not None else None),
+            goexplore=bool(tc_dict.get('goexplore', False)),
+            goexplore_restart_prob=float(tc_dict.get('goexplore_restart_prob', 0.2)),
+            goexplore_capacity=int(tc_dict.get('goexplore_capacity', 512)),
+            goexplore_store_scale=float(tc_dict.get('goexplore_store_scale', 1.0)),
+            goexplore_alpha=float(tc_dict.get('goexplore_alpha', 1.0)),
+            goexplore_staleness=float(tc_dict.get('goexplore_staleness', 0.1)),
             # Surrogate curriculum (report §3.3): Phase 0 collects on the REAL
             # env by default so its exact solves seed the label store.
             # 2026-09-07: F1 retired — PT collects on the exact env by default

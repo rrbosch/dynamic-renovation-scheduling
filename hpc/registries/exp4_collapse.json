@@ -24,6 +24,12 @@
   "block": "SYMLOG"
  },
  {
+  "config": "configs/exp4c_ana40_GOEX_s42.json",
+  "run_name": null,
+  "seed": null,
+  "block": "GOEX"
+ },
+ {
   "config": "configs/exp4c_ana40_MASK_s43.json",
   "run_name": null,
   "seed": null,
@@ -46,6 +52,12 @@
   "run_name": null,
   "seed": null,
   "block": "SYMLOG"
+ },
+ {
+  "config": "configs/exp4c_ana40_GOEX_s43.json",
+  "run_name": null,
+  "seed": null,
+  "block": "GOEX"
  },
  {
   "config": "configs/exp4c_ana40_MASK_s44.json",
@@ -72,6 +84,12 @@
   "block": "SYMLOG"
  },
  {
+  "config": "configs/exp4c_ana40_GOEX_s44.json",
+  "run_name": null,
+  "seed": null,
+  "block": "GOEX"
+ },
+ {
   "config": "configs/exp4c_ana40_MASK_s45.json",
   "run_name": null,
   "seed": null,
@@ -94,6 +112,12 @@
   "run_name": null,
   "seed": null,
   "block": "SYMLOG"
+ },
+ {
+  "config": "configs/exp4c_ana40_GOEX_s45.json",
+  "run_name": null,
+  "seed": null,
+  "block": "GOEX"
  },
  {
   "config": "configs/exp4c_ana40_MASK_s46.json",
@@ -120,6 +144,12 @@
   "block": "SYMLOG"
  },
  {
+  "config": "configs/exp4c_ana40_GOEX_s46.json",
+  "run_name": null,
+  "seed": null,
+  "block": "GOEX"
+ },
+ {
   "config": "configs/exp4c_ana40_mk_MASK_s42.json",
   "run_name": null,
   "seed": null,
@@ -142,6 +172,12 @@
   "run_name": null,
   "seed": null,
   "block": "SYMLOG"
+ },
+ {
+  "config": "configs/exp4c_ana40_mk_GOEX_s42.json",
+  "run_name": null,
+  "seed": null,
+  "block": "GOEX"
  },
  {
   "config": "configs/exp4c_ana40_mk_MASK_s43.json",
@@ -168,6 +204,12 @@
   "block": "SYMLOG"
  },
  {
+  "config": "configs/exp4c_ana40_mk_GOEX_s43.json",
+  "run_name": null,
+  "seed": null,
+  "block": "GOEX"
+ },
+ {
   "config": "configs/exp4c_ana40_mk_MASK_s44.json",
   "run_name": null,
   "seed": null,
@@ -190,6 +232,12 @@
   "run_name": null,
   "seed": null,
   "block": "SYMLOG"
+ },
+ {
+  "config": "configs/exp4c_ana40_mk_GOEX_s44.json",
+  "run_name": null,
+  "seed": null,
+  "block": "GOEX"
  },
  {
   "config": "configs/exp4c_ana40_mk_MASK_s45.json",
@@ -216,6 +264,12 @@
   "block": "SYMLOG"
  },
  {
+  "config": "configs/exp4c_ana40_mk_GOEX_s45.json",
+  "run_name": null,
+  "seed": null,
+  "block": "GOEX"
+ },
+ {
   "config": "configs/exp4c_ana40_mk_MASK_s46.json",
   "run_name": null,
   "seed": null,
@@ -238,6 +292,12 @@
   "run_name": null,
   "seed": null,
   "block": "SYMLOG"
+ },
+ {
+  "config": "configs/exp4c_ana40_mk_GOEX_s46.json",
+  "run_name": null,
+  "seed": null,
+  "block": "GOEX"
  },
  {
   "config": "configs/exp4c_ana20_MASK_s42.json",
@@ -264,6 +324,12 @@
   "block": "SYMLOG"
  },
  {
+  "config": "configs/exp4c_ana20_GOEX_s42.json",
+  "run_name": null,
+  "seed": null,
+  "block": "GOEX"
+ },
+ {
   "config": "configs/exp4c_ana20_MASK_s43.json",
   "run_name": null,
   "seed": null,
@@ -286,6 +352,12 @@
   "run_name": null,
   "seed": null,
   "block": "SYMLOG"
+ },
+ {
+  "config": "configs/exp4c_ana20_GOEX_s43.json",
+  "run_name": null,
+  "seed": null,
+  "block": "GOEX"
  },
  {
   "config": "configs/exp4c_ana20_MASK_s44.json",
@@ -312,6 +384,12 @@
   "block": "SYMLOG"
  },
  {
+  "config": "configs/exp4c_ana20_GOEX_s44.json",
+  "run_name": null,
+  "seed": null,
+  "block": "GOEX"
+ },
+ {
   "config": "configs/exp4c_ana20_MASK_s45.json",
   "run_name": null,
   "seed": null,
@@ -336,6 +414,12 @@
   "block": "SYMLOG"
  },
  {
+  "config": "configs/exp4c_ana20_GOEX_s45.json",
+  "run_name": null,
+  "seed": null,
+  "block": "GOEX"
+ },
+ {
   "config": "configs/exp4c_ana20_MASK_s46.json",
   "run_name": null,
   "seed": null,
@@ -358,5 +442,11 @@
   "run_name": null,
   "seed": null,
   "block": "SYMLOG"
+ },
+ {
+  "config": "configs/exp4c_ana20_GOEX_s46.json",
+  "run_name": null,
+  "seed": null,
+  "block": "GOEX"
  }
 ]

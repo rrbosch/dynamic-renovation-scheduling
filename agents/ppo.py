@@ -120,6 +120,11 @@ class RolloutBuffer:
         # exp4-collapse diagnostic: epochs in which a zone-splitting asset pair
         # was closed at once (post-decision), summed over the buffer's episodes.
         self.pair_hits: int = 0
+        # Go-Explore (training/goexplore.py): pre-decision State copies, kept
+        # only when the trainer asks for them (archive candidates), and the
+        # archive entry this episode restarted from (None = started at t = 0).
+        self.state_objs: list = []
+        self.restart_entry: int | None = None
 
     def append(
         self,
@@ -209,6 +214,7 @@ class RolloutBuffer:
             merged.old_log_probs += b.old_log_probs
             merged.values += b.values
             merged.pair_hits += int(getattr(b, 'pair_hits', 0))
+            merged.state_objs += list(getattr(b, 'state_objs', []))
         merged._advantages = np.concatenate([b._advantages for b in buffers])
         merged._returns = np.concatenate([b._returns for b in buffers])
         return merged
@@ -512,11 +518,13 @@ class PPOAgent(Agent):
         return action.numpy()
 
     def act_with_info(
-        self, state: State
+        self, state: State, mask: np.ndarray | None = None,
     ) -> tuple[np.ndarray, float, float, np.ndarray]:
         """Stochastic action + log-prob sum + value estimate + the (N, 4) mask
         the action was drawn under, for rollout collection. The default path
-        (factorised actor, no pair mask) draws exactly as before."""
+        (factorised actor, no pair mask, no mask given) draws exactly as before.
+        `mask` (Go-Explore restarts, training/goexplore.py): draw under this
+        caller-supplied feasibility mask instead of the agent's own."""
         import torch
         from torch.distributions import Categorical
         with torch.no_grad():
@@ -524,11 +532,18 @@ class PPOAgent(Agent):
             if self.actor_arch == 'ar':
                 value = self._value_raw(x).item()
                 action, log_prob, mask = self.actor.decode(
-                    x, self.action_mask(state), lambda d: d.sample(),
+                    x, self.action_mask(state) if mask is None else np.asarray(mask, bool),
+                    lambda d: d.sample(),
                     partner=self.pair_partner if self.pair_mask else None)
                 return action.numpy(), float(log_prob), value, mask
             logits = self.actor.forward(x)[0]           # (N, 4)
             value = self._value_raw(x).item()           # scalar, raw euro units
+            if mask is not None:
+                mask = np.asarray(mask, dtype=bool).copy()
+                logits[~torch.as_tensor(mask)] = -1e9
+                dist = Categorical(logits=logits)
+                action = dist.sample()
+                return action.numpy(), dist.log_prob(action).sum().item(), value, mask
             if self.pair_mask and self.pair_members.size:
                 action, mask = self._resolve_pairs(
                     logits, self.action_mask(state),

@@ -24,18 +24,42 @@ if TYPE_CHECKING:
 # ---------------------------------------------------------------------------
 
 def _collect_ppo_rollout(agent: PPOAgent, env: InfraEnv, phase: str,
-                         episode_idx: int, base_seed: int | None) -> RolloutBuffer:
-    """One on-policy episode -> RolloutBuffer with GAE computed."""
+                         episode_idx: int, base_seed: int | None,
+                         restart=None, keep_states: bool = False) -> RolloutBuffer:
+    """One on-policy episode -> RolloutBuffer with GAE computed.
+
+    restart = (State, t, archived_action, entry_id) (Go-Explore, training/goexplore.py):
+    the episode starts from that archived state instead of reset(), its noise keyed
+    on (phase, episode_idx, base_seed) as usual, and its FIRST action is drawn under
+    the "do something else" rule. keep_states: store pre-decision State copies in
+    the buffer (archive candidates). Both default off: the ordinary path is unchanged."""
     env.begin_episode(phase, episode_idx, base_seed)
-    state = env.reset()
     buf = RolloutBuffer()
     done = False
+    first_action = None
+    if restart is None:
+        state = env.reset()
+    else:
+        from training.goexplore import restart_first_action
+        s0, t0, archived_action, entry_id = restart
+        state = s0.copy(); state.t = int(t0)
+        env.set_state(state, int(t0))
+        env._episode_ready = False
+        buf.restart_entry = entry_id
+        rng = np.random.default_rng([int(base_seed or 0), int(episode_idx), 0x60E7])
+        first_action = restart_first_action(agent, state, archived_action, rng)
 
     while not done:
         # The agent returns the (N, 4) mask the action was drawn under (equals
         # env.feasible_actions(state) unless the pair mask is on) — stored, never
         # recomputed, so update_ppo scores exactly the sampling distribution.
-        action, log_prob, value, mask = agent.act_with_info(state)
+        if first_action is not None:
+            action, log_prob, value, mask = first_action
+            first_action = None
+        else:
+            action, log_prob, value, mask = agent.act_with_info(state)
+        if keep_states:
+            buf.state_objs.append(state.copy())
         buf.pair_hits += int(pair_hit((state.h > 0) | (action == 2), agent.pair_partner))
         next_state, cost, done = env.step(state, action)
         buf.append(
@@ -76,6 +100,8 @@ def _run_ppo_episode(args):
     (agent, env_config, network, tap_backend, curriculum, additive_lut,
      travel_surrogate, phase, episode_idx, base_seed) = args[:10]
     train_rel_gap = args[10] if len(args) > 10 else None   # W8: relaxed training TAP
+    restart = args[11] if len(args) > 11 else None          # Go-Explore restart tuple
+    keep_states = bool(args[12]) if len(args) > 12 else False
     from env.mdp import InfraEnv
     if curriculum:
         from env.tap import NullTAP
@@ -97,7 +123,8 @@ def _run_ppo_episode(args):
             from env.travel_model import ExactTravel, make_label_sink
             travel_surrogate.attach_exact(ExactTravel.from_env(env))
             env.set_travel_label_sink(make_label_sink(travel_surrogate))
-    buf = _collect_ppo_rollout(agent, env, phase, episode_idx, base_seed)
+    buf = _collect_ppo_rollout(agent, env, phase, episode_idx, base_seed,
+                               restart=restart, keep_states=keep_states)
     delta = (travel_surrogate.collect_worker_delta()
              if travel_surrogate is not None else None)
     return buf, delta
@@ -233,6 +260,22 @@ class PPOConfig:
     # targets and the det-blend EMAs) are transformed. 'none' = unchanged.
     reward_transform: str = 'none'
     reward_cost_scale: float | None = None
+    # 2026-10-13 (exp4-collapse GOEX arm, training/goexplore.py): surprise-
+    # prioritised Go-Explore restarts in Phase 2. Every training transition is
+    # scored log(1 + |TD error| / return std) and archived with probability
+    # min(1, score / goexplore_store_scale); each collected episode restarts from
+    # an archived state with probability goexplore_restart_prob (rank-based
+    # priority blended with a goexplore_staleness share of age), its first
+    # action constrained to "not more and at least one fewer renovation started"
+    # (one forced when the archived action started none); the entry is re-scored
+    # from the new first transition. Logged: gox_restarts, gox_archive,
+    # gox_prio_mean, gox_age_mean, gox_age_sampled. False = unchanged trainer.
+    goexplore: bool = False
+    goexplore_restart_prob: float = 0.2
+    goexplore_capacity: int = 512
+    goexplore_store_scale: float = 1.0
+    goexplore_alpha: float = 1.0
+    goexplore_staleness: float = 0.1
 
 
 class _DetBlendLadder:
@@ -355,6 +398,17 @@ class PPOTrainer:
         # the REAL env inside the run's own time budget before Phase 0
         # (per-seed tuning, PAPER_PLAN decision #9). None = off.
         self.ht_tune = ht_tune
+        # Go-Explore archive (exp4-collapse GOEX arm); None keeps collection unchanged.
+        self.gox = None
+        self._gox_last: dict = {}
+        if getattr(config, 'goexplore', False):
+            from training.goexplore import GoExploreArchive
+            self.gox = GoExploreArchive(capacity=config.goexplore_capacity,
+                                        store_scale=config.goexplore_store_scale,
+                                        alpha=config.goexplore_alpha,
+                                        staleness=config.goexplore_staleness,
+                                        seed=int(env._base_seed))
+            self._gox_rng = np.random.default_rng(int(env._base_seed) + 0x60E8)
 
     # ------------------------------------------------------------------
     # W8 stage HT: in-job Optuna tune of the BC-target heuristic
@@ -824,7 +878,8 @@ class PPOTrainer:
                 if cfg.defer_eval and _eval_due(_prev_ge, global_ep):
                     self.logger.log_step(global_ep, {**stats, 'phase': 2,
                                                      'det_blend': _alpha,
-                                                     'pair_hits': _ph_hits})
+                                                     'pair_hits': _ph_hits,
+                                                     **self._gox_last})
                     print(f"[Phase 2] ep {global_ep:5d} | "
                           f"{time.monotonic() - t_start:6.0f}s | (eval deferred) | "
                           f"l_clip={stats['l_clip']:.4f} entropy={stats['entropy']:.4f}")
@@ -838,6 +893,7 @@ class PPOTrainer:
                         'phase': 2,
                         'det_blend': _alpha,
                         'pair_hits': _ph_hits,
+                        **self._gox_last,
                     })
                     print(f"[Phase 2] ep {global_ep:5d} | {elapsed:6.0f}s | "
                           f"mean_cost={results['mean_cost']:.2f} "
@@ -923,6 +979,21 @@ class PPOTrainer:
         mirrors Trainer._train_parallel)."""
         cfg = self.config
         n_batch = max(1, n_batch)
+        # Go-Explore (Phase 2 on the exact env only): decide per episode whether
+        # it restarts from an archived state; keep State copies for the archive.
+        gox_on = (self.gox is not None and collect_env is self.env and phase == "training")
+        restarts = [None] * n_batch
+        phases = [phase] * n_batch
+        sampled_age = []
+        if gox_on:
+            for i in range(n_batch):
+                if len(self.gox) and self._gox_rng.random() < cfg.goexplore_restart_prob:
+                    k = self.gox.sample(start_ep + i)
+                    if k is not None:
+                        s0, t0, a0 = self.gox.entry(k)
+                        restarts[i] = (s0, t0, a0, k)
+                        phases[i] = "goexplore"            # own CRN noise stream
+                        sampled_age.append(start_ep + i - self.gox.scored_ep[k])
         if cfg.n_workers > 1 and n_batch > 1:
             from multiprocessing import get_context
             from training.trainer import _init_worker
@@ -935,8 +1006,9 @@ class PPOTrainer:
             args_list = [
                 (self.agent, collect_env.config, collect_env.network,
                  getattr(self.env, '_tap_backend_name', 'fast'), curriculum,
-                 additive_lut, surr, phase, start_ep + i, collect_env._base_seed,
+                 additive_lut, surr, phases[i], start_ep + i, collect_env._base_seed,
                  getattr(self, '_train_gap', None))
+                + ((restarts[i], True) if gox_on else ())
                 for i in range(n_batch)
             ]
             ctx = get_context('spawn')
@@ -948,10 +1020,34 @@ class PPOTrainer:
                 if delta is not None and surr is not None:
                     surr.merge_worker_delta(delta)
         else:
-            bufs = [_collect_ppo_rollout(self.agent, collect_env, phase,
-                                         start_ep + i, None)
+            bufs = [_collect_ppo_rollout(self.agent, collect_env, phases[i],
+                                         start_ep + i, None,
+                                         restart=restarts[i], keep_states=gox_on)
                     for i in range(n_batch)]
+        if gox_on:
+            self._gox_update(bufs, collect_env.config.gamma, start_ep + n_batch, sampled_age)
         return bufs[0] if len(bufs) == 1 else RolloutBuffer.merge(bufs)
+
+    def _gox_update(self, bufs, gamma: float, ep: int, sampled_age) -> None:
+        """Archive maintenance after a batch: re-score the entries that were
+        restarted from (TD surprise of the new first transition), offer every
+        transition of the batch to the archive, record the metrics to log."""
+        from training.goexplore import td_errors
+        sigma = float(self.agent._ret_rms.std)
+        n_restart = 0
+        for buf in bufs:
+            if len(buf) == 0:
+                continue
+            d = td_errors(buf.rewards, buf.values, gamma)
+            if buf.restart_entry is not None:
+                n_restart += 1
+                if buf.restart_entry < len(self.gox):
+                    self.gox.rescore(buf.restart_entry, d[0], sigma, ep)
+            for t, s in enumerate(buf.state_objs):
+                self.gox.maybe_store(s, int(s.t), buf.actions[t], d[t], sigma, ep)
+        self._gox_last = {'gox_restarts': n_restart / max(1, len(bufs)),
+                          'gox_age_sampled': (float(np.mean(sampled_age)) if sampled_age else 0.0),
+                          **self.gox.metrics(ep)}
 
     def _collect_phase0_rollout(self, env: InfraEnv, episode_idx: int = 0) -> RolloutBuffer:
         """Heuristic acts; PPO evaluates its own log_prob/value for those actions."""

@@ -314,16 +314,16 @@ def test_pair_hits_handmade_trace():
 # 9. generator
 # ---------------------------------------------------------------------------
 
-def test_generator_60_configs_pass_protocol_v2():
+def test_generator_75_configs_pass_protocol_v2():
     if not ANA['ana40'].exists():
         pytest.skip('exp3 instances missing')
     sys.path.insert(0, str(ROOT / 'configs'))
     import gen_exp4_collapse as g
     from gen_exp3_configs import _arm_T
     runs = g.build(396_000)
-    assert len(runs) == 60
+    assert len(runs) == 75
     arms = {r[2] for r in runs}
-    assert arms == {'MASK', 'AR', 'POPART', 'SYMLOG'}
+    assert arms == {'MASK', 'AR', 'POPART', 'SYMLOG', 'GOEX'}
     insts = {r[1]['instance'] for r in runs}
     assert insts == {f'instances/instance_{i}.json' for i in g.INSTANCES_C}
     for name, cfg, arm in runs:
@@ -341,6 +341,8 @@ def test_generator_60_configs_pass_protocol_v2():
             assert kw.pop('value_norm') == 'popart' and kw.pop('popart_beta') == g.POPART_BETA
         elif arm == 'SYMLOG':
             assert got['training'].pop('reward_transform') == 'symlog'
+        elif arm == 'GOEX':
+            assert got['training'].pop('goexplore') is True
         assert got == ref, f'{name}: differs from the T arm beyond its switch'
         assert cfg['run_name'].startswith('exp4_collapse/') and name.startswith('exp4c_')
 

@@ -18,6 +18,12 @@ Each arm = the exp4 `T` arm (configs/gen_exp4_arteries.py) + ONE change:
   POPART  agent.extra.ppo_kwargs.value_norm = 'popart'  (+ popart_beta)
   SYMLOG  training.reward_transform = 'symlog'          (training reward
           -symlog(cost / mean c_ren); evaluation in euros)
+  GOEX    training.goexplore = true                     (surprise-prioritised
+          Go-Explore restarts: archive of surprising transitions by log TD
+          error, 20 % of episodes restart there with a "do something else"
+          first action, re-scoring on revisit, staleness logged — the agent
+          revisits its disasters and must find the rule itself; the only arm
+          that knows nothing about pairs, masks or scale)
 on exp3_ana40, exp3_ana40_mk (the collapse) and exp3_ana20 (no-harm check),
 5 seeds, 110 h budget inside a 120 h walltime, validation-selected policy.
 Control = the exp4_arteries `T` runs (process_results --baseline-from).
@@ -25,7 +31,7 @@ Every arm logs `pair_hits` (epochs per episode with a zone-splitting pair closed
 at once) in training_log.csv and eval_summary.csv.
 
 Run:      python configs/gen_exp4_collapse.py [--budget-hours 110]
-Dispatch: WALLTIME=120:00:00 bash hpc/submit.sh hpc/registries/exp4_collapse.json 0-59
+Dispatch: WALLTIME=120:00:00 bash hpc/submit.sh hpc/registries/exp4_collapse.json 0-74
 Process:  python experiments/process_results.py --namespace exp4_collapse --baseline T \
               --baseline-from exp4_arteries --policy selected
 """
@@ -77,7 +83,18 @@ def _arm_SYMLOG(inst, seed):
     return cfg
 
 
-ARMS = (('MASK', _arm_MASK), ('AR', _arm_AR), ('POPART', _arm_POPART), ('SYMLOG', _arm_SYMLOG))
+def _arm_GOEX(inst, seed):
+    """Surprise-prioritised Go-Explore restarts (training/goexplore.py, 2026-10-13):
+    archive of surprising (state, action) pairs scored by log TD error, 20 % of
+    episodes restart from one with a "do something else" first action, entries
+    re-scored on revisit, staleness logged."""
+    cfg = _arm_T(inst, seed)
+    cfg['training']['goexplore'] = True                 # other goexplore_* keys at their defaults
+    return cfg
+
+
+ARMS = (('MASK', _arm_MASK), ('AR', _arm_AR), ('POPART', _arm_POPART), ('SYMLOG', _arm_SYMLOG),
+        ('GOEX', _arm_GOEX))
 
 
 def build(budget_s: int) -> list[tuple[str, dict, str]]:

@@ -1088,8 +1088,8 @@ huge negative advantage (factorised policy, joint return), the policy stops reno
 fail, the escalating risk takes over. Write-up: `RL Paper/notes/exp4-arteries-wave1-2026-10-07.md`.
 Robbert lets exp4-arteries finish (a negative result at N ≥ 40 is a result) and runs four
 diagnostic arms, each = the exp4 `T` arm + ONE change (`configs/gen_exp4_collapse.py` →
-`hpc/registries/exp4_collapse.json`, 60 = 4 arms × {ana40, ana40_mk, ana20} × 5 seeds, 110 h in
-120 h, validation selection, ≈ 115k SBU; control = the exp4_arteries `T` runs via
+`hpc/registries/exp4_collapse.json`, 75 = 5 arms × {ana40, ana40_mk, ana20} × 5 seeds, 110 h in
+120 h, validation selection, ≈ 144k SBU; control = the exp4_arteries `T` runs via
 `process_results.py --baseline T --baseline-from exp4_arteries`):
 - **MASK** `agent.extra.ppo_kwargs.pair_mask` — the pair rule in the feasible set (closure =
   renovation; partner under renovation blocks action 2; same-epoch co-starts resolved by
@@ -1102,13 +1102,24 @@ diagnostic arms, each = the exp4 `T` arm + ONE change (`configs/gen_exp4_collaps
   rescaled when the return statistics move (raw predictions preserved).
 - **SYMLOG** `training.reward_transform='symlog'` — training reward −symlog(cost / mean c_ren);
   evaluation, selection and all logged costs stay in euros (critic probes are in transformed units).
+- **GOEX** `training.goexplore=true` (2026-10-13, `training/goexplore.py`) — surprise-prioritised
+  Go-Explore restarts: every training transition is scored log(1 + |TD error| / return std) and
+  archived with probability min(1, score); 20 % of episodes restart from an archived state (rank
+  priority blended with a 10 % staleness share) with a first action that starts NOT MORE and AT
+  LEAST ONE FEWER renovation than the archived one (one forced if it started none; Robbert's note:
+  this filter does not generalise to states where assets were neglected); entries are re-scored on
+  revisit; `gox_restarts / gox_archive / gox_prio_mean / gox_age_mean / gox_age_sampled` logged.
+  The one arm that knows nothing about pairs, masks or cost scale: the agent revisits its disasters
+  and has to find the rule itself. Closest literature: Go-Explore, prioritised sweeping/replay,
+  Prioritised Level Replay, action elimination.
+Batch = 75 runs (5 arms × 3 instances × 5 seeds, ≈ 144k SBU); dispatch `0-74`.
 Every arm (and every future run) logs **`pair_hits`** — epochs per episode with a zone-splitting
 pair closed at once — in `training_log.csv`, `eval_summary.csv` (+ `mean_pair_hits` in
 `eval_curve.csv`) and the `process_results` table (recounted from the trace for older runs).
 Also fixed: `process_results --policy selected` was a no-op (the flag was never forwarded).
 Default arms are bit-identical to b1b4dc1 (checked on a seeded sf20 episode + update).
-Tests: `tests/test_exp4_collapse.py`. Dispatch: `WALLTIME=120:00:00 bash hpc/submit.sh
-hpc/registries/exp4_collapse.json 0-59` after extracting `exp4-collapse_sync.tar.gz`.
+Tests: `tests/test_exp4_collapse.py`, `tests/test_goexplore.py`. Dispatch: `WALLTIME=120:00:00 bash hpc/submit.sh
+hpc/registries/exp4_collapse.json 0-74` after extracting `exp4-collapse_sync.tar.gz`.
 
 **Instance acceptance audit (2026-10-12).** `experiments/instance_audit.py` turns every problem that
 cost a batch into a check with a threshold: C1 zone cuts (single and pair), C2 parameters /
