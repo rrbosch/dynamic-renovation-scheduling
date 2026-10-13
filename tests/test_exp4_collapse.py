@@ -320,8 +320,9 @@ def test_generator_75_configs_pass_protocol_v2():
     sys.path.insert(0, str(ROOT / 'configs'))
     import gen_exp4_collapse as g
     from gen_exp3_configs import _arm_T
-    runs = g.build(396_000)
+    runs = g.build(396_000, seeds=g.SEEDS)
     assert len(runs) == 75
+    assert len(g.build(396_000)) == 30            # troubleshooting default: 2 seeds
     arms = {r[2] for r in runs}
     assert arms == {'MASK', 'AR', 'POPART', 'SYMLOG', 'GOEX'}
     insts = {r[1]['instance'] for r in runs}

@@ -25,13 +25,15 @@ Each arm = the exp4 `T` arm (configs/gen_exp4_arteries.py) + ONE change:
           revisits its disasters and must find the rule itself; the only arm
           that knows nothing about pairs, masks or scale)
 on exp3_ana40, exp3_ana40_mk (the collapse) and exp3_ana20 (no-harm check),
-5 seeds, 110 h budget inside a 120 h walltime, validation-selected policy.
+2 seeds (42, 43; `--seeds 5` for paper tables — 2026-10-13: the exp4 five-seed cells show
+no seed subset of any size misclassifies fixed vs collapsed, while rankings among working
+arms need > 5 seeds anyway), 110 h budget inside a 120 h walltime, validation-selected policy.
 Control = the exp4_arteries `T` runs (process_results --baseline-from).
 Every arm logs `pair_hits` (epochs per episode with a zone-splitting pair closed
 at once) in training_log.csv and eval_summary.csv.
 
 Run:      python configs/gen_exp4_collapse.py [--budget-hours 110]
-Dispatch: WALLTIME=120:00:00 bash hpc/submit.sh hpc/registries/exp4_collapse.json 0-74
+Dispatch: WALLTIME=120:00:00 bash hpc/submit.sh hpc/registries/exp4_collapse.json 0-29
 Process:  python experiments/process_results.py --namespace exp4_collapse --baseline T \
               --baseline-from exp4_arteries --policy selected
 """
@@ -55,6 +57,7 @@ NS = 'exp4_collapse'
 PREFIX = 'exp4c'
 INSTANCES_C = ('exp3_ana40', 'exp3_ana40_mk', 'exp3_ana20')
 POPART_BETA = 0.05        # per PPO update (one update per 16-episode batch)
+SEEDS_TROUBLESHOOT = SEEDS[:2]   # (42, 43): see the docstring of build()
 
 
 def _arm_MASK(inst, seed):
@@ -97,12 +100,15 @@ ARMS = (('MASK', _arm_MASK), ('AR', _arm_AR), ('POPART', _arm_POPART), ('SYMLOG'
         ('GOEX', _arm_GOEX))
 
 
-def build(budget_s: int) -> list[tuple[str, dict, str]]:
-    """(config file stem, config dict, block) for every run; protocol-v2 checked."""
+def build(budget_s: int, seeds=None) -> list[tuple[str, dict, str]]:
+    """(config file stem, config dict, block) for every run; protocol-v2 checked.
+    seeds: default SEEDS_TROUBLESHOOT (2 seeds, 2026-10-13: classification-grade for
+    fixed-vs-collapsed, catches a single lucky seed; 5 seeds only for paper tables)."""
     _g3b.BUDGET_S = budget_s
+    seeds = tuple(SEEDS_TROUBLESHOOT if seeds is None else seeds)
     out = []
     for inst in INSTANCES_C:
-        for seed in SEEDS:
+        for seed in seeds:
             for arm, fn in ARMS:
                 cfg = copy.deepcopy(fn(inst, seed))
                 cfg['training']['time_budget'] = budget_s
@@ -117,10 +123,12 @@ def build(budget_s: int) -> list[tuple[str, dict, str]]:
 def main():
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument('--budget-hours', type=float, default=110.0)
+    ap.add_argument('--seeds', type=int, default=len(SEEDS_TROUBLESHOOT),
+                    help=f'seeds per arm, the first k of {SEEDS} (default {len(SEEDS_TROUBLESHOOT)}; 5 for paper tables)')
     a = ap.parse_args()
     _verify_instances()
     budget_s = int(round(a.budget_hours * 3600))
-    runs = build(budget_s)
+    runs = build(budget_s, seeds=SEEDS[:a.seeds])
     reg = []
     for name, cfg, arm in runs:
         p = ROOT / 'configs' / f'{name}.json'
@@ -129,7 +137,7 @@ def main():
     reg_p = ROOT / 'hpc' / 'registries' / 'exp4_collapse.json'
     reg_p.write_text(json.dumps(reg, indent=1) + '\n')
     n = len(reg)
-    print(f'wrote {n} configs ({len(ARMS)} arms x {len(INSTANCES_C)} instances x {len(SEEDS)} seeds), '
+    print(f'wrote {n} configs ({len(ARMS)} arms x {len(INSTANCES_C)} instances x {a.seeds} seeds), '
           f'budget {a.budget_hours:.0f} h in a 120 h walltime; registry {reg_p.relative_to(ROOT)}')
     print(f'SBU estimate: {n} x 120 h x 16 cores = {n * 120 * 16 / 1000:.0f} k')
     print(f'dispatch:  WALLTIME=120:00:00 bash hpc/submit.sh hpc/registries/exp4_collapse.json 0-{n - 1}')
