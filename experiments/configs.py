@@ -580,6 +580,12 @@ def build_experiment(config: ExperimentConfig):
             goexplore_store_scale=float(tc_dict.get('goexplore_store_scale', 1.0)),
             goexplore_alpha=float(tc_dict.get('goexplore_alpha', 1.0)),
             goexplore_staleness=float(tc_dict.get('goexplore_staleness', 0.1)),
+            anchor=bool(tc_dict.get('anchor', False)),
+            anchor_select=str(tc_dict.get('anchor_select', 'validation')),
+            anchor_val_episodes=int(tc_dict.get('anchor_val_episodes', 10)),
+            anchor_refresh_min_gain=float(tc_dict.get('anchor_refresh_min_gain', 0.01)),
+            anchor_kl_target=float(tc_dict.get('anchor_kl_target', 0.02)),
+            anchor_beta_init=float(tc_dict.get('anchor_beta_init', 0.5)),
             # Surrogate curriculum (report §3.3): Phase 0 collects on the REAL
             # env by default so its exact solves seed the label store.
             # 2026-09-07: F1 retired — PT collects on the exact env by default
@@ -604,6 +610,14 @@ def build_experiment(config: ExperimentConfig):
         if getattr(agent, 'ar_order_info', None) is not None:
             with open(os.path.join(run_dir, 'ar_order.json'), 'w') as _f:
                 json.dump(agent.ar_order_info, _f, indent=1)
+        if ppo_config.anchor:
+            if ppo_config.anchor_select not in ('validation', 'train_ema'):
+                raise ValueError(f"anchor_select must be 'validation' or 'train_ema', "
+                                 f"got {ppo_config.anchor_select!r}")
+            agent.anchor_kl_target = float(ppo_config.anchor_kl_target)
+            agent.anchor_beta = float(ppo_config.anchor_beta_init)
+            print(f"[anchor] KL anchor on: select={ppo_config.anchor_select}, "
+                  f"target {ppo_config.anchor_kl_target} nats/asset, beta0 {ppo_config.anchor_beta_init}")
 
         # Naive-additive curriculum travel (item 4): default on. The curriculum env keeps
         # maintenance + risk and gains a cheap, non-zero, per-project travel signal (sum of
@@ -862,7 +876,7 @@ def _asset_flow_proxy(env: InfraEnv) -> np.ndarray:
 # by the builder, not by configs).
 _PPO_KWARGS = {'n_actions', 'actor_lr', 'critic_lr', 'clip_eps', 'entropy_coef',
                'value_coef', 'gae_lambda', 'ppo_epochs', 'mini_batch_size',
-               'pair_mask', 'value_norm', 'popart_beta'}
+               'pair_mask', 'value_norm', 'popart_beta', 'anchor_kl_target', 'anchor_beta'}
 
 
 def _ar_asset_order(env: InfraEnv) -> tuple[np.ndarray, dict]:

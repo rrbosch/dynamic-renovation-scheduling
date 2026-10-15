@@ -1,0 +1,38 @@
+[
+ {
+  "config": "configs/exp4c_ana40_ANCHOR_s42.json",
+  "run_name": null,
+  "seed": null,
+  "block": "ANCHOR"
+ },
+ {
+  "config": "configs/exp4c_ana40_ANCHOR_s43.json",
+  "run_name": null,
+  "seed": null,
+  "block": "ANCHOR"
+ },
+ {
+  "config": "configs/exp4c_ana40_mk_ANCHOR_s42.json",
+  "run_name": null,
+  "seed": null,
+  "block": "ANCHOR"
+ },
+ {
+  "config": "configs/exp4c_ana40_mk_ANCHOR_s43.json",
+  "run_name": null,
+  "seed": null,
+  "block": "ANCHOR"
+ },
+ {
+  "config": "configs/exp4c_ana20_ANCHOR_s42.json",
+  "run_name": null,
+  "seed": null,
+  "block": "ANCHOR"
+ },
+ {
+  "config": "configs/exp4c_ana20_ANCHOR_s43.json",
+  "run_name": null,
+  "seed": null,
+  "block": "ANCHOR"
+ }
+]

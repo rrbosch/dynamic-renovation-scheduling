@@ -321,10 +321,11 @@ def test_generator_75_configs_pass_protocol_v2():
     import gen_exp4_collapse as g
     from gen_exp3_configs import _arm_T
     runs = g.build(396_000, seeds=g.SEEDS)
-    assert len(runs) == 75
-    assert len(g.build(396_000)) == 30            # troubleshooting default: 2 seeds
+    assert len(runs) == 90
+    assert len(g.build(396_000)) == 36            # troubleshooting default: 2 seeds
+    assert [r[2] for r in g.build(396_000, arms=['ANCHOR'])] == ['ANCHOR'] * 6
     arms = {r[2] for r in runs}
-    assert arms == {'MASK', 'AR', 'POPART', 'SYMLOG', 'GOEX'}
+    assert arms == {'MASK', 'AR', 'POPART', 'SYMLOG', 'GOEX', 'ANCHOR'}
     insts = {r[1]['instance'] for r in runs}
     assert insts == {f'instances/instance_{i}.json' for i in g.INSTANCES_C}
     for name, cfg, arm in runs:
@@ -344,6 +345,8 @@ def test_generator_75_configs_pass_protocol_v2():
             assert got['training'].pop('reward_transform') == 'symlog'
         elif arm == 'GOEX':
             assert got['training'].pop('goexplore') is True
+        elif arm == 'ANCHOR':
+            assert got['training'].pop('anchor') is True
         assert got == ref, f'{name}: differs from the T arm beyond its switch'
         assert cfg['run_name'].startswith('exp4_collapse/') and name.startswith('exp4c_')
 

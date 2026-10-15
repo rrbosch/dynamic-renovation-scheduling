@@ -1112,7 +1112,20 @@ diagnostic arms, each = the exp4 `T` arm + ONE change (`configs/gen_exp4_collaps
   The one arm that knows nothing about pairs, masks or cost scale: the agent revisits its disasters
   and has to find the rule itself. Closest literature: Go-Explore, prioritised sweeping/replay,
   Prioritised Level Replay, action elimination.
-Batch = 30 runs (5 arms × 3 instances × 2 seeds, ≈ 58k SBU; `--seeds 5` for paper tables); dispatch `0-29`.
+- **ANCHOR** `training.anchor=true` (2026-10-15, Wouter's option 4) — KL penalty towards the frozen
+  best-so-far actor: in-loop validation at the snapshot cadence (10 CRN episodes on eval_seed + 1000, at
+  the training TAP tolerance) picks the anchor (refreshed on a ≥ 1 % gain; the first validation waits
+  one cadence so the random initial policy is never the anchor); `update_ppo` adds
+  β·KL(π_anchor ‖ π_θ) summed over assets with β adapted to 0.02 nats per asset (PPO-penalty rule,
+  β₀ 0.5, bounds [1e-3, 1e3]); `anchor_select='train_ema'` is the evaluation-free alternative.
+  Logged: `anchor_kl`, `anchor_beta`, `anchor_age_h`, `anchor_val_M`, `val_mean_M`, `anchor_refreshes`.
+  A drift suppressor, not a cause fix: MASK = the rule given, GOEX = the rule found, ANCHOR = the drift
+  suppressed. Add-on registry `hpc/registries/exp4_collapse_anchor.json` (6 runs, ≈ 12k SBU, same
+  results namespace): `python configs/gen_exp4_collapse.py --arms ANCHOR --registry-name
+  exp4_collapse_anchor.json`; dispatch `WALLTIME=120:00:00 bash hpc/submit.sh
+  hpc/registries/exp4_collapse_anchor.json 0-5`. Tests: `tests/test_anchor.py`.
+Batch = 30 runs (5 arms × 3 instances × 2 seeds, ≈ 58k SBU; `--seeds 5` for paper tables) + the 6 ANCHOR
+runs; dispatch `0-29` (dispatched 2026-10-13) and `exp4_collapse_anchor.json 0-5`.
 Seed policy for troubleshooting batches (2026-10-13, from the exp4 five-seed cells): no seed subset of any
 size misclassifies a cell as fixed (< 3× floor) vs collapsed (> 5×), so one seed answers the diagnostic
 question; a second seed catches the single lucky seed near the threshold (HT_PT_T at ana40 spanned 4.5–50×);

@@ -276,6 +276,22 @@ class PPOConfig:
     goexplore_store_scale: float = 1.0
     goexplore_alpha: float = 1.0
     goexplore_staleness: float = 0.1
+    # 2026-10-15 (exp4-collapse ANCHOR arm, Wouter's option 4): a frozen copy of
+    # the best actor so far is the KL teacher; update_ppo adds
+    # beta * KL(pi_anchor || pi_theta) with beta adapted to anchor_kl_target per
+    # asset (PPO-penalty rule). The anchor is refreshed when the policy improves:
+    # anchor_select='validation' = in-loop validation at the snapshot cadence
+    # (anchor_val_episodes CRN episodes on eval_seed + 1000, at the TRAINING TAP
+    # tolerance), refreshed on a >= anchor_refresh_min_gain improvement;
+    # 'train_ema' = a new best of the EMA(0.9) batch reward (no evaluation).
+    # Logged: anchor_kl, anchor_beta, anchor_age_h, anchor_val_M, val_mean_M,
+    # anchor_refreshes. False = unchanged trainer.
+    anchor: bool = False
+    anchor_select: str = 'validation'
+    anchor_val_episodes: int = 10
+    anchor_refresh_min_gain: float = 0.01
+    anchor_kl_target: float = 0.02
+    anchor_beta_init: float = 0.5
 
 
 class _DetBlendLadder:
@@ -409,6 +425,12 @@ class PPOTrainer:
                                         staleness=config.goexplore_staleness,
                                         seed=int(env._base_seed))
             self._gox_rng = np.random.default_rng(int(env._base_seed) + 0x60E8)
+        # ANCHOR arm bookkeeping (training/ppo_trainer._anchor_update)
+        self._anchor_last: dict = {}
+        self._anchor_best: float | None = None
+        self._anchor_set_elapsed: float | None = None
+        self._last_anchor_val_t: float | None = None
+        self._anchor_ema: float | None = None
 
     # ------------------------------------------------------------------
     # W8 stage HT: in-job Optuna tune of the BC-target heuristic
@@ -869,6 +891,9 @@ class PPOTrainer:
                 global_ep += n_batch
                 phase2_eps += n_batch
                 _maybe_snapshot(global_ep)
+                if cfg.anchor:
+                    self._anchor_update(already_elapsed + (time.monotonic() - t_start),
+                                        rollout, n_batch)
 
                 if _t_ladder is not None and _alpha > 0.0:
                     _ret = float(np.sum(rollout.rewards)) / n_batch
@@ -879,7 +904,8 @@ class PPOTrainer:
                     self.logger.log_step(global_ep, {**stats, 'phase': 2,
                                                      'det_blend': _alpha,
                                                      'pair_hits': _ph_hits,
-                                                     **self._gox_last})
+                                                     **self._gox_last,
+                                                     **self._anchor_last})
                     print(f"[Phase 2] ep {global_ep:5d} | "
                           f"{time.monotonic() - t_start:6.0f}s | (eval deferred) | "
                           f"l_clip={stats['l_clip']:.4f} entropy={stats['entropy']:.4f}")
@@ -894,6 +920,7 @@ class PPOTrainer:
                         'det_blend': _alpha,
                         'pair_hits': _ph_hits,
                         **self._gox_last,
+                        **self._anchor_last,
                     })
                     print(f"[Phase 2] ep {global_ep:5d} | {elapsed:6.0f}s | "
                           f"mean_cost={results['mean_cost']:.2f} "
@@ -1028,6 +1055,45 @@ class PPOTrainer:
             self._gox_update(bufs, collect_env.config.gamma, start_ep + n_batch, sampled_age)
         return bufs[0] if len(bufs) == 1 else RolloutBuffer.merge(bufs)
 
+    def _anchor_update(self, elapsed: float, rollout, n_batch: int) -> None:
+        """ANCHOR arm: refresh the KL anchor when the policy improves.
+        'validation': at the snapshot cadence, anchor_val_episodes CRN episodes on
+        the validation seed (eval_seed + 1000) at the training TAP tolerance; the
+        first validation waits one cadence so the random initial policy is never
+        the anchor. 'train_ema': a new best of the EMA(0.9) batch reward."""
+        cfg = self.config
+        cadence = (cfg.snapshot_interval_seconds if cfg.snapshot_interval_seconds > 0
+                   else (cfg.eval_interval_seconds if cfg.eval_interval_seconds > 0 else 7200.0))
+        if cfg.anchor_select == 'train_ema':
+            ret = float(np.sum(rollout.rewards)) / max(1, n_batch)
+            self._anchor_ema = ret if self._anchor_ema is None else 0.9 * self._anchor_ema + 0.1 * ret
+            score = -self._anchor_ema                     # cost-like: lower is better
+        else:
+            if self._last_anchor_val_t is None:
+                self._last_anchor_val_t = elapsed         # first validation after one cadence
+                return
+            if elapsed - self._last_anchor_val_t < cadence:
+                return
+            self._last_anchor_val_t = elapsed
+            base = cfg.eval_seed if cfg.eval_seed is not None else int(self.env._base_seed)
+            res = self.evaluate(int(cfg.anchor_val_episodes), eval_seed=int(base) + 1000, strict=False)
+            score = float(res['mean_cost'])
+            self._anchor_last['val_mean_M'] = score / 1e6
+        gain = cfg.anchor_refresh_min_gain
+        improved = (self._anchor_best is None
+                    or (score < self._anchor_best * (1.0 - gain) if self._anchor_best > 0
+                        else score < self._anchor_best - gain * abs(self._anchor_best)))
+        if improved:
+            self._anchor_best = score
+            self.agent.set_anchor()
+            self._anchor_set_elapsed = elapsed
+            self._anchor_last['anchor_val_M'] = score / 1e6
+            print(f"[anchor] refreshed at {elapsed / 3600:.1f} h: score {score / 1e6:.0f} M "
+                  f"(refresh #{self.agent.anchor_refreshes})")
+        self._anchor_last['anchor_refreshes'] = int(self.agent.anchor_refreshes)
+        if self._anchor_set_elapsed is not None:
+            self._anchor_last['anchor_age_h'] = (elapsed - self._anchor_set_elapsed) / 3600.0
+
     def _gox_update(self, bufs, gamma: float, ep: int, sampled_age) -> None:
         """Archive maintenance after a batch: re-score the entries that were
         restarted from (TD surprise of the new first transition), offer every
@@ -1106,15 +1172,18 @@ class PPOTrainer:
 
     def evaluate(self, n_episodes: int | None = None, resume: bool = False,
                  save_episodes: bool = False, env: InfraEnv | None = None,
-                 eval_seed: int | None = None) -> dict:
+                 eval_seed: int | None = None, strict: bool = True) -> dict:
         """Shared-CRN evaluation at the STRICT TAP tolerance: when training runs
         relaxed (train_tap_rel_gap), the full env's solver is switched to the
         construction tolerance for the duration of the eval and restored
-        afterwards (whatever it was before)."""
+        afterwards (whatever it was before). strict=False (ANCHOR arm's in-loop
+        validation) leaves the tolerance exactly as it is."""
         env_ = env or self.env
-        strict = getattr(self, '_strict_gap', None)
-        switch = (env_ is self.env and getattr(self, '_train_gap', None) is not None
-                  and strict is not None and hasattr(env_.tap_fn, 'set_rel_gap'))
+        strict_gap = getattr(self, '_strict_gap', None)
+        strict_val = strict_gap
+        switch = (strict and env_ is self.env and getattr(self, '_train_gap', None) is not None
+                  and strict_gap is not None and hasattr(env_.tap_fn, 'set_rel_gap'))
+        strict = strict_val
         prev = getattr(env_.tap_fn, 'rel_gap_tol', None) if switch else None
         if switch and prev != strict:
             env_.tap_fn.set_rel_gap(float(strict))

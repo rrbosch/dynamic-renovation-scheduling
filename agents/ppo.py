@@ -254,6 +254,8 @@ class PPOAgent(Agent):
         value_norm: str = 'welford',
         popart_beta: float = 0.05,
         ar_order: 'np.ndarray | list[int] | None' = None,
+        anchor_kl_target: float = 0.02,
+        anchor_beta: float = 0.5,
     ):
         if actor_arch not in ('flat', 'per_asset', 'ar'):
             raise ValueError(f"actor_arch must be 'flat', 'per_asset' or 'ar', got {actor_arch!r}")
@@ -287,6 +289,15 @@ class PPOAgent(Agent):
         # 'none' keeps reward = -cost literally (bit-identical default path).
         self.reward_transform = 'none'
         self.reward_cost_scale: float | None = None
+        # ANCHOR arm (2026-10-15, Wouter's option 4): a frozen copy of the best
+        # actor so far; update_ppo adds anchor_beta * KL(pi_anchor || pi_theta)
+        # (per asset, summed) and adapts beta towards anchor_kl_target per asset.
+        # anchor_state None = no penalty = today's loss exactly.
+        self.anchor_kl_target = float(anchor_kl_target)
+        self.anchor_beta = float(anchor_beta)
+        self.anchor_state: dict | None = None
+        self._anchor_actor = None
+        self.anchor_refreshes = 0
 
         self.actor_arch = actor_arch
         if actor_arch == 'ar':
@@ -459,6 +470,46 @@ class PPOAgent(Agent):
         dist = Categorical(logits=logits)
         return dist.log_prob(actions).sum(dim=-1), dist.entropy().sum(dim=-1)
 
+    # ------------------------------------------------------------------
+    # ANCHOR arm: frozen best-so-far actor as a KL teacher
+    # ------------------------------------------------------------------
+
+    def set_anchor(self) -> None:
+        """Freeze a copy of the CURRENT actor weights as the KL anchor."""
+        import copy
+        self.anchor_state = {k: v.detach().clone() for k, v in self.actor._model.state_dict().items()}
+        if self._anchor_actor is None:
+            self._anchor_actor = copy.deepcopy(self.actor)     # same architecture / order
+        self._anchor_actor._model.load_state_dict(self.anchor_state)
+        for p in self._anchor_actor._model.parameters():
+            p.requires_grad_(False)
+        self.anchor_refreshes += 1
+
+    def anchor_kl(self, states: 'torch.Tensor', actions: 'torch.Tensor',
+                  masks: 'torch.Tensor') -> 'torch.Tensor':
+        """(B,) KL(pi_anchor || pi_theta) summed over assets, both policies under
+        the stored masks (masked actions carry zero anchor mass)."""
+        import torch
+        import torch.nn.functional as F
+        with torch.no_grad():
+            if self.actor_arch == 'ar':
+                la = self._anchor_actor.teacher_forced(states, actions)
+            else:
+                la = self._anchor_actor.forward(states)
+            la = la.masked_fill(~masks, -1e9)
+            pa = torch.softmax(la, dim=-1)
+            logpa = F.log_softmax(la, dim=-1)
+        logpt = F.log_softmax(self._logits_for(states, actions).masked_fill(~masks, -1e9), dim=-1)
+        return (pa * (logpa - logpt)).sum(dim=-1).sum(dim=-1)
+
+    def _adapt_anchor_beta(self, kl_sum_mean: float) -> None:
+        """PPO-penalty rule on the summed-over-assets KL: target = kl_target * N."""
+        target = self.anchor_kl_target * self.n_assets
+        if kl_sum_mean > 1.5 * target:
+            self.anchor_beta = min(self.anchor_beta * 2.0, 1e3)
+        elif kl_sum_mean < target / 1.5:
+            self.anchor_beta = max(self.anchor_beta / 2.0, 1e-3)
+
     def set_reward_transform(self, kind: str = 'none', cost_scale: float | None = None) -> None:
         if kind not in ('none', 'symlog'):
             raise ValueError(f"reward_transform must be 'none' or 'symlog', got {kind!r}")
@@ -572,7 +623,9 @@ class PPOAgent(Agent):
         total_l_clip = 0.0
         total_l_value = 0.0
         total_entropy = 0.0
+        total_anchor_kl = 0.0
         n_updates = 0
+        use_anchor = self.anchor_state is not None
 
         # Update running return stats once per rollout, then train the critic to
         # predict STANDARDIZED returns (O(1) targets). Stats are frozen for the
@@ -612,6 +665,10 @@ class PPOAgent(Agent):
                 l_value = F.mse_loss(values, ret_target)
 
                 loss = -l_clip + self.value_coef * l_value - self.entropy_coef * entropy
+                if use_anchor:
+                    kl_anchor = self.anchor_kl(batch.states, batch.actions, batch.masks).mean()
+                    loss = loss + self.anchor_beta * kl_anchor
+                    total_anchor_kl += kl_anchor.item()
 
                 self.actor._optimizer.zero_grad()
                 self._critic_opt.zero_grad()
@@ -627,12 +684,18 @@ class PPOAgent(Agent):
                 n_updates += 1
 
         denom = max(n_updates, 1)
-        return {
+        out = {
             'l_clip': total_l_clip / denom,
             'l_value': total_l_value / denom,
             'entropy': total_entropy / denom,
             'critic_ev': critic_ev,
         }
+        if use_anchor:
+            kl_mean = total_anchor_kl / denom                   # summed over assets
+            self._adapt_anchor_beta(kl_mean)
+            out['anchor_kl'] = kl_mean / max(self.n_assets, 1)  # per asset, nats
+            out['anchor_beta'] = self.anchor_beta
+        return out
 
     def update_bc(self, rollout: RolloutBuffer) -> dict:
         """Phase-0 warm start: **behavioral cloning** actor + normal critic regression.
