@@ -40,6 +40,10 @@ Run:      python configs/gen_exp4_collapse.py [--budget-hours 110]
 Dispatch: WALLTIME=120:00:00 bash hpc/submit.sh hpc/registries/exp4_collapse.json 0-29
 Process:  python experiments/process_results.py --namespace exp4_collapse --baseline T \
               --baseline-from exp4_arteries --policy selected
+Post-hoc: python configs/gen_exp4_collapse.py --posthoc   (2026-10-18: the in-job post-hoc
+          pass of 9 N = 40 runs was cut by the walltime before the selection step; eval-only
+          entries re-run it from the saved snapshots, scored entries kept)
+          WALLTIME=24:00:00 bash hpc/submit.sh hpc/registries/exp4_collapse_posthoc.json 0-8
 """
 from __future__ import annotations
 
@@ -62,6 +66,12 @@ PREFIX = 'exp4c'
 INSTANCES_C = ('exp3_ana40', 'exp3_ana40_mk', 'exp3_ana20')
 POPART_BETA = 0.05        # per PPO update (one update per 16-episode batch)
 SEEDS_TROUBLESHOOT = SEEDS[:2]   # (42, 43): see the docstring of build()
+# 2026-10-18 download: runs without selected.json / posthoc_eval_selected (the in-job pass was
+# killed mid-snapshot; all other artifacts complete). Slow arms only: AR/GOEX/POPART at N = 40.
+POSTHOC_MISSING = ('ana40_AR_s43', 'ana40_GOEX_s42', 'ana40_GOEX_s43', 'ana40_POPART_s43',
+                   'ana40_mk_AR_s42', 'ana40_mk_AR_s43', 'ana40_mk_GOEX_s42', 'ana40_mk_GOEX_s43',
+                   'ana40_mk_POPART_s42')
+POSTHOC_WALLTIME = '24:00:00'
 
 
 def _arm_MASK(inst, seed):
@@ -136,8 +146,25 @@ def build(budget_s: int, seeds=None, arms=None) -> list[tuple[str, dict, str]]:
     return out
 
 
+def posthoc_registry(missing=POSTHOC_MISSING) -> list[dict]:
+    """Eval-only entries (hpc/run_task.py posthoc_only, skip_existing) for runs whose in-job
+    post-hoc pass never reached the selection step; the configs must exist."""
+    out = []
+    for stem in missing:
+        arm = stem.rsplit('_s', 1)[0].rsplit('_', 1)[1]
+        cfg = f'configs/{PREFIX}_{stem}.json'
+        if not (ROOT / cfg).exists():
+            raise SystemExit(f'{cfg} missing: run the generator first')
+        out.append({'config': cfg, 'run_name': None, 'seed': None, 'posthoc_only': True,
+                    'skip_existing': True, 'block': f'posthoc:{arm}'})
+    return out
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    ap.add_argument('--posthoc', action='store_true',
+                    help='write hpc/registries/exp4_collapse_posthoc.json (eval-only entries for '
+                         'POSTHOC_MISSING) instead of the training registry')
     ap.add_argument('--budget-hours', type=float, default=110.0)
     ap.add_argument('--seeds', type=int, default=len(SEEDS_TROUBLESHOOT),
                     help=f'seeds per arm, the first k of {SEEDS} (default {len(SEEDS_TROUBLESHOOT)}; 5 for paper tables)')
@@ -147,6 +174,14 @@ def main():
                     help='registry file under hpc/registries/ (use a new name for an add-on batch '
                          'so a dispatched registry is left untouched)')
     a = ap.parse_args()
+    if a.posthoc:
+        reg = posthoc_registry()
+        reg_p = ROOT / 'hpc' / 'registries' / f'{NS}_posthoc.json'
+        reg_p.write_text(json.dumps(reg, indent=1) + '\n')
+        print(f'wrote {reg_p.relative_to(ROOT)}: {len(reg)} eval-only entries')
+        print(f'dispatch:  WALLTIME={POSTHOC_WALLTIME} bash hpc/submit.sh '
+              f'hpc/registries/{NS}_posthoc.json 0-{len(reg) - 1}')
+        return
     _verify_instances()
     budget_s = int(round(a.budget_hours * 3600))
     runs = build(budget_s, seeds=SEEDS[:a.seeds], arms=a.arms)

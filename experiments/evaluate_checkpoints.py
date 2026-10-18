@@ -93,6 +93,12 @@ def _order_entries(entries):
     return final + tagged + interval
 
 
+_PROJ_SAFETY = 1.5   # 2026-10-18: a snapshot's projected duration = slowest per-episode
+                     # time seen so far x n x this factor (exp4_collapse: 9 of 30 N = 40 passes
+                     # were killed by the walltime mid-snapshot - a collapsed policy with many
+                     # closures evaluates slower than anything scored before it)
+
+
 def _posthoc_deadline(deadline_s):
     """Epoch-seconds deadline for the post-hoc pass: the explicit argument,
     else SLURM's job end time (SLURM_JOB_END_TIME, set on Snellius), else
@@ -203,6 +209,11 @@ def posthoc_eval(config_path=None, *, trainer=None, agent=None, n_episodes=50,
     final number and a coarse learning curve. skip_existing=True keeps the
     eval_summary.csv of entries an earlier pass already scored (their curve
     rows are rebuilt from those files; with select_on_validation only entries
+    scored on the validation seed are kept. A PROVISIONAL selected.json
+    ({'provisional': True}, the best validation entry so far, no test
+    evaluation) is written after every scored validation entry, so a pass
+    killed by the walltime still records its choice (2026-10-18); the final
+    record (test evaluation of the chosen entry) replaces it.
     scored on the same validation seed are kept, see eval_meta.json).
 
     select_on_validation (2026-09-28, decision #14): the reported policy is
@@ -330,6 +341,18 @@ def posthoc_eval(config_path=None, *, trainer=None, agent=None, n_episodes=50,
     n_done = n_skipped = 0
     val_scores = []           # (val_mean, elapsed, episode, tag, agent_path, out_dir)
     final_test_secs = None    # duration of the final agent's test evaluation
+
+    def _provisional():
+        # best validation entry so far, before its test evaluation exists
+        if not val_scores:
+            return
+        v = min(val_scores, key=lambda v: (v[0], v[1]))
+        with open(run_dir / 'selected.json', 'w') as f:
+            json.dump({'tag': v[3], 'elapsed_seconds': float(v[1]), 'episode': int(v[2]),
+                       'agent_path': str(v[4]), 'validation_mean': float(v[0]),
+                       'validation_seed': val_seed, 'n_validation_episodes': int(n_snap),
+                       'n_candidates': len(val_scores), 'test_dir': None,
+                       'provisional': True}, f, indent=2)
     if select_on_validation:
         # every snapshot entry is scored on the validation seed with n_snap
         # episodes; the final agent additionally gets a validation entry
@@ -363,6 +386,7 @@ def posthoc_eval(config_path=None, *, trainer=None, agent=None, n_episodes=50,
                     if not is_test:
                         val_scores.append((float(s['mean']), elapsed, episode, tag,
                                            agent_path, out_dir))
+                        _provisional()
                     print(f"  t={elapsed:8.0f}s ep={episode:6d} [{tag}] kept "
                           f"(eval_summary.csv exists, n={s['n']})")
                     continue
@@ -370,10 +394,11 @@ def posthoc_eval(config_path=None, *, trainer=None, agent=None, n_episodes=50,
                 reserve = 0.0
                 if select_on_validation and final_test_secs is not None:
                     reserve = 1.1 * final_test_secs       # the selected entry's test eval
-                if time.time() + sec_per_ep * n_eps + reserve > deadline - deadline_margin_s:
+                proj = _PROJ_SAFETY * sec_per_ep * n_eps
+                if time.time() + proj + reserve > deadline - deadline_margin_s:
                     n_skipped += 1
                     print(f"  t={elapsed:8.0f}s ep={episode:6d} [{tag}] skipped: "
-                          f"{sec_per_ep * n_eps / 60:.0f} min projected, deadline")
+                          f"{proj / 60:.0f} min projected, deadline")
                     continue
             _t0 = time.time()
             agent.load(str(agent_path))
@@ -408,6 +433,8 @@ def posthoc_eval(config_path=None, *, trainer=None, agent=None, n_episodes=50,
                 sw.writerow(['episode', 'disc_cost', 'c_travel', 'c_maint', 'c_risk', 'pair_hits'])
                 for i, r in enumerate(rows):
                     sw.writerow([i, *r])
+            if not is_test:
+                _provisional()
             if save_episodes and (episode_traces == 'all' or tag in ('final', 'agent')):
                 write_episode_csv(out_dir / 'eval_episodes.csv', res['episodes'])
             if probes:

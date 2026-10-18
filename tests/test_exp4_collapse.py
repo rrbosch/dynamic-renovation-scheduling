@@ -324,6 +324,10 @@ def test_generator_75_configs_pass_protocol_v2():
     assert len(runs) == 90
     assert len(g.build(396_000)) == 36            # troubleshooting default: 2 seeds
     assert [r[2] for r in g.build(396_000, arms=['ANCHOR'])] == ['ANCHOR'] * 6
+    reg = g.posthoc_registry()                     # 2026-10-18 eval-only re-run (9 cut passes)
+    assert len(reg) == 9 and all(r['posthoc_only'] and r['skip_existing'] for r in reg)
+    assert all((g.ROOT / r['config']).exists() for r in reg)
+    assert {r['block'] for r in reg} == {'posthoc:AR', 'posthoc:GOEX', 'posthoc:POPART'}
     arms = {r[2] for r in runs}
     assert arms == {'MASK', 'AR', 'POPART', 'SYMLOG', 'GOEX', 'ANCHOR'}
     insts = {r[1]['instance'] for r in runs}

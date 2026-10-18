@@ -300,3 +300,53 @@ def test_run_task_posthoc_only_entry_dry_run(tmp_path):
                        capture_output=True, text=True, cwd=str(ROOT), timeout=120)
     assert r.returncode == 0, r.stderr
     assert 'posthoc_only' in r.stdout and '--dry-run' in r.stdout
+
+
+def test_posthoc_provisional_selection_survives_kill(ns_dir, monkeypatch):
+    """2026-10-18: a pass killed by the walltime mid-snapshot leaves a PROVISIONAL
+    selected.json (best validation entry so far, no test evaluation); process_results
+    --policy selected then falls back to the final policy with the source
+    'posthoc(selection pending)'; the eval-only re-run (skip_existing) completes
+    the record; _PROJ_SAFETY scales the deadline projection."""
+    import experiments.evaluate_checkpoints as ec
+    cfgd = _ts_only_cfg('_exp3b_fix_test/prov', budget=30.0)
+    env, agent, trainer = _build(cfgd)
+    trainer.train()
+    trainer.logger.save_agent(agent)
+    run_dir = ns_dir / 'prov'
+    snaps = sorted((run_dir / 'snapshots').glob('t_*s'))
+    assert len(snaps) >= 3
+    cfgp = ROOT / 'configs' / '_exp3b_fix_test_prov.json'
+    cfgp.write_text(json.dumps(cfgd))
+    real_cs = ec.cost_summary                # called once per evaluated entry
+    calls = []
+
+    def killing_cs(*a, **k):
+        calls.append(a)
+        if len(calls) == 4:                 # final test, final_val, 1st snapshot, then "walltime"
+            raise RuntimeError('walltime')
+        return real_cs(*a, **k)
+    monkeypatch.setattr(ec, 'cost_summary', killing_cs)
+    try:
+        with pytest.raises(RuntimeError):
+            ec.posthoc_eval(str(cfgp), n_episodes=3, snapshot_eval_episodes=2,
+                            save_episodes=True, probes=False, select_on_validation=True)
+        sj = json.loads((run_dir / 'selected.json').read_text())
+        assert sj['provisional'] is True and sj['test_dir'] is None
+        assert sj['n_candidates'] == 2 and sj['tag'] in ('final_val', 'interval', 'TS', 'PT')
+        assert not (run_dir / 'posthoc_eval_selected' / 'eval_summary.csv').exists()
+        from experiments import process_results as pr
+        pr.process('_exp3b_fix_test', baseline=None, policy='selected')
+        assert pr._EVAL_SOURCE['prov'] == 'posthoc(selection pending)'
+        monkeypatch.setattr(ec, 'cost_summary', real_cs)
+        res = ec.posthoc_eval(str(cfgp), n_episodes=3, snapshot_eval_episodes=2,
+                              save_episodes=True, probes=False, select_on_validation=True,
+                              skip_existing=True)
+        sj = json.loads((run_dir / 'selected.json').read_text())
+        assert 'provisional' not in sj and sj['n_candidates'] == len(snaps) + 1
+        assert res['selected']['tag'] == sj['tag']
+        pr.process('_exp3b_fix_test', baseline=None, policy='selected')
+        assert pr._EVAL_SOURCE['prov'].startswith('selected')
+        assert ec._PROJ_SAFETY >= 1.0
+    finally:
+        cfgp.unlink(missing_ok=True)

@@ -67,7 +67,10 @@ def _episode_costs(run_dir: Path) -> np.ndarray | None:
         if sj.exists():
             try:
                 _sel = json.loads(sj.read_text())
-                if _sel.get('tag') == 'final_val':      # the final agent won selection
+                if _sel.get('provisional'):             # pass killed before the test eval
+                    candidates.append((run_dir / 'posthoc_eval' / 'eval_summary.csv',
+                                       'posthoc(selection pending)'))
+                elif _sel.get('tag') == 'final_val':    # the final agent won selection
                     candidates.append((run_dir / 'posthoc_eval' / 'eval_summary.csv',
                                        'selected=final'))
             except Exception:

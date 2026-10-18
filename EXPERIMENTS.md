@@ -1138,6 +1138,43 @@ Default arms are bit-identical to b1b4dc1 (checked on a seeded sf20 episode + up
 Tests: `tests/test_exp4_collapse.py`, `tests/test_goexplore.py`. Dispatch: `WALLTIME=120:00:00 bash hpc/submit.sh
 hpc/registries/exp4_collapse.json 0-29` after extracting `exp4-collapse_sync.tar.gz`.
 
+**exp4-collapse results (download 2026-10-18; write-up `RL Paper/notes/exp4-collapse-results-2026-10-18.md`).**
+30 runs complete (ANCHOR not in this archive). Validation-selected policy, seed mean of 2, × DP floor
+(ana20 4.09 B, ana40 4.26 B, ana40_mk 5.70 B); control = exp4_arteries `T` (5 seeds):
+- ana20: T 1.41× | **MASK 1.27×** | AR 1.42× | POPART 1.45× | GOEX 1.47× | SYMLOG 1.64× (+16 % vs T).
+- ana40: T 43× (final) | **SYMLOG 2.33× (2.29–2.37)** | MASK 3.2× (2.4–4.0) | AR 10.4× (s42; s43 pending) |
+  POPART 7.3× (s42; s43 pending) | GOEX both pending (best scored snapshots 8–10×).
+- ana40_mk: T 52× (final) | **SYMLOG 2.87× (2.77–2.98)** | MASK 3.5× (3.0–3.9) | POPART 9.1× (s43; s42
+  pending) | AR both pending (5.9–6.8×) | GOEX both pending (5.3–10×).
+Classification (seed policy above): **SYMLOG fixed** at both N = 40 instances without instance knowledge
+(selected policies close no pair: eval pair hits 0.00–0.08; cost split travel ≈ maintenance ≈ 0.45–0.50,
+risk 0.04–0.05); **MASK fixed** by construction (confirms the pairs as trigger) but its ana40 validation
+curves still swing 16–220 B for 46 h and its selected policies keep 0.16–0.51 risk — the pairs are the
+largest, not the only, heavy-tail event; **AR, POPART, GOEX not fixed** (no scored snapshot below 5.9×;
+training entropy stuck at 13.7–14.1 nats over 40 assets = 0.34 nats/asset for 110 h, the same plateau as
+every exp4 T/HT_PT_T run at N = 40; SYMLOG falls to 4–6, MASK to 7–9). Mechanism: a reward-scale /
+heavy-tail problem — the Welford σ is set by the 80 B pair epochs, normal epochs get ≈ 0 advantage, the
+only signal is "renovating → disaster"; symlog maps the pair epoch to ≈ 7–8 and a normal epoch to ≈ 1–2,
+the normal-regime gradient survives, the agent learns to avoid pairs itself (training pair hits 13–17 →
+0.2–0.4 per episode in the first quarter). GOEX ran as designed (20 % restarts, archive 512, priorities
+2.9 → 0.75) and is the worst arm: restarts in catastrophic states make the batch returns heavier-tailed.
+AR's initial policy equals the factorised one (checked: 9.5 vs 10.0 renovation starts at t = 0) but its
+early pair hits are 2–3× the others'. Speed: SYMLOG/MASK 1900–2500 ep/h at N = 40 vs 1000–1300 for the
+rest (fewer closures → faster TAP). **9 runs (AR/GOEX/POPART at N = 40) have no `selected.json`**: the
+in-job post-hoc pass projected snapshot durations from the slowest per-episode time seen so far, a
+collapsed snapshot is slower than anything before it, and the walltime killed the pass mid-snapshot
+before the selection step. Fixed 2026-10-18 (`experiments/evaluate_checkpoints.py`): projection ×
+`_PROJ_SAFETY` 1.5; a **provisional `selected.json`** after every scored validation entry
+(`process_results` falls back to the final policy labelled `posthoc(selection pending)`); eval-only
+registry `python configs/gen_exp4_collapse.py --posthoc` → `WALLTIME=24:00:00 bash hpc/submit.sh
+hpc/registries/exp4_collapse_posthoc.json 0-8` (scored snapshots kept; does not change the
+classification). Tests: `test_posthoc_provisional_selection_survives_kill`, generator test extended.
+Proposal (Robbert's call): symlog in the base protocol for N ≥ 40 and the exp4 ladder arms rerun on it at
+ana40/ana40_mk (2 seeds); a symlog scale sweep k ∈ {1, 10, 100} × mean c_ren on ana20 + ana40 (12 runs)
+to recover the +16 % at N = 20; MDP options A/B for the pairs lose urgency; add DreamerV3 (symlog) and
+PopArt to the literature. Residual gap 2.3–3.0× at N = 40 vs 1.27–1.47× at N = 20 = the scaling problem
+for the curriculum/surrogate arms on a symlog base.
+
 **Instance acceptance audit (2026-10-12).** `experiments/instance_audit.py` turns every problem that
 cost a batch into a check with a threshold: C1 zone cuts (single and pair), C2 parameters /
 concurrency / risk-rule presence, C3 hub criterion and first-order travel share, C4 risk rule

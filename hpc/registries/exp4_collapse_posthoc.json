@@ -1,0 +1,74 @@
+[
+ {
+  "config": "configs/exp4c_ana40_AR_s43.json",
+  "run_name": null,
+  "seed": null,
+  "posthoc_only": true,
+  "skip_existing": true,
+  "block": "posthoc:AR"
+ },
+ {
+  "config": "configs/exp4c_ana40_GOEX_s42.json",
+  "run_name": null,
+  "seed": null,
+  "posthoc_only": true,
+  "skip_existing": true,
+  "block": "posthoc:GOEX"
+ },
+ {
+  "config": "configs/exp4c_ana40_GOEX_s43.json",
+  "run_name": null,
+  "seed": null,
+  "posthoc_only": true,
+  "skip_existing": true,
+  "block": "posthoc:GOEX"
+ },
+ {
+  "config": "configs/exp4c_ana40_POPART_s43.json",
+  "run_name": null,
+  "seed": null,
+  "posthoc_only": true,
+  "skip_existing": true,
+  "block": "posthoc:POPART"
+ },
+ {
+  "config": "configs/exp4c_ana40_mk_AR_s42.json",
+  "run_name": null,
+  "seed": null,
+  "posthoc_only": true,
+  "skip_existing": true,
+  "block": "posthoc:AR"
+ },
+ {
+  "config": "configs/exp4c_ana40_mk_AR_s43.json",
+  "run_name": null,
+  "seed": null,
+  "posthoc_only": true,
+  "skip_existing": true,
+  "block": "posthoc:AR"
+ },
+ {
+  "config": "configs/exp4c_ana40_mk_GOEX_s42.json",
+  "run_name": null,
+  "seed": null,
+  "posthoc_only": true,
+  "skip_existing": true,
+  "block": "posthoc:GOEX"
+ },
+ {
+  "config": "configs/exp4c_ana40_mk_GOEX_s43.json",
+  "run_name": null,
+  "seed": null,
+  "posthoc_only": true,
+  "skip_existing": true,
+  "block": "posthoc:GOEX"
+ },
+ {
+  "config": "configs/exp4c_ana40_mk_POPART_s42.json",
+  "run_name": null,
+  "seed": null,
+  "posthoc_only": true,
+  "skip_existing": true,
+  "block": "posthoc:POPART"
+ }
+]
