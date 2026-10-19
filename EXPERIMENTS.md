@@ -1175,6 +1175,49 @@ to recover the +16 % at N = 20; MDP options A/B for the pairs lose urgency; add 
 PopArt to the literature. Residual gap 2.3–3.0× at N = 40 vs 1.27–1.47× at N = 20 = the scaling problem
 for the curriculum/surrogate arms on a symlog base.
 
+**Barcelona instance family (2026-10-19, Robbert's choice after the network brainstorm; commit 3af1141).**
+Why: the exp4 catastrophe is a cut artefact of Anaheim's sparse skeleton (through-nodes of degree
+2-4, 10 of 38 zones on a single connector, 25 of 568 interior links cut the zone set alone; average
+v/c 0.30). Barcelona (TNTP, 110 zones / 1020 nodes / 2522 links / 184,680 trips/h) is a grid with
+ring roads and radial spines: degree-4 through-nodes dominate, 61 zones attach by 3+ connectors,
+7 of 1509 interior links are zone cuts; congested spines (v/c up to 1.9) over a light grid (+10 %
+total travel time over free flow). Verified before the choice (standalone solver): 40 single
+closures cost 0.07-2.8 % of total travel time (7x spread), 40 pair closures have synergy 0.8-1.13.
+Winnipeg (more congested, +15 %, degree-3, 57 single-connector zones, 41 % uncongestible links) was
+the runner-up; Sioux Falls/Eastern Massachusetts/Chicago Sketch/Berlin subareas rejected (size,
+load or no hierarchy). No node coordinates exist for Barcelona anywhere public (repository issue
+#49 open since 2022): figures use a lattice-anchored approximate georeference
+(`RL Paper/notes/figures/Barcelona_georef_approx.png`) or schematics.
+Code: `env/network.py load_barcelona` — the TNTP file stores capacity 1 and b = beta / c^p with a
+PER-LINK exponent p (4.1-16.8; 140 links at 16.8 behave like a hard capacity wall); the loader
+recovers c = (0.15 / b)^(1/p) and sets `bpr_nu` to the (E,) exponent array, so eta_ren / eta_load on
+the capacity equal b * eta^-p on the coefficient; the 565 connector edges (b = 0) get capacity 1e9.
+`env/tap.py`: per-edge exponent in the compiled line search (scalar networks broadcast, Anaheim
+flows unchanged). `load_network()` dispatch used by configs / instance_audit / process_results /
+link_synergy. TAP cost on the laptop: 1.6 s per solve at gap 1e-2, 4 s at 1e-3 (Anaheim 0.1 s);
+audit C7: 0.5-0.9 s per step warm-started, 1.7-2.8 min per 200-epoch episode single-threaded.
+Instances `configs/gen_bcn_instances.py` -> `instances/instance_bcn{20,40,80}[_mk].json` (exp3
+recipe for everything but the assets; lengths lognormal because the file has none). Asset
+selection = greedy demand-weighted ROUTE COVERAGE with diminishing returns over the equilibrium
+routes (value of a link = sum over OD routes through it of demand / (1 + assets already on the
+route)), constraints: congestible chain-merged through-links only, no through-graph bridge, no
+shared node with a selected asset (no trains along one street; 1050 picks rejected), no zone-cut
+pair (19 rejected), and a HUB SCREEN by closure TAP (q = closure travel over one renovation / c_ren
+<= 5; 45 rejections = 3 links around node 1009 whose closure costs 54-327 M EUR per epoch, up to
+163x the median — a practical cut the zone-component check cannot see). Result: nested 80 assets,
+route demand covered 58 / 74 / 86 % at N = 20 / 40 / 80, q max 2.6, median 0.34.
+Audit (`results/_instance_audit_bcn/`, 37 min, `--episodes 2`, no clairvoyant yet): all six
+instances WARN, never FAIL. PASS: C1 cuts (none, singles or pairs), C2 parameters (concurrency
+3.6-3.9), C3 hub criterion (max q 2.1), C4 risk rule reproduced and abandonment never pays
+(ratio 1.15-1.16; no asset lifted above the 10 k floor), C5 risk share 0-6 %, no travel spikes,
+do-nothing / reactive 75-109x, tail risk 0-5 %, C7 TAP time. WARN: **C3 first-order travel share
+0.29-0.33 and C5 reactive split travel 0.30-0.36 / maintenance 0.60-0.68 / risk 0-0.06** — below the
+decision #15 target travel > maintenance > risk (Anaheim: 53-67 %). Barcelona's published demand
+is light for the city (median v/c 0.15), so a closure costs less relative to construction.
+Remedy options for Robbert: scale the OD matrix (physical: the file's peak hour is light; needs a
+`demand_scale` instance key) or raise `traffic_cost_factor` beyond 10 (a fudge); sensitivity of the
+C3 share to the demand scale (bcn40, 80 closure solves per point): x1.00 share 0.32, closure max/median 6.8x, q max 2.1, network travel time +10 % over free flow, 1.4 s per solve; x1.25: 0.42, 8.1x, 3.7, +19 %, 3.1 s; x1.50: 0.54, 13.3x, 7.2 (a hub reappears: the selection must be regenerated under the screen), +34 %, 5.1 s; x2.00: 0.75, 32x, 23.4, +90 %, 7.6 s. Proposal: `demand_scale` 1.3 (travel ~ maintenance, no new hubs, TAP ~2x) with regeneration under the hub screen — Robbert's call; heavier scaling buys travel share with catastrophe risk and TAP time.
+
 **Instance acceptance audit (2026-10-12).** `experiments/instance_audit.py` turns every problem that
 cost a batch into a check with a threshold: C1 zone cuts (single and pair), C2 parameters /
 concurrency / risk-rule presence, C3 hub criterion and first-order travel share, C4 risk rule
