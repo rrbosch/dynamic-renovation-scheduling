@@ -106,11 +106,9 @@ def structural_audit(inst_path, report: Report | None = None, net=None, inst=Non
     inst = inst or json.loads(inst_path.read_text())
     rep = report or Report(inst_path.stem)
     if net is None:
-        if inst.get('network', 'anaheim') == 'anaheim':
-            from env.network import load_anaheim as _load
-        else:
-            from env.network import load_sioux_falls as _load
-        net = _load(n_assets=inst['n_assets'], asset_links=inst.get('asset_links'))
+        from env.network import load_network
+        net = load_network(inst.get('network', 'anaheim'), n_assets=inst['n_assets'],
+                           asset_links=inst.get('asset_links'))
     n = int(inst['n_assets'])
 
     # C1 connectivity

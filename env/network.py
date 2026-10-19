@@ -18,7 +18,10 @@ class NetworkData:
     nominal_capacities: np.ndarray  # (E,) float
     asset_indices: np.ndarray    # (N,) int — representative (forward) edge per asset
     bpr_beta: float = 0.15
-    bpr_nu: float = 4.0
+    # bpr_nu: one exponent for every edge (Sioux Falls, Anaheim) or an (E,) array
+    # (Barcelona: the TNTP file carries a per-link exponent; env/tap.py and every
+    # BPR evaluation broadcast over edges)
+    bpr_nu: float | np.ndarray = 4.0
     # Each asset is one *bidirectional link* = a set of directed edges (both
     # directions of a physical road). asset_edges[i] holds every directed-edge
     # index controlled by asset i; renovating/restricting the asset reduces the
@@ -286,6 +289,107 @@ def load_anaheim(n_assets: int = 20, asset_links=None) -> NetworkData:
         link_edges=link_edges,
         first_thru_node=first_thru,
     )
+
+
+def _parse_tntp_net_bpr(path):
+    """Parse a TNTP _net.tntp file INCLUDING the per-link BPR columns.
+
+    Returns (edge_list (E,2) 0-indexed, free_flow_tt (E,), capacity (E,),
+    b (E,), power (E,), n_nodes, n_zones, first_thru_node (0-indexed)).
+    """
+    n_zones = n_nodes = first_thru = 0
+    rows = []
+    with open(path) as f:
+        for line in f:
+            line = line.strip()
+            if line.startswith('<NUMBER OF ZONES>'):
+                n_zones = int(line.split('>')[1].split()[0])
+            elif line.startswith('<NUMBER OF NODES>'):
+                n_nodes = int(line.split('>')[1].split()[0])
+            elif line.startswith('<FIRST THRU NODE>'):
+                first_thru = int(line.split('>')[1].split()[0]) - 1
+            elif not line or line.startswith('<') or line.startswith('~'):
+                continue
+            else:
+                parts = line.rstrip(';').split()
+                if len(parts) >= 7:
+                    rows.append((int(parts[0]) - 1, int(parts[1]) - 1, float(parts[2]),
+                                 float(parts[4]), float(parts[5]), float(parts[6])))
+    arr = np.array(rows, dtype=float)
+    return (arr[:, :2].astype(int), arr[:, 3], arr[:, 2], arr[:, 4], arr[:, 5],
+            n_nodes, n_zones, first_thru)
+
+
+BARCELONA_UNCONGESTED_CAP = 1e9   # zone connectors (b = 0): no congestion term
+
+
+def load_barcelona(n_assets: int = 20, asset_links=None) -> NetworkData:
+    """Barcelona network from the bundled TNTP files (env/data/Barcelona_*.tntp;
+    bstabler/TransportationNetworks, 2026-10-19).
+
+    1020 nodes (first 110 = zone centroids, honoured via first_thru_node), 2522
+    directed edges = 1798 bidirectional links, 110 zones, 184,680 trips/h, free-
+    flow times in minutes. The file stores capacity = 1 and folds the real
+    capacity into a per-link coefficient b = beta / c^p with a PER-LINK exponent
+    p (4.1-16.8); 565 zone-connector edges have b = 0 (uncongestible). The
+    loader recovers c_e = (bpr_beta / b_e)^(1/p_e) with the global bpr_beta =
+    0.15 and sets bpr_nu = p (an (E,) array), so bpr_beta * (f / c_e)^p_e ==
+    b_e * f^p_e exactly and the eta_ren / eta_load capacity factors act as
+    b_e * eta^-p_e. Connector edges get a very large capacity and p = 4.
+    Asset semantics identical to load_anaheim (one bidirectional link per
+    asset; ``asset_links`` selects links, else the first n_assets).
+    """
+    from pathlib import Path
+    data = Path(__file__).resolve().parent / 'data'
+    edge_list, free_flow_tt, _cap1, b, power, n_nodes, n_zones, first_thru = \
+        _parse_tntp_net_bpr(data / 'Barcelona_net.tntp')
+    od_matrix = _parse_tntp_trips(data / 'Barcelona_trips.tntp', n_zones)
+    n_edges = len(edge_list)
+    beta = 0.15
+    cong = (b > 0) & (power > 0)
+    caps = np.full(n_edges, BARCELONA_UNCONGESTED_CAP)
+    with np.errstate(divide='ignore', over='ignore'):
+        caps[cong] = (beta / b[cong]) ** (1.0 / power[cong])
+    nu = np.where(cong, power, 4.0).astype(float)
+
+    link_edges = _pair_bidirectional_links(edge_list)
+    n_links = len(link_edges)
+    if asset_links is None:
+        if not (1 <= n_assets <= n_links):
+            raise ValueError(
+                f"n_assets must be between 1 and {n_links} (bidirectional links), "
+                f"got {n_assets}")
+        asset_links = list(range(n_assets))
+    asset_edges, asset_indices = _asset_edges_from_links(link_edges, asset_links)
+
+    return NetworkData(
+        n_edges=n_edges,
+        n_nodes=n_nodes,
+        n_assets=len(asset_edges),
+        edge_list=edge_list,
+        od_matrix=od_matrix,
+        free_flow_tt=free_flow_tt,
+        nominal_capacities=caps,
+        asset_indices=asset_indices,
+        asset_edges=asset_edges,
+        link_edges=link_edges,
+        bpr_beta=beta,
+        bpr_nu=nu,
+        first_thru_node=first_thru,
+    )
+
+
+NETWORK_LOADERS = {'sioux_falls': load_sioux_falls, 'anaheim': load_anaheim,
+                   'barcelona': load_barcelona}
+
+
+def load_network(name: str, n_assets: int = 20, asset_links=None) -> NetworkData:
+    """Dispatch by the instance's ``network`` key (sioux_falls | anaheim | barcelona)."""
+    try:
+        loader = NETWORK_LOADERS[name]
+    except KeyError:
+        raise ValueError(f"Unknown network: {name!r} (known: {sorted(NETWORK_LOADERS)})") from None
+    return loader(n_assets=n_assets, asset_links=asset_links)
 
 
 def load_amsterdam() -> NetworkData:

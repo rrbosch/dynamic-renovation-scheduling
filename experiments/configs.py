@@ -141,10 +141,10 @@ def build_experiment(config: ExperimentConfig):
     if config.network == 'sioux_falls':
         network = load_sioux_falls(
             n_assets=inst['n_assets'], asset_links=inst.get('asset_links'))
-    elif config.network == 'anaheim':
-        from env.network import load_anaheim
-        network = load_anaheim(
-            n_assets=inst['n_assets'], asset_links=inst.get('asset_links'))
+    elif config.network in ('anaheim', 'barcelona'):
+        from env.network import load_network
+        network = load_network(
+            config.network, n_assets=inst['n_assets'], asset_links=inst.get('asset_links'))
     elif config.network == 'amsterdam':
         network = load_amsterdam()
     else:

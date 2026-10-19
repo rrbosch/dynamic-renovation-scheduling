@@ -199,11 +199,9 @@ def _pair_partner_for_run(rd: Path):
         if inst_p not in _PAIR_CACHE:
             inst = json.loads((_ROOT / inst_p).read_text())
             from env.zone_pairs import partner_matrix, zone_splitting_pairs
-            if cfg.get('network', 'anaheim') == 'anaheim':
-                from env.network import load_anaheim as _load
-            else:
-                from env.network import load_sioux_falls as _load
-            net = _load(n_assets=inst['n_assets'], asset_links=inst.get('asset_links'))
+            from env.network import load_network
+            net = load_network(cfg.get('network', 'anaheim'), n_assets=inst['n_assets'],
+                               asset_links=inst.get('asset_links'))
             pairs = zone_splitting_pairs(net)
             T = int(round(float(inst['years']) / float(inst['dt'])))
             _PAIR_CACHE[inst_p] = (partner_matrix(pairs, net.n_assets), T)

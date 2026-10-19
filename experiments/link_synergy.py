@@ -51,10 +51,10 @@ def load_network(network: str, n_assets: int = 1):
     """Resolve a network name to its loader (shared by the instance builders)."""
     if network == "sioux_falls":
         return load_sioux_falls(n_assets=n_assets)
-    if network == "anaheim":
-        from env.network import load_anaheim
-        return load_anaheim(n_assets=n_assets)
-    raise ValueError(f"unknown network '{network}' (expected sioux_falls | anaheim)")
+    if network in ("anaheim", "barcelona"):
+        from env.network import load_network as _load
+        return _load(network, n_assets=n_assets)
+    raise ValueError(f"unknown network '{network}' (expected sioux_falls | anaheim | barcelona)")
 
 
 def compute_synergy(network: str = "sioux_falls", eta_ren: float = ETA_REN,

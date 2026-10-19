@@ -130,6 +130,8 @@ def _dijkstra_numba(source: int, row_ptr, col_idx, edge_id, costs, n_nodes: int,
 def _fw_line_search(flows, direction, capacities, tt0, beta, nu, n_iter=30):
     """
     Frank-Wolfe line search via bisection on dB/dα = Σ tt_e(f+α·d)·d_e = 0.
+    ``nu`` is an (E,) array (per-edge BPR exponent; a scalar network exponent is
+    broadcast by the caller — Barcelona carries one exponent per link).
     dB/dα is strictly increasing (Beckmann is convex), so bisection finds the
     exact root.  30 iterations → precision ~1e-9, far below FW gap tolerance.
     """
@@ -140,7 +142,7 @@ def _fw_line_search(flows, direction, capacities, tt0, beta, nu, n_iter=30):
     for e in range(n):
         c_e = capacities[e]
         ratio = flows[e] / c_e if c_e > 0.0 else 0.0
-        d_lo += tt0[e] * (1.0 + beta * ratio ** nu) * direction[e]
+        d_lo += tt0[e] * (1.0 + beta * ratio ** nu[e]) * direction[e]
     if d_lo >= 0.0:
         return 0.0
 
@@ -152,7 +154,7 @@ def _fw_line_search(flows, direction, capacities, tt0, beta, nu, n_iter=30):
             f_e = 0.0
         c_e = capacities[e]
         ratio = f_e / c_e if c_e > 0.0 else 0.0
-        d_hi += tt0[e] * (1.0 + beta * ratio ** nu) * direction[e]
+        d_hi += tt0[e] * (1.0 + beta * ratio ** nu[e]) * direction[e]
     if d_hi <= 0.0:
         return 1.0
 
@@ -167,7 +169,7 @@ def _fw_line_search(flows, direction, capacities, tt0, beta, nu, n_iter=30):
                 f_e = 0.0
             c_e = capacities[e]
             ratio = f_e / c_e if c_e > 0.0 else 0.0
-            d_mid += tt0[e] * (1.0 + beta * ratio ** nu) * direction[e]
+            d_mid += tt0[e] * (1.0 + beta * ratio ** nu[e]) * direction[e]
         if d_mid < 0.0:
             lo = mid
         else:
@@ -279,7 +281,7 @@ class FastTAP:
         _fw_line_search(
             np.zeros(n_edges), np.zeros(n_edges),
             np.ones(n_edges), np.ones(n_edges),
-            0.15, 4.0,
+            0.15, np.full(n_edges, 4.0),
         )
 
     def set_rel_gap(self, rel_gap_tol: float) -> None:
@@ -304,8 +306,9 @@ class FastTAP:
         tt0 = net.free_flow_tt
         od = net.od_matrix
         beta = net.bpr_beta
-        nu = net.bpr_nu
         n_edges = net.n_edges
+        # per-edge exponent array for the compiled line search (scalar networks broadcast)
+        nu = np.ascontiguousarray(np.broadcast_to(np.asarray(net.bpr_nu, dtype=np.float64), (n_edges,)))
         n_nodes = net.n_nodes
         n_zones = od.shape[0]
 
