@@ -1217,6 +1217,17 @@ is light for the city (median v/c 0.15), so a closure costs less relative to con
 Remedy options for Robbert: scale the OD matrix (physical: the file's peak hour is light; needs a
 `demand_scale` instance key) or raise `traffic_cost_factor` beyond 10 (a fudge); sensitivity of the
 C3 share to the demand scale (bcn40, 80 closure solves per point): x1.00 share 0.32, closure max/median 6.8x, q max 2.1, network travel time +10 % over free flow, 1.4 s per solve; x1.25: 0.42, 8.1x, 3.7, +19 %, 3.1 s; x1.50: 0.54, 13.3x, 7.2 (a hub reappears: the selection must be regenerated under the screen), +34 %, 5.1 s; x2.00: 0.75, 32x, 23.4, +90 %, 7.6 s. Proposal: `demand_scale` 1.3 (travel ~ maintenance, no new hubs, TAP ~2x) with regeneration under the hub screen — Robbert's call; heavier scaling buys travel share with catastrophe risk and TAP time.
+**Maintenance cost scale 0.37 (2026-10-20, Robbert: 'smallest change s.t. travel > maintenance > risk',
+instead of a demand scale).** `MAINT_COST_SCALE` in `configs/gen_bcn_instances.py`: c_ren / c_rep = 0.37 x
+50 k / 25 k EUR per metre. From the scale-1 audit (linear: the reactive heuristic is threshold-based and the
+risk base stays on its 10 k floor) the binding case was bcn80 first-order (scale < 0.409); 0.37 keeps 10 %
+margin there, one factor for the ladder. Assets, lengths and d_init identical (hub screen stays on the
+unscaled reference cost). Re-audit (`results/_instance_audit_bcn/`; scale-1 audit kept in
+`_instance_audit_bcn_scale1/`): first-order travel share 0.58 / 0.56 / 0.53 at N = 20 / 40 / 80; reactive
+split travel / maintenance / risk 0.56-0.60 / 0.39-0.44 / 0.00-0.01 (gamma), 0.50-0.55 / 0.36-0.40 / 0.10-0.11
+(markov). Everything PASS except C3 hub criterion WARN (max q 5.7 vs 5): q divides closure travel by
+construction, so cutting construction to 0.37 lifts every q by 2.7x; the hub signature (worst / median
+closure 7x) is unchanged. Proposal (not applied): express C3's hub check as worst / median closure.
 
 **Instance acceptance audit (2026-10-12).** `experiments/instance_audit.py` turns every problem that
 cost a batch into a check with a threshold: C1 zone cuts (single and pair), C2 parameters /

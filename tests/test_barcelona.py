@@ -99,6 +99,9 @@ def test_generator_selection_constraints(bcn):
                for c in sel for l in c)                             # no zone connectors
     inst = g.build_instance(20, sel, markov=False)
     assert inst['network'] == 'barcelona' and inst['n_assets'] == 20 and len(inst['asset_links']) == 20
+    assert np.allclose(inst['c_ren'], g.MAINT_COST_SCALE * 50_000.0 * np.asarray(inst['asset_lengths_m']))
+    assert np.allclose(inst['c_rep'], g.MAINT_COST_SCALE * 25_000.0 * np.asarray(inst['asset_lengths_m']))
     for p in sorted(ROOT.glob('instances/instance_bcn*.json')):
         d = json.loads(p.read_text())
         assert d['network'] == 'barcelona' and len(d['asset_links']) == d['n_assets']
+        assert d['comments']['maint_cost_scale'] == g.MAINT_COST_SCALE

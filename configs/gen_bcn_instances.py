@@ -62,8 +62,17 @@ NETWORK = 'barcelona'
 # over one expected renovation (K_EPOCHS epochs) / expected c_ren, and rejected above
 # HUB_Q_MAX (= the audit's C3 WARN level X_HUB_WARN; FAIL at 50).
 HUB_Q_MAX = 5.0
+# Maintenance cost scale (2026-10-20, Robbert: 'smallest change s.t. travel > maintenance > risk'):
+# c_ren and c_rep = MAINT_COST_SCALE x the exp3 unit costs (50 k / 25 k EUR per metre). The first
+# audit at scale 1 gave travel / maintenance 0.41-0.50 first-order and 0.47-0.57 under the reactive
+# heuristic; the binding case (bcn80, first-order) needs a scale below 0.409. 0.37 keeps a 10 %
+# margin there, one factor for the whole ladder (equal cost per metre across rungs). Risk stays
+# below maintenance for any scale above 0.10. The hub screen below stays on the UNSCALED reference
+# construction cost so the asset selection is identical to the scale-1 ladder.
+MAINT_COST_SCALE = 0.37
 K_EPOCHS = 8                                          # decision #15 k_years 4 / dt 0.5
-C_REN_EXPECTED = 50_000.0 * g3.PER_N[max(SIZES)]['lengths_mean']   # EUR, lengths_mean 795 m
+C_REN_EXPECTED = 50_000.0 * g3.PER_N[max(SIZES)]['lengths_mean']   # EUR, lengths_mean 795 m; reference,
+                                                                   # deliberately NOT x MAINT_COST_SCALE
 
 
 def _closure_cost_per_epoch(net, tap, base_tt_flow, edges):
@@ -203,6 +212,8 @@ def build_instance(n, selected, markov: bool):
     rng = np.random.default_rng(g3.SEED + n)       # twins share the rng seed, as in exp3
     inst = g3._build_instance(n, selected, rng, markov)
     inst['network'] = NETWORK
+    inst['c_ren'] = [MAINT_COST_SCALE * x for x in inst['c_ren']]
+    inst['c_rep'] = [MAINT_COST_SCALE * x for x in inst['c_rep']]
     inst['comments'].update({
         'suite': 'bcn (Barcelona family, 2026-10-19)',
         'selection': 'greedy demand-weighted route coverage with diminishing returns over the '
@@ -210,6 +221,9 @@ def build_instance(n, selected, markov: bool):
                      'bridge, congestible chain-merged links only (configs/gen_bcn_instances.py)',
         'candidate_set': getattr(build_instance, 'selection_info', None),
         'lengths_note': 'TNTP Barcelona has no link lengths: lognormal draw as in exp3',
+        'maint_cost_scale': MAINT_COST_SCALE,
+        'maint_cost_note': 'c_ren / c_rep = scale x 50 k / 25 k EUR per metre: travel > maintenance > risk '
+                           '(2026-10-20; binding case bcn80 first-order needs scale < 0.409)',
     })
     return inst
 
