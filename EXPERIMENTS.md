@@ -1247,6 +1247,33 @@ the floors add ~8-10 min of exact evaluation per episode on top of the search bu
 Process: `python experiments/process_results.py --namespace exp5 --baseline T --policy selected`
 (+ `--namespace exp5_clairvoyant`). Bundle `exp5-bcn-symlog_sync.tar.gz`.
 
+**Algorithm B TAP backend (2026-10-21, `env/tap_algb.py`, `make_tap(..., backend='algb')`).** Why: on Barcelona the
+Frank-Wolfe FastTAP costs 0.5-0.9 s per env step, the throughput risk of the Barcelona family. Two causes measured:
+the compiled Dijkstra scans all nodes (O(N^2): 73 ms per all-or-nothing pass on Barcelona vs 8.6 ms with a heap) and
+FW converges sublinearly (its previous-flow warm start saves ~1.5x at gap 1e-3). Algorithm B (Dial 2006; Nie 2010
+notation) keeps per-origin acyclic bushes and origin flows across solves: bush update (drop unused off-min-tree
+links, add shortcuts against longest-path labels), Newton flow shifts between the max- and min-cost segments per
+node in reverse topological order, heap Dijkstra for the relative gap (same definition as FastTAP), TNTP first-thru
+rule, per-edge BPR exponent. Verified (`tests/test_tap_algb.py`, 6): same equilibrium as FW on Sioux Falls and
+Barcelona (Beckmann objective no worse than FW at 1e-4; TTT within 1e-3), per-origin flow conservation, warm solve
+= cold solve (Beckmann within 1e-6), bushes stay acyclic, env step on sf20 matches the fast backend. Speed test
+(`experiments/benchmark_tap_algb.py`, bcn80 assets, 100 consecutive solves with 1-4 closures at 5 % capacity,
+laptop; mean ms per solve):
+
+| gap | sequence | FW (today) | FW + heap Dijkstra | AlgB warm | AlgB cold |
+|---|---|---|---|---|---|
+| 1e-2 | walk (one closure changes per step) | 576 | 83 | **57** | 126 |
+| 1e-2 | independent random sets | 647 | 103 | **96** | 131 |
+| 1e-3 | walk | 2851 | 422 | **107** | 280 |
+| 1e-3 | independent | 2978 | 451 | **186** | 277 |
+
+Algorithm B is 10x (training gap) and 27x (evaluation gap) faster than today's solver along an episode-like walk,
+1.5-4x faster than FW with the heap fix; TTT errors against a gap-1e-6 reference are within the tolerance for all
+solvers (AlgB mean 2.7e-3 at 1e-2, 4.8e-4 at 1e-3). A convergence check (110 heap Dijkstras) costs 9.1 ms, about a
+third of an AlgB solve at 1e-2, so TAPAS (not built) could save little at these gaps. Not yet the default:
+switching exp5's `tap_backend` to 'algb' (and the floors) before dispatch is Robbert's call; within training each
+episode's env and TAP are rebuilt in a fresh worker, so the bushes warm-start only within an episode.
+
 **Instance acceptance audit (2026-10-12).** `experiments/instance_audit.py` turns every problem that
 cost a batch into a check with a threshold: C1 zone cuts (single and pair), C2 parameters /
 concurrency / risk-rule presence, C3 hub criterion and first-order travel share, C4 risk rule

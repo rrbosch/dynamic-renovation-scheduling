@@ -375,6 +375,8 @@ def make_tap(network: NetworkData, backend: str = 'fast',
     Returns the requested TAP backend.
 
     backend='fast'   FastTAP — numba JIT-compiled Frank-Wolfe (default).
+    backend='algb'   AlgBTAP — Algorithm B (Dial 2006), origin-based bushes kept across solves
+                     (warm start); env/tap_algb.py (2026-10-21).
     backend='null'   NullTAP — zero flows, for curriculum pre-training.
     """
     if backend == 'fast':
@@ -384,8 +386,11 @@ def make_tap(network: NetworkData, backend: str = 'fast',
         if cache_size is not None:
             kw['cache_size'] = int(cache_size)
         return FastTAP(network, **kw)
+    if backend == 'algb':
+        from env.tap_algb import AlgBTAP
+        return AlgBTAP(network, rel_gap_tol=1e-3 if rel_gap_tol is None else float(rel_gap_tol))
     if backend == 'null':
         return NullTAP()
     raise ValueError(
-        f"Unknown TAP backend: {backend!r}. Valid options: 'fast', 'null'."
+        f"Unknown TAP backend: {backend!r}. Valid options: 'fast', 'algb', 'null'."
     )
