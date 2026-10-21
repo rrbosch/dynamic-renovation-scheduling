@@ -1273,6 +1273,15 @@ solvers (AlgB mean 2.7e-3 at 1e-2, 4.8e-4 at 1e-3). A convergence check (110 hea
 third of an AlgB solve at 1e-2, so TAPAS (not built) could save little at these gaps. Not yet the default:
 switching exp5's `tap_backend` to 'algb' (and the floors) before dispatch is Robbert's call; within training each
 episode's env and TAP are rebuilt in a fresh worker, so the bushes warm-start only within an episode.
+**Switched 2026-10-21 (Robbert): exp5 (all 96 configs, `configs/gen_exp5.py TAP_BACKEND`) and the synthesis
+paper's syn3 (all 113 configs; `configs/gen_synthesis_batch3.py TAP_BACKEND`, uncommitted synthesis work) run
+on 'algb'.** Regenerated configs differ from the 'fast' ones only in `tap_backend`; registries unchanged. Every
+caller reaches the solver via `make_tap` + `set_rel_gap` (GA search tolerance, PPO train/eval tolerance switch,
+audit); only `experiments/so_bound.py` (offline SO floors) imports a FastTAP kernel directly. AlgBTAP pickles
+for the spawn workers (2.6 MB on Barcelona) and re-solves an unchanged network in 2-12 ms. Unlike FastTAP it has
+no memo cache, so a repeated closure state is re-solved from the warm start (within tolerance, not bit-identical).
+exp5 and syn3 ship as ONE bundle (`hpc/make_sync.py --untracked --extra results/syn3_so`: tracked code at the
+branch head + the synthesis paper's uncommitted / untracked files + the SO floors syn3 reads).
 
 **Instance acceptance audit (2026-10-12).** `experiments/instance_audit.py` turns every problem that
 cost a batch into a check with a threshold: C1 zone cuts (single and pair), C2 parameters /

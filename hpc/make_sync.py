@@ -56,6 +56,32 @@ def tracked_files(include: set[str]) -> list[str]:
     return out
 
 
+def untracked_files(include: set[str]) -> list[str]:
+    """Untracked, not-ignored files (git ls-files --others --exclude-standard), minus the
+    excluded top-level folders. 2026-10-21: the synthesis paper's work is uncommitted by
+    rule (RL sessions never commit it) but must ship with the code it runs on."""
+    excl = EXCLUDE_TOP - include
+    out = []
+    for f in _git('ls-files', '-z', '--others', '--exclude-standard').split('\0'):
+        if f and f.split('/', 1)[0] not in excl and (ROOT / f).is_file():
+            out.append(f)
+    return out
+
+
+def extra_files(paths: list[str]) -> list[str]:
+    """Explicit files or folders (e.g. git-ignored results the runs read, results/syn3_so)."""
+    out = []
+    for p in paths:
+        q = ROOT / p
+        if q.is_dir():
+            out += [str(f.relative_to(ROOT)).replace('\\', '/') for f in sorted(q.rglob('*')) if f.is_file()]
+        elif q.is_file():
+            out.append(p.replace('\\', '/'))
+        else:
+            raise SystemExit(f'--extra {p}: no such file or folder')
+    return out
+
+
 def _payload(path: Path) -> bytes:
     data = path.read_bytes()
     suffix = path.suffix.lower() or path.name
@@ -64,8 +90,13 @@ def _payload(path: Path) -> bytes:
     return data
 
 
-def build(tag: str, out_dir: Path, include: set[str]) -> Path:
+def build(tag: str, out_dir: Path, include: set[str], untracked: bool = False,
+          extra: list[str] | None = None) -> Path:
     files = tracked_files(include)
+    n_tracked = len(files)
+    unt = untracked_files(include) if untracked else []
+    ext = extra_files(extra or [])
+    files = sorted(set(files) | set(unt) | set(ext))
     commit = _git('rev-parse', '--short', 'HEAD').strip()
     dirty = [ln for ln in _git('status', '--porcelain').splitlines() if ln.strip()]
     counts = Counter(f.split('/', 1)[0] if '/' in f else '(root)' for f in files)
@@ -73,7 +104,7 @@ def build(tag: str, out_dir: Path, include: set[str]) -> Path:
     manifest.write(f"sync tag:   {tag}\n")
     manifest.write(f"built:      {_dt.datetime.now().isoformat(timespec='seconds')}\n")
     manifest.write(f"commit:     {commit}{' (+ uncommitted changes below)' if dirty else ' (clean tree)'}\n")
-    manifest.write(f"files:      {len(files)}\n")
+    manifest.write(f"files:      {len(files)} ({n_tracked} tracked + {len(unt)} untracked + {len(ext)} extra)\n")
     manifest.write("per folder: " + ', '.join(f"{k} {v}" for k, v in sorted(counts.items())) + "\n")
     manifest.write("excluded:   " + ', '.join(sorted(EXCLUDE_TOP - include)) + "\n")
     manifest.write("extract:    tar -xzf " + f"{tag}_sync.tar.gz -C ~/Code_v2/\n")
@@ -103,10 +134,14 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__.split('\n')[0])
     ap.add_argument('tag', help='batch/content tag, e.g. exp3b-ladder-v2')
     ap.add_argument('--out', default=str(ROOT), help='output directory (default: repo root)')
+    ap.add_argument('--untracked', action='store_true',
+                    help='also pack untracked, not-ignored files (uncommitted synthesis work)')
+    ap.add_argument('--extra', nargs='*', default=[],
+                    help='explicit (possibly git-ignored) files or folders to pack, e.g. results/syn3_so')
     ap.add_argument('--include', nargs='*', default=[],
                     help=f'normally-excluded top-level folders to keep ({sorted(EXCLUDE_TOP)})')
     a = ap.parse_args()
-    out, n, commit, dirty, counts = build(a.tag, Path(a.out), set(a.include))
+    out, n, commit, dirty, counts = build(a.tag, Path(a.out), set(a.include), a.untracked, a.extra)
     mb = out.stat().st_size / 1048576
     print(f"wrote {out}  ({mb:.2f} MB, {n} files, commit {commit}"
           f"{', DIRTY: ' + str(len(dirty)) + ' uncommitted' if dirty else ', clean'})")

@@ -19,6 +19,8 @@ Seeds: 5 (42-46; paper-table protocol, seed policy 2026-10-13). The registry is 
 SEED-major, so indices 0-35 are seeds 42-43 on all instances and arms (a 2-seed pilot that is
 classification-grade on its own) and 36-89 add seeds 44-46.
 
+TAP backend: 'algb' (Algorithm B, warm-started bushes; 2026-10-21) for ladder and floors.
+
 Floors = gen_exp_clairvoyant's two solvers (PLBE-GA clairvoyant, DP/BCD, markov-aware) per
 instance, 27 h per episode (the 16-core x 5-day envelope). Barcelona's TAP is ~10x Anaheim's
 per solve (0.5-0.9 s warm at gap 1e-2 on the laptop), so the same budget buys fewer solver
@@ -55,12 +57,19 @@ PREFIX = 'exp5'
 NETWORK = 'barcelona'
 INSTANCES_5 = ('bcn20_mk', 'bcn40_mk', 'bcn80_mk')
 REWARD_TRANSFORM = 'symlog'
+# 2026-10-21 (Robbert): Algorithm B TAP (env/tap_algb.py, commit 15d6956) for every exp5 run. The
+# Frank-Wolfe FastTAP gave ~170 s per episode per worker on bcn20 (smoke), i.e. 35-45k episodes in
+# 110 h on 16 cores, against the 64k-175k exp4's ana20 T needed to get below 1.5x the floor;
+# Algorithm B is 10x faster per solve at the training gap and 27x at the evaluation gap (bcn80,
+# same equilibrium). Every caller reaches the solver through make_tap + set_rel_gap.
+TAP_BACKEND = 'algb'
 MAINT_COST_SCALE = 0.37            # must match configs/gen_bcn_instances.py (verified per instance)
 
 
 def _barcelona(cfg: dict) -> dict:
     cfg = copy.deepcopy(cfg)
     cfg['network'] = NETWORK
+    cfg['tap_backend'] = TAP_BACKEND
     return cfg
 
 

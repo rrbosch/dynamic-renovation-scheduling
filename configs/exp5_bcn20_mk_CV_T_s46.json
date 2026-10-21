@@ -1,6 +1,6 @@
 {
   "network": "barcelona",
-  "tap_backend": "fast",
+  "tap_backend": "algb",
   "seed": 46,
   "run_name": "exp5/bcn20_mk_CV_T_s46",
   "instance": "instances/instance_bcn20_mk.json",
