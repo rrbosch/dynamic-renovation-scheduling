@@ -1229,6 +1229,24 @@ split travel / maintenance / risk 0.56-0.60 / 0.39-0.44 / 0.00-0.01 (gamma), 0.5
 construction, so cutting construction to 0.37 lifts every q by 2.7x; the hub signature (worst / median
 closure 7x) is unchanged. Proposal (not applied): express C3's hub check as worst / median closure.
 
+**exp5 — PPO ablation ladder with symlog on the Barcelona markov instances (2026-10-20/21, READY TO
+DISPATCH).** Robbert: markov twins only for now. `configs/gen_exp5.py` -> 90 ladder configs
+(`hpc/registries/exp5_ladder.json`: T, HT_PT_T, HT_PT_TS_T, TS_T, CV_T, CVTS_T = the exp4_arteries arms,
+protocol v2, + `training.reward_transform = 'symlog'`, x bcn20_mk / bcn40_mk / bcn80_mk x seeds 42-46;
+110 h in 120 h; validation selection; ~173k SBU) and 6 floor configs (`hpc/registries/exp5_clairvoyant.json`:
+GA 0-2, DP/BCD 3-5, 27 h per episode, ~12k SBU). The ladder registry is SEED-MAJOR: 0-35 = seeds 42-43
+(a classification-grade 2-seed pilot), 36-89 = seeds 44-46. Both rollout paths (agent and heuristic-driven
+PT) and the curriculum plateau signals read the symlog reward. Smoke (bcn20_mk, real TAP, 4-minute budgets,
+2 workers): all six arms train, run the in-job post-hoc pass and write `selected.json`; GA and DP floors
+write their online traces. Timing notes from the smoke: the HT_PT arms evaluate the tuned heuristic on the
+exact env (n_eval_episodes) before PT starts — ~2.5 min per episode on Barcelona, minutes on 16 workers;
+the floors add ~8-10 min of exact evaluation per episode on top of the search budget (4 waves x (27 h +
+10 min) fits 120 h). Dispatch:
+`WALLTIME=120:00:00 bash hpc/submit.sh hpc/registries/exp5_clairvoyant.json 0-5`,
+`WALLTIME=120:00:00 bash hpc/submit.sh hpc/registries/exp5_ladder.json 0-35` (pilot), then `36-89`.
+Process: `python experiments/process_results.py --namespace exp5 --baseline T --policy selected`
+(+ `--namespace exp5_clairvoyant`). Bundle `exp5-bcn-symlog_sync.tar.gz`.
+
 **Instance acceptance audit (2026-10-12).** `experiments/instance_audit.py` turns every problem that
 cost a batch into a check with a threshold: C1 zone cuts (single and pair), C2 parameters /
 concurrency / risk-rule presence, C3 hub criterion and first-order travel share, C4 risk rule

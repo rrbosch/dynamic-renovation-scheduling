@@ -1,0 +1,38 @@
+[
+ {
+  "config": "configs/exp5_bcn20_mk_clairvoyant_ga.json",
+  "run_name": null,
+  "seed": null,
+  "block": "GA"
+ },
+ {
+  "config": "configs/exp5_bcn40_mk_clairvoyant_ga.json",
+  "run_name": null,
+  "seed": null,
+  "block": "GA"
+ },
+ {
+  "config": "configs/exp5_bcn80_mk_clairvoyant_ga.json",
+  "run_name": null,
+  "seed": null,
+  "block": "GA"
+ },
+ {
+  "config": "configs/exp5_bcn20_mk_clairvoyant.json",
+  "run_name": null,
+  "seed": null,
+  "block": "DP"
+ },
+ {
+  "config": "configs/exp5_bcn40_mk_clairvoyant.json",
+  "run_name": null,
+  "seed": null,
+  "block": "DP"
+ },
+ {
+  "config": "configs/exp5_bcn80_mk_clairvoyant.json",
+  "run_name": null,
+  "seed": null,
+  "block": "DP"
+ }
+]
