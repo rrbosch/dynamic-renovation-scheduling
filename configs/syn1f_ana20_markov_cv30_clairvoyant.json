@@ -1,0 +1,20 @@
+{
+  "network": "anaheim",
+  "tap_backend": "fast",
+  "seed": 42,
+  "instance": "instances/synthesis/instance_syn_ana20_markov_cv30.json",
+  "training": {
+    "n_episodes": 1,
+    "n_eval_episodes": 50,
+    "n_workers": 16,
+    "eval_seed": 42
+  },
+  "agent": {
+    "agent_type": "clairvoyant",
+    "extra": {
+      "use_dp": true,
+      "time_budget_s": 97200
+    }
+  },
+  "run_name": "syn1_floors/ana20_markov_cv30_clairvoyant"
+}

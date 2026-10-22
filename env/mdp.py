@@ -60,16 +60,26 @@ class EnvConfig:
     # durations — see env/degradation.py). Instance-level key `dynamics`.
     dynamics: str = 'gamma_wiener'
     markov_n_states: int = 10
-    # Markov hazard shape: 'uniform' (same advance probability in every state)
-    # or 'escalating' (probability doubles per state: x/2x/4x/... — Exp-3, W8).
+    # Markov hazard shape: 'uniform' (same advance probability in every state),
+    # 'escalating' (probability doubles per state: x/2x/4x/... — Exp-3, W8) or
+    # 'geometric' (p[y] = p0*ratio^(y/(K-1)), clamped at 1 and recalibrated to
+    # e_fail — a fixed hazard curve of normalized condition so the state count
+    # can vary; synthesis paper D18). All three are per-state tables, see
+    # env.degradation.markov_hazard_table.
     markov_hazard: str = 'uniform'
-    # Semi-deterministic dynamics blend (W8 CV curriculum): per-asset
-    # degradation increment = det_blend * E[increment] + (1-det_blend) *
-    # sampled increment (Wiener diffusion scaled by 1-det_blend).
-    # TRAINER-INTERNAL AND TRANSIENT: set only by PPOTrainer via
-    # dataclasses.replace around Phase-2 collection batches. Never set this in
-    # an instance JSON; every evaluation phase must see 0.0 (real dynamics —
-    # PPOTrainer.evaluate asserts it).
+    markov_hazard_ratio: float = 1.0      # 'geometric' only: p(1)/p(0)
+    # Semi-deterministic dynamics blend: per-asset degradation increment =
+    # det_blend * E[increment] + (1-det_blend) * sampled increment (Wiener
+    # diffusion scaled by 1-det_blend). Two roles, one field (composition rule,
+    # 2026-09-20):
+    #  * the value built from the instance JSON (`det_blend`, default 0.0 =
+    #    fully stochastic) is the environment's TRUE dynamics — what every
+    #    evaluation runs on (PPOTrainer.evaluate asserts equality with it) and
+    #    what the GA belief evaluator propagates;
+    #  * the PPO curriculum ladder (W8 CV) overrides it TRANSIENTLY via
+    #    dataclasses.replace around collection batches with values >= the
+    #    instance's, running from 1 down to the instance's value, and restores
+    #    the instance config in a finally block.
     det_blend: float = 0.0
     eta_ren: float = 0.05
     eta_load: float = 0.50
@@ -455,7 +465,8 @@ class InfraEnv:
                                         restrict_degrad_multiplier=cfg.restrict_degrad_multiplier,
                                         n_states=cfg.markov_n_states,
                                         hazard=cfg.markov_hazard,
-                                        det_blend=cfg.det_blend)
+                                        det_blend=cfg.det_blend,
+                                        hazard_ratio=cfg.markov_hazard_ratio)
             if np.all(np.asarray(cfg.sigma_h) == 0.0):
                 # De-varianced instances (Exp-3, W8: sigma_h = 0 removes
                 # renovation-duration variance): deterministic drift progress.

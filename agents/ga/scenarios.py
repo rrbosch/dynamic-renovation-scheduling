@@ -33,6 +33,7 @@ from typing import NamedTuple
 import numpy as np
 from scipy.special import gammaincinv
 
+from env.degradation import markov_hazard_at, markov_hazard_table
 from env.mdp import State
 from env.noise import keyed_philox
 
@@ -49,7 +50,7 @@ class Dynamics:
     a0: np.ndarray            # (N,) alpha0*dt        (Gamma shape, ell = 0)
     a1: np.ndarray            # (N,) f*alpha0*dt      (Gamma shape, ell = 1)
     beta: np.ndarray          # (N,)
-    x: np.ndarray             # (N,) markov base hazard (escalating x_i / uniform p_i)
+    ptab: np.ndarray | None   # (N, K) markov per-state hazard table (None: gamma_wiener)
     geometric_ren: bool       # markov + any sigma_h > 0 -> geometric completion
     mu_dt: np.ndarray         # (N,) mu_h*dt
     sig_sqdt: np.ndarray      # (N,) sigma_h*sqrt(dt)
@@ -68,16 +69,14 @@ class Dynamics:
         K = int(getattr(cfg, 'markov_n_states', 10))
         hazard = str(getattr(cfg, 'markov_hazard', 'uniform'))
         e_fail = beta / alpha0
-        if hazard == 'uniform':
-            x = K * dt / e_fail
-        elif hazard == 'escalating':
-            x = (2.0 - 2.0 ** (1 - K)) * dt / e_fail
-        else:
-            raise ValueError(f"unknown markov hazard {hazard!r}")
+        ptab = None
+        if kind == 'markov':
+            ptab = markov_hazard_table(K, dt, e_fail, hazard,
+                                       float(getattr(cfg, 'markov_hazard_ratio', 1.0)))
         geo = kind == 'markov' and not bool(np.all(sig == 0.0))
         return cls(kind=kind, K=K, hazard=hazard, f=f,
                    a0=np.maximum(alpha0 * dt, 1e-12),
-                   a1=np.maximum(f * alpha0 * dt, 1e-12), beta=beta, x=x,
+                   a1=np.maximum(f * alpha0 * dt, 1e-12), beta=beta, ptab=ptab,
                    geometric_ren=geo, mu_dt=mu * dt, sig_sqdt=sig * np.sqrt(dt),
                    q_geo=np.minimum(mu * dt, 1.0))
 
@@ -85,11 +84,7 @@ class Dynamics:
         """Clamped advance probability at condition ``d`` under restriction
         ``ell`` (any leading shape, last axis = assets) — mirrors
         env.degradation.markov_degrade_step at det_blend = 0."""
-        if self.hazard == 'escalating':
-            y = np.clip(np.round(d * self.K), 0, self.K - 1)
-            p = self.x * 2.0 ** y
-        else:
-            p = np.broadcast_to(self.x, d.shape)
+        p = markov_hazard_at(self.ptab, d, self.K)
         p = (1.0 - (1.0 - self.f) * ell) * p
         return np.minimum(p, 1.0)
 
@@ -188,16 +183,36 @@ class ReplayBank(_Bank):
         return self.eps[0]
 
 
+_GOLDEN = (5.0 ** 0.5 - 1.0) / 2.0
+
+
 class CENoiseBank(_Bank):
-    """Certainty-equivalent deterministic 'noise' (SAA seeds): a constant
-    per-asset uniform (CDF at the mean increment, or a fixed quantile) and
-    zero normals, so the seed DPs see mean-rate degradation and mean-duration
-    renovations — non-anticipative by construction."""
+    """Certainty-equivalent deterministic 'noise' (seed / coordinate-descent DPs):
+    zero normals (mean-duration renovations) and a deterministic uniform path.
+
+    gamma_wiener: a constant per-asset uniform (the CDF at the mean increment, or a
+    fixed quantile) — every epoch's increment is the mean (quantile) increment.
+
+    markov (2026-10-14): the chain advances iff ``u_t < p(state)``, so a constant
+    uniform is degenerate — with u ≈ 0.7 and p = 0.08 in the low states the CE path
+    never degrades and every per-asset DP answers "do nothing" (found on the syn1
+    markov instances). Instead an equidistributed sequence
+    ``u_t = frac(u_star_i + (t + 1)·φ + i·φ²)`` (φ the golden-ratio fraction, per-asset
+    offset) advances the chain with frequency ≈ p(state) at near-regular spacing in
+    every window — a typical path, deterministic, unaffected by where renovations
+    reset the state. ``u_star`` then only shifts the phase (several quantiles give
+    several typical paths). Non-anticipative by construction either way."""
 
     def __init__(self, cfg, horizon: int, u_star: np.ndarray):
         super().__init__(cfg, horizon)
         H, N = self.horizon, self.n_assets
-        u = np.broadcast_to(np.asarray(u_star, dtype=float)[None, :], (H, N)).copy()
+        u_star = np.asarray(u_star, dtype=float)
+        if str(getattr(cfg, 'dynamics', 'gamma_wiener')) == 'markov':
+            t = np.arange(1, H + 1, dtype=float)[:, None]
+            i = np.arange(N, dtype=float)[None, :]
+            u = np.mod(u_star[None, :] + t * _GOLDEN + i * _GOLDEN ** 2, 1.0)
+        else:
+            u = np.broadcast_to(u_star[None, :], (H, N)).copy()
         self._append(u[None, :, :], np.zeros((1, H, N)))
 
 

@@ -187,11 +187,13 @@ class PPOConfig:
     # Phase 2
     curriculum_reset_critic: bool = False
     # W8 CV curriculum: semi-deterministic dynamics rung ladder in Phase 2.
-    # det_blend_rungs = r > 1 activates alpha_i = 1 - i/(r-1) (r=5 ->
-    # {1, .75, .5, .25, 0}); each rung advances on a det_blend_plateau_seconds
+    # det_blend_rungs = r > 1 activates rung blends b + (1-b)*(1 - i/(r-1)),
+    # b = the instance's TRUE det_blend (composition rule, 2026-09-20; b = 0 ->
+    # the legacy {1, .75, .5, .25, 0}); the ladder runs from 1 down to b, never
+    # below the truth. Each rung advances on a det_blend_plateau_seconds
     # plateau of the training objective (EMA batch reward, reset per rung) or
     # its deadline cap (remaining budget / rungs remaining). 0 = off (legacy).
-    # Collection-only: every evaluate() sees det_blend=0 (asserted).
+    # Collection-only: every evaluate() sees the instance's det_blend (asserted).
     det_blend_rungs: int = 0
     det_blend_plateau_seconds: float = 3600.0
     # 2026-09-09 (user-directed, "fuse CV and TS"):
@@ -298,22 +300,26 @@ class _DetBlendLadder:
     """Semi-deterministic dynamics rung ladder (W8 CV curriculum), shared by
     Phase 1 (TS, surrogate env) and Phase 2 (T, exact env).
 
-    alpha_i = 1 - i/(rungs-1); rung i advances when its training objective
+    Rung blend alpha_i = base + (1 - base) * (1 - i/(rungs-1)), ``base`` = the
+    instance's TRUE det_blend (composition rule); rung i advances when its training objective
     (EMA(0.9) of the batch mean reward, reset per rung — the reward scale
     shifts as alpha drops) has not strictly improved for ``plateau_s`` seconds
     AND (if ``ev_gate`` > 0) the EMA(0.9) of the batch critic explained
     variance is >= ``ev_gate``; OR when the rung exceeds its deadline cap
     (remaining time to ``deadline`` at rung entry) / (rungs remaining).
-    ``final_rung_exits``: whether the alpha=0 rung also exits on plateau/cap
+    ``final_rung_exits``: whether the final (alpha = base) rung also exits on plateau/cap
     (Phase-1 ladder: yes — it hands over to Phase 2; Phase-2 ladder: no —
     exact training runs to the budget).
     """
 
     def __init__(self, rungs: int, plateau_s: float, ev_gate: float,
                  deadline: float | None, final_rung_exits: bool,
-                 ph_start, ph_end, tag: str):
+                 ph_start, ph_end, tag: str, base: float = 0.0):
         self.rungs = int(rungs)
         self.on = self.rungs > 1
+        self.base = float(base)                 # the instance's true det_blend
+        if not (0.0 <= self.base <= 1.0):
+            raise ValueError(f"det_blend base must be in [0, 1], got {self.base}")
         self.plateau_s = float(plateau_s)
         self.ev_gate = float(ev_gate)
         self.deadline = deadline
@@ -325,8 +331,17 @@ class _DetBlendLadder:
         self._ema = self._best = self._best_t = self._ev_ema = None
 
     def alpha(self, i: int | None = None) -> float:
+        """Blend applied at rung ``i``: from 1 (rung 0) down to ``base``."""
         i = self.i if i is None else i
-        return max(0.0, 1.0 - i / (self.rungs - 1)) if self.on else 0.0
+        if not self.on:
+            return self.base
+        frac = max(0.0, 1.0 - i / (self.rungs - 1))
+        return self.base + (1.0 - self.base) * frac
+
+    @property
+    def final_rung(self) -> bool:
+        """True on the last rung (blend == base, the instance's true dynamics)."""
+        return (not self.on) or self.i >= self.rungs - 1
 
     def enter(self, global_ep: int) -> None:
         self._entry_t = time.monotonic()
@@ -345,7 +360,7 @@ class _DetBlendLadder:
         rung exited — only possible with final_rung_exits)."""
         if not self.on or self.done:
             return False
-        final = self.alpha() <= 0.0
+        final = self.final_rung
         if final and not self.final_rung_exits:
             return False
         self._ema = (batch_return if self._ema is None
@@ -367,8 +382,8 @@ class _DetBlendLadder:
                          ev=(self._ev_ema if self._ev_ema is not None else None))
             if final:
                 self.done = True
-                print(f"[det-blend] rung {self.i} (alpha 0) done ({reason}){ev_txt}"
-                      f" -> phase {self.tag} exits")
+                print(f"[det-blend] rung {self.i} (alpha {self.alpha():.2f} = true "
+                      f"dynamics) done ({reason}){ev_txt} -> phase {self.tag} exits")
                 return True
             self.i += 1
             print(f"[det-blend] rung {self.i - 1} -> {self.i}: "
@@ -399,6 +414,14 @@ class PPOTrainer:
         self.agent = agent
         self.env = env
         self.curriculum_env = curriculum_env
+        # Composition rule (2026-09-20): the env config built from the instance
+        # carries the TRUE det_blend; the curriculum ladder only ever overrides
+        # it transiently (>= this value) and evaluate() asserts equality.
+        self.true_det_blend = float(getattr(env.config, 'det_blend', 0.0))
+        if curriculum_env is not None and \
+                float(getattr(curriculum_env.config, 'det_blend', 0.0)) != self.true_det_blend:
+            raise ValueError("curriculum env and full env disagree on the instance det_blend "
+                             f"({curriculum_env.config.det_blend} vs {self.true_det_blend})")
         self.heuristic_agent = heuristic_agent
         self.config = config
         self.logger = logger
@@ -708,16 +731,17 @@ class PPOTrainer:
             _p1_ema = _p1_best = None
             _p1_best_t = time.monotonic()
             _p1_base_cfg = self.curriculum_env.config
+            _p1_truth = float(_p1_base_cfg.det_blend)        # instance's true blend
+            assert _p1_truth == self.true_det_blend, \
+                "Phase 1 must start on the instance's real dynamics"
             if _ladder_phase == 'TS' and int(cfg.det_blend_rungs) > 1:
-                assert _p1_base_cfg.det_blend == 0.0, \
-                    "Phase 1 must start on real dynamics (det_blend=0)"
                 _ts_deadline = ((t_start - already_elapsed
                                  + cfg.time_budget * (1.0 - cfg.det_blend_t_reserve_frac))
                                 if use_budget else None)
                 _ts_ladder = _DetBlendLadder(
                     cfg.det_blend_rungs, cfg.det_blend_plateau_seconds,
                     cfg.det_blend_advance_ev, _ts_deadline, final_rung_exits=True,
-                    ph_start=_ph_start, ph_end=_ph_end, tag='TS')
+                    ph_start=_ph_start, ph_end=_ph_end, tag='TS', base=_p1_truth)
                 _ts_ladder.enter(global_ep)
 
             while not _budget_exceeded():
@@ -733,8 +757,8 @@ class PPOTrainer:
                 n_batch = cfg.update_interval
                 if cfg.curriculum_phase1_max_episodes > 0:
                     n_batch = min(n_batch, cfg.curriculum_phase1_max_episodes - phase1_eps)
-                _p1_alpha = _ts_ladder.alpha() if _ts_ladder is not None else 0.0
-                if _p1_alpha > 0.0:
+                _p1_alpha = _ts_ladder.alpha() if _ts_ladder is not None else _p1_truth
+                if _p1_alpha != _p1_truth:
                     self.curriculum_env.config = dataclasses.replace(
                         _p1_base_cfg, det_blend=_p1_alpha)
                 try:
@@ -752,7 +776,8 @@ class PPOTrainer:
                     _ret = float(np.sum(rollout.rewards)) / n_batch
                     if _ts_ladder.observe(_ret, stats.get('critic_ev'), global_ep):
                         print("[Curriculum] Phase 1 graduation: det-blend ladder "
-                              "finished at alpha=0 (plateau/cap).")
+                              f"finished at the instance's true blend "
+                              f"({_p1_truth:.2f}; plateau/cap).")
                         break
                 elif _pls > 0:
                     _ret = float(np.sum(rollout.rewards)) / n_batch
@@ -837,19 +862,20 @@ class PPOTrainer:
         phase2_eps = 0
         _ph_start('T', global_ep)
 
-        # W8 CV curriculum (det_blend rung ladder): alpha_i = 1 - i/(rungs-1),
-        # e.g. rungs=5 -> {1, .75, .5, .25, 0}. A rung advances when its
+        # W8 CV curriculum (det_blend rung ladder): alpha_i = b + (1-b)(1 - i/(rungs-1))
+        # with b the instance's true det_blend (b = 0: {1, .75, .5, .25, 0}). A rung advances when its
         # training objective (EMA(0.9) of batch mean reward, reset per rung —
         # the reward scale shifts as alpha drops) has not strictly improved for
         # det_blend_plateau_seconds, OR when the rung exceeds its deadline cap:
         # (remaining budget at rung entry) / (rungs remaining). The final rung
-        # (alpha=0) has neither exit — plain exact training to budget end, and
+        # (alpha = b, the true dynamics) has neither exit — plain training to budget end, and
         # the cap guarantees it >= 1/rungs of the phase-2 budget. The blended
         # config exists ONLY around _collect_batch (restore in finally), so
         # update_ppo / logging / evaluate always see real dynamics.
         base_env_cfg = self.env.config
-        assert base_env_cfg.det_blend == 0.0, \
-            "Phase 2 must start on real dynamics (det_blend=0)"
+        _t_truth = float(base_env_cfg.det_blend)             # instance's true blend
+        assert _t_truth == self.true_det_blend, \
+            "Phase 2 must start on the instance's real dynamics"
         # Label-store freeze (2026-09-28): Phase 2 acts on the exact env and
         # never queries the surrogate; harvesting every exact solve here only
         # grows the store (and its per-batch worker pickles) without bound.
@@ -868,7 +894,8 @@ class PPOTrainer:
                 cfg.det_blend_rungs, cfg.det_blend_plateau_seconds,
                 cfg.det_blend_advance_ev,
                 (t_start - already_elapsed + cfg.time_budget) if use_budget else None,
-                final_rung_exits=False, ph_start=_ph_start, ph_end=_ph_end, tag='T')
+                final_rung_exits=False, ph_start=_ph_start, ph_end=_ph_end, tag='T',
+                base=_t_truth)
             _t_ladder.enter(global_ep)
 
         try:
@@ -877,8 +904,8 @@ class PPOTrainer:
                     print(f"Time budget reached after {global_ep} total episodes.")
                     break
                 n_batch = min(cfg.update_interval, n_episodes - phase2_eps)
-                _alpha = _t_ladder.alpha() if _t_ladder is not None else 0.0
-                if _alpha > 0.0:
+                _alpha = _t_ladder.alpha() if _t_ladder is not None else _t_truth
+                if _alpha != _t_truth:
                     self.env.config = dataclasses.replace(base_env_cfg,
                                                           det_blend=_alpha)
                 try:
@@ -895,7 +922,7 @@ class PPOTrainer:
                     self._anchor_update(already_elapsed + (time.monotonic() - t_start),
                                         rollout, n_batch)
 
-                if _t_ladder is not None and _alpha > 0.0:
+                if _t_ladder is not None and not _t_ladder.final_rung:
                     _ret = float(np.sum(rollout.rewards)) / n_batch
                     _t_ladder.observe(_ret, stats.get('critic_ev'), global_ep)
 
@@ -1283,11 +1310,12 @@ class PPOTrainer:
         if n_episodes is None:
             n_episodes = self.config.n_eval_episodes
         env = env or self.env
-        # W8 CV curriculum tripwire: evaluation must run on the REAL dynamics.
-        # det_blend != 0 here means a leaked blended config (or someone set the
-        # trainer-internal field in an instance/EnvConfig) — fail loudly.
-        assert getattr(env.config, 'det_blend', 0.0) == 0.0, \
-            "evaluate() must run on real dynamics (det_blend=0)"
+        # W8 CV curriculum tripwire: evaluation must run on the REAL dynamics,
+        # i.e. the instance's det_blend (composition rule). Any other value here
+        # means a leaked curriculum override — fail loudly.
+        assert getattr(env.config, 'det_blend', 0.0) == self.true_det_blend, \
+            ("evaluate() must run on real dynamics (det_blend == the instance's "
+             f"{self.true_det_blend}, got {getattr(env.config, 'det_blend', 0.0)})")
 
         # Full env → shared-CRN "evaluation" namespace (paired with ADP/rollout/
         # optuna). Curriculum (NullTAP simplified) env → internal diagnostic.

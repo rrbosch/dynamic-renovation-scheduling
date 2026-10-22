@@ -1,0 +1,962 @@
+[
+ {
+  "config": "configs/syn1_ana20_gamma_cv50_P1_eq.json",
+  "run_name": null,
+  "seed": null,
+  "block": "P1"
+ },
+ {
+  "config": "configs/syn1_ana20_gamma_cv50_P1_pr.json",
+  "run_name": null,
+  "seed": null,
+  "block": "P1"
+ },
+ {
+  "config": "configs/syn1_ana20_gamma_cv50_P2_eq.json",
+  "run_name": null,
+  "seed": null,
+  "block": "P2"
+ },
+ {
+  "config": "configs/syn1_ana20_gamma_cv50_P2_pr.json",
+  "run_name": null,
+  "seed": null,
+  "block": "P2"
+ },
+ {
+  "config": "configs/syn1_ana20_gamma_cv50_P5_eq.json",
+  "run_name": null,
+  "seed": null,
+  "block": "P5"
+ },
+ {
+  "config": "configs/syn1_ana20_gamma_cv50_P5_pr.json",
+  "run_name": null,
+  "seed": null,
+  "block": "P5"
+ },
+ {
+  "config": "configs/syn1_ana20_gamma_cv50_P10_eq.json",
+  "run_name": null,
+  "seed": null,
+  "block": "P10"
+ },
+ {
+  "config": "configs/syn1_ana20_gamma_cv50_P10_pr.json",
+  "run_name": null,
+  "seed": null,
+  "block": "P10"
+ },
+ {
+  "config": "configs/syn1_ana20_gamma_cv50_P20_eq.json",
+  "run_name": null,
+  "seed": null,
+  "block": "P20"
+ },
+ {
+  "config": "configs/syn1_ana20_gamma_cv50_P20_pr.json",
+  "run_name": null,
+  "seed": null,
+  "block": "P20"
+ },
+ {
+  "config": "configs/syn1_ana20_gamma_cv50_E1_eq.json",
+  "run_name": null,
+  "seed": null,
+  "block": "E1"
+ },
+ {
+  "config": "configs/syn1_ana20_gamma_cv50_E1_pr.json",
+  "run_name": null,
+  "seed": null,
+  "block": "E1"
+ },
+ {
+  "config": "configs/syn1_ana20_gamma_cv50_E2_eq.json",
+  "run_name": null,
+  "seed": null,
+  "block": "E2"
+ },
+ {
+  "config": "configs/syn1_ana20_gamma_cv50_E2_pr.json",
+  "run_name": null,
+  "seed": null,
+  "block": "E2"
+ },
+ {
+  "config": "configs/syn1_ana20_gamma_cv50_E3_eq.json",
+  "run_name": null,
+  "seed": null,
+  "block": "E3"
+ },
+ {
+  "config": "configs/syn1_ana20_gamma_cv50_E3_pr.json",
+  "run_name": null,
+  "seed": null,
+  "block": "E3"
+ },
+ {
+  "config": "configs/syn1_ana20_markov_cv50_P1_eq.json",
+  "run_name": null,
+  "seed": null,
+  "block": "P1"
+ },
+ {
+  "config": "configs/syn1_ana20_markov_cv50_P1_pr.json",
+  "run_name": null,
+  "seed": null,
+  "block": "P1"
+ },
+ {
+  "config": "configs/syn1_ana20_markov_cv50_P2_eq.json",
+  "run_name": null,
+  "seed": null,
+  "block": "P2"
+ },
+ {
+  "config": "configs/syn1_ana20_markov_cv50_P2_pr.json",
+  "run_name": null,
+  "seed": null,
+  "block": "P2"
+ },
+ {
+  "config": "configs/syn1_ana20_markov_cv50_P5_eq.json",
+  "run_name": null,
+  "seed": null,
+  "block": "P5"
+ },
+ {
+  "config": "configs/syn1_ana20_markov_cv50_P5_pr.json",
+  "run_name": null,
+  "seed": null,
+  "block": "P5"
+ },
+ {
+  "config": "configs/syn1_ana20_markov_cv50_P10_eq.json",
+  "run_name": null,
+  "seed": null,
+  "block": "P10"
+ },
+ {
+  "config": "configs/syn1_ana20_markov_cv50_P10_pr.json",
+  "run_name": null,
+  "seed": null,
+  "block": "P10"
+ },
+ {
+  "config": "configs/syn1_ana20_markov_cv50_P20_eq.json",
+  "run_name": null,
+  "seed": null,
+  "block": "P20"
+ },
+ {
+  "config": "configs/syn1_ana20_markov_cv50_P20_pr.json",
+  "run_name": null,
+  "seed": null,
+  "block": "P20"
+ },
+ {
+  "config": "configs/syn1_ana20_markov_cv50_E1_eq.json",
+  "run_name": null,
+  "seed": null,
+  "block": "E1"
+ },
+ {
+  "config": "configs/syn1_ana20_markov_cv50_E1_pr.json",
+  "run_name": null,
+  "seed": null,
+  "block": "E1"
+ },
+ {
+  "config": "configs/syn1_ana20_markov_cv50_E2_eq.json",
+  "run_name": null,
+  "seed": null,
+  "block": "E2"
+ },
+ {
+  "config": "configs/syn1_ana20_markov_cv50_E2_pr.json",
+  "run_name": null,
+  "seed": null,
+  "block": "E2"
+ },
+ {
+  "config": "configs/syn1_ana20_markov_cv50_E3_eq.json",
+  "run_name": null,
+  "seed": null,
+  "block": "E3"
+ },
+ {
+  "config": "configs/syn1_ana20_markov_cv50_E3_pr.json",
+  "run_name": null,
+  "seed": null,
+  "block": "E3"
+ },
+ {
+  "config": "configs/syn1_ana20_gamma_cv30_P1_eq.json",
+  "run_name": null,
+  "seed": null,
+  "block": "P1"
+ },
+ {
+  "config": "configs/syn1_ana20_gamma_cv30_P1_pr.json",
+  "run_name": null,
+  "seed": null,
+  "block": "P1"
+ },
+ {
+  "config": "configs/syn1_ana20_gamma_cv30_P2_eq.json",
+  "run_name": null,
+  "seed": null,
+  "block": "P2"
+ },
+ {
+  "config": "configs/syn1_ana20_gamma_cv30_P2_pr.json",
+  "run_name": null,
+  "seed": null,
+  "block": "P2"
+ },
+ {
+  "config": "configs/syn1_ana20_gamma_cv30_P5_eq.json",
+  "run_name": null,
+  "seed": null,
+  "block": "P5"
+ },
+ {
+  "config": "configs/syn1_ana20_gamma_cv30_P5_pr.json",
+  "run_name": null,
+  "seed": null,
+  "block": "P5"
+ },
+ {
+  "config": "configs/syn1_ana20_gamma_cv30_P10_eq.json",
+  "run_name": null,
+  "seed": null,
+  "block": "P10"
+ },
+ {
+  "config": "configs/syn1_ana20_gamma_cv30_P10_pr.json",
+  "run_name": null,
+  "seed": null,
+  "block": "P10"
+ },
+ {
+  "config": "configs/syn1_ana20_gamma_cv30_P20_eq.json",
+  "run_name": null,
+  "seed": null,
+  "block": "P20"
+ },
+ {
+  "config": "configs/syn1_ana20_gamma_cv30_P20_pr.json",
+  "run_name": null,
+  "seed": null,
+  "block": "P20"
+ },
+ {
+  "config": "configs/syn1_ana20_gamma_cv30_E1_eq.json",
+  "run_name": null,
+  "seed": null,
+  "block": "E1"
+ },
+ {
+  "config": "configs/syn1_ana20_gamma_cv30_E1_pr.json",
+  "run_name": null,
+  "seed": null,
+  "block": "E1"
+ },
+ {
+  "config": "configs/syn1_ana20_gamma_cv30_E2_eq.json",
+  "run_name": null,
+  "seed": null,
+  "block": "E2"
+ },
+ {
+  "config": "configs/syn1_ana20_gamma_cv30_E2_pr.json",
+  "run_name": null,
+  "seed": null,
+  "block": "E2"
+ },
+ {
+  "config": "configs/syn1_ana20_gamma_cv30_E3_eq.json",
+  "run_name": null,
+  "seed": null,
+  "block": "E3"
+ },
+ {
+  "config": "configs/syn1_ana20_gamma_cv30_E3_pr.json",
+  "run_name": null,
+  "seed": null,
+  "block": "E3"
+ },
+ {
+  "config": "configs/syn1_ana20_markov_cv30_P1_eq.json",
+  "run_name": null,
+  "seed": null,
+  "block": "P1"
+ },
+ {
+  "config": "configs/syn1_ana20_markov_cv30_P1_pr.json",
+  "run_name": null,
+  "seed": null,
+  "block": "P1"
+ },
+ {
+  "config": "configs/syn1_ana20_markov_cv30_P2_eq.json",
+  "run_name": null,
+  "seed": null,
+  "block": "P2"
+ },
+ {
+  "config": "configs/syn1_ana20_markov_cv30_P2_pr.json",
+  "run_name": null,
+  "seed": null,
+  "block": "P2"
+ },
+ {
+  "config": "configs/syn1_ana20_markov_cv30_P5_eq.json",
+  "run_name": null,
+  "seed": null,
+  "block": "P5"
+ },
+ {
+  "config": "configs/syn1_ana20_markov_cv30_P5_pr.json",
+  "run_name": null,
+  "seed": null,
+  "block": "P5"
+ },
+ {
+  "config": "configs/syn1_ana20_markov_cv30_P10_eq.json",
+  "run_name": null,
+  "seed": null,
+  "block": "P10"
+ },
+ {
+  "config": "configs/syn1_ana20_markov_cv30_P10_pr.json",
+  "run_name": null,
+  "seed": null,
+  "block": "P10"
+ },
+ {
+  "config": "configs/syn1_ana20_markov_cv30_P20_eq.json",
+  "run_name": null,
+  "seed": null,
+  "block": "P20"
+ },
+ {
+  "config": "configs/syn1_ana20_markov_cv30_P20_pr.json",
+  "run_name": null,
+  "seed": null,
+  "block": "P20"
+ },
+ {
+  "config": "configs/syn1_ana20_markov_cv30_E1_eq.json",
+  "run_name": null,
+  "seed": null,
+  "block": "E1"
+ },
+ {
+  "config": "configs/syn1_ana20_markov_cv30_E1_pr.json",
+  "run_name": null,
+  "seed": null,
+  "block": "E1"
+ },
+ {
+  "config": "configs/syn1_ana20_markov_cv30_E2_eq.json",
+  "run_name": null,
+  "seed": null,
+  "block": "E2"
+ },
+ {
+  "config": "configs/syn1_ana20_markov_cv30_E2_pr.json",
+  "run_name": null,
+  "seed": null,
+  "block": "E2"
+ },
+ {
+  "config": "configs/syn1_ana20_markov_cv30_E3_eq.json",
+  "run_name": null,
+  "seed": null,
+  "block": "E3"
+ },
+ {
+  "config": "configs/syn1_ana20_markov_cv30_E3_pr.json",
+  "run_name": null,
+  "seed": null,
+  "block": "E3"
+ },
+ {
+  "config": "configs/syn1_ana20_gamma_cv20_P1_eq.json",
+  "run_name": null,
+  "seed": null,
+  "block": "P1"
+ },
+ {
+  "config": "configs/syn1_ana20_gamma_cv20_P1_pr.json",
+  "run_name": null,
+  "seed": null,
+  "block": "P1"
+ },
+ {
+  "config": "configs/syn1_ana20_gamma_cv20_P2_eq.json",
+  "run_name": null,
+  "seed": null,
+  "block": "P2"
+ },
+ {
+  "config": "configs/syn1_ana20_gamma_cv20_P2_pr.json",
+  "run_name": null,
+  "seed": null,
+  "block": "P2"
+ },
+ {
+  "config": "configs/syn1_ana20_gamma_cv20_P5_eq.json",
+  "run_name": null,
+  "seed": null,
+  "block": "P5"
+ },
+ {
+  "config": "configs/syn1_ana20_gamma_cv20_P5_pr.json",
+  "run_name": null,
+  "seed": null,
+  "block": "P5"
+ },
+ {
+  "config": "configs/syn1_ana20_gamma_cv20_P10_eq.json",
+  "run_name": null,
+  "seed": null,
+  "block": "P10"
+ },
+ {
+  "config": "configs/syn1_ana20_gamma_cv20_P10_pr.json",
+  "run_name": null,
+  "seed": null,
+  "block": "P10"
+ },
+ {
+  "config": "configs/syn1_ana20_gamma_cv20_P20_eq.json",
+  "run_name": null,
+  "seed": null,
+  "block": "P20"
+ },
+ {
+  "config": "configs/syn1_ana20_gamma_cv20_P20_pr.json",
+  "run_name": null,
+  "seed": null,
+  "block": "P20"
+ },
+ {
+  "config": "configs/syn1_ana20_gamma_cv20_E1_eq.json",
+  "run_name": null,
+  "seed": null,
+  "block": "E1"
+ },
+ {
+  "config": "configs/syn1_ana20_gamma_cv20_E1_pr.json",
+  "run_name": null,
+  "seed": null,
+  "block": "E1"
+ },
+ {
+  "config": "configs/syn1_ana20_gamma_cv20_E2_eq.json",
+  "run_name": null,
+  "seed": null,
+  "block": "E2"
+ },
+ {
+  "config": "configs/syn1_ana20_gamma_cv20_E2_pr.json",
+  "run_name": null,
+  "seed": null,
+  "block": "E2"
+ },
+ {
+  "config": "configs/syn1_ana20_gamma_cv20_E3_eq.json",
+  "run_name": null,
+  "seed": null,
+  "block": "E3"
+ },
+ {
+  "config": "configs/syn1_ana20_gamma_cv20_E3_pr.json",
+  "run_name": null,
+  "seed": null,
+  "block": "E3"
+ },
+ {
+  "config": "configs/syn1_ana20_markov_cv20_P1_eq.json",
+  "run_name": null,
+  "seed": null,
+  "block": "P1"
+ },
+ {
+  "config": "configs/syn1_ana20_markov_cv20_P1_pr.json",
+  "run_name": null,
+  "seed": null,
+  "block": "P1"
+ },
+ {
+  "config": "configs/syn1_ana20_markov_cv20_P2_eq.json",
+  "run_name": null,
+  "seed": null,
+  "block": "P2"
+ },
+ {
+  "config": "configs/syn1_ana20_markov_cv20_P2_pr.json",
+  "run_name": null,
+  "seed": null,
+  "block": "P2"
+ },
+ {
+  "config": "configs/syn1_ana20_markov_cv20_P5_eq.json",
+  "run_name": null,
+  "seed": null,
+  "block": "P5"
+ },
+ {
+  "config": "configs/syn1_ana20_markov_cv20_P5_pr.json",
+  "run_name": null,
+  "seed": null,
+  "block": "P5"
+ },
+ {
+  "config": "configs/syn1_ana20_markov_cv20_P10_eq.json",
+  "run_name": null,
+  "seed": null,
+  "block": "P10"
+ },
+ {
+  "config": "configs/syn1_ana20_markov_cv20_P10_pr.json",
+  "run_name": null,
+  "seed": null,
+  "block": "P10"
+ },
+ {
+  "config": "configs/syn1_ana20_markov_cv20_P20_eq.json",
+  "run_name": null,
+  "seed": null,
+  "block": "P20"
+ },
+ {
+  "config": "configs/syn1_ana20_markov_cv20_P20_pr.json",
+  "run_name": null,
+  "seed": null,
+  "block": "P20"
+ },
+ {
+  "config": "configs/syn1_ana20_markov_cv20_E1_eq.json",
+  "run_name": null,
+  "seed": null,
+  "block": "E1"
+ },
+ {
+  "config": "configs/syn1_ana20_markov_cv20_E1_pr.json",
+  "run_name": null,
+  "seed": null,
+  "block": "E1"
+ },
+ {
+  "config": "configs/syn1_ana20_markov_cv20_E2_eq.json",
+  "run_name": null,
+  "seed": null,
+  "block": "E2"
+ },
+ {
+  "config": "configs/syn1_ana20_markov_cv20_E2_pr.json",
+  "run_name": null,
+  "seed": null,
+  "block": "E2"
+ },
+ {
+  "config": "configs/syn1_ana20_markov_cv20_E3_eq.json",
+  "run_name": null,
+  "seed": null,
+  "block": "E3"
+ },
+ {
+  "config": "configs/syn1_ana20_markov_cv20_E3_pr.json",
+  "run_name": null,
+  "seed": null,
+  "block": "E3"
+ },
+ {
+  "config": "configs/syn1_ana20_gamma_cv10_P1_eq.json",
+  "run_name": null,
+  "seed": null,
+  "block": "P1"
+ },
+ {
+  "config": "configs/syn1_ana20_gamma_cv10_P1_pr.json",
+  "run_name": null,
+  "seed": null,
+  "block": "P1"
+ },
+ {
+  "config": "configs/syn1_ana20_gamma_cv10_P2_eq.json",
+  "run_name": null,
+  "seed": null,
+  "block": "P2"
+ },
+ {
+  "config": "configs/syn1_ana20_gamma_cv10_P2_pr.json",
+  "run_name": null,
+  "seed": null,
+  "block": "P2"
+ },
+ {
+  "config": "configs/syn1_ana20_gamma_cv10_P5_eq.json",
+  "run_name": null,
+  "seed": null,
+  "block": "P5"
+ },
+ {
+  "config": "configs/syn1_ana20_gamma_cv10_P5_pr.json",
+  "run_name": null,
+  "seed": null,
+  "block": "P5"
+ },
+ {
+  "config": "configs/syn1_ana20_gamma_cv10_P10_eq.json",
+  "run_name": null,
+  "seed": null,
+  "block": "P10"
+ },
+ {
+  "config": "configs/syn1_ana20_gamma_cv10_P10_pr.json",
+  "run_name": null,
+  "seed": null,
+  "block": "P10"
+ },
+ {
+  "config": "configs/syn1_ana20_gamma_cv10_P20_eq.json",
+  "run_name": null,
+  "seed": null,
+  "block": "P20"
+ },
+ {
+  "config": "configs/syn1_ana20_gamma_cv10_P20_pr.json",
+  "run_name": null,
+  "seed": null,
+  "block": "P20"
+ },
+ {
+  "config": "configs/syn1_ana20_gamma_cv10_E1_eq.json",
+  "run_name": null,
+  "seed": null,
+  "block": "E1"
+ },
+ {
+  "config": "configs/syn1_ana20_gamma_cv10_E1_pr.json",
+  "run_name": null,
+  "seed": null,
+  "block": "E1"
+ },
+ {
+  "config": "configs/syn1_ana20_gamma_cv10_E2_eq.json",
+  "run_name": null,
+  "seed": null,
+  "block": "E2"
+ },
+ {
+  "config": "configs/syn1_ana20_gamma_cv10_E2_pr.json",
+  "run_name": null,
+  "seed": null,
+  "block": "E2"
+ },
+ {
+  "config": "configs/syn1_ana20_gamma_cv10_E3_eq.json",
+  "run_name": null,
+  "seed": null,
+  "block": "E3"
+ },
+ {
+  "config": "configs/syn1_ana20_gamma_cv10_E3_pr.json",
+  "run_name": null,
+  "seed": null,
+  "block": "E3"
+ },
+ {
+  "config": "configs/syn1_ana20_markov_cv10_P1_eq.json",
+  "run_name": null,
+  "seed": null,
+  "block": "P1"
+ },
+ {
+  "config": "configs/syn1_ana20_markov_cv10_P1_pr.json",
+  "run_name": null,
+  "seed": null,
+  "block": "P1"
+ },
+ {
+  "config": "configs/syn1_ana20_markov_cv10_P2_eq.json",
+  "run_name": null,
+  "seed": null,
+  "block": "P2"
+ },
+ {
+  "config": "configs/syn1_ana20_markov_cv10_P2_pr.json",
+  "run_name": null,
+  "seed": null,
+  "block": "P2"
+ },
+ {
+  "config": "configs/syn1_ana20_markov_cv10_P5_eq.json",
+  "run_name": null,
+  "seed": null,
+  "block": "P5"
+ },
+ {
+  "config": "configs/syn1_ana20_markov_cv10_P5_pr.json",
+  "run_name": null,
+  "seed": null,
+  "block": "P5"
+ },
+ {
+  "config": "configs/syn1_ana20_markov_cv10_P10_eq.json",
+  "run_name": null,
+  "seed": null,
+  "block": "P10"
+ },
+ {
+  "config": "configs/syn1_ana20_markov_cv10_P10_pr.json",
+  "run_name": null,
+  "seed": null,
+  "block": "P10"
+ },
+ {
+  "config": "configs/syn1_ana20_markov_cv10_P20_eq.json",
+  "run_name": null,
+  "seed": null,
+  "block": "P20"
+ },
+ {
+  "config": "configs/syn1_ana20_markov_cv10_P20_pr.json",
+  "run_name": null,
+  "seed": null,
+  "block": "P20"
+ },
+ {
+  "config": "configs/syn1_ana20_markov_cv10_E1_eq.json",
+  "run_name": null,
+  "seed": null,
+  "block": "E1"
+ },
+ {
+  "config": "configs/syn1_ana20_markov_cv10_E1_pr.json",
+  "run_name": null,
+  "seed": null,
+  "block": "E1"
+ },
+ {
+  "config": "configs/syn1_ana20_markov_cv10_E2_eq.json",
+  "run_name": null,
+  "seed": null,
+  "block": "E2"
+ },
+ {
+  "config": "configs/syn1_ana20_markov_cv10_E2_pr.json",
+  "run_name": null,
+  "seed": null,
+  "block": "E2"
+ },
+ {
+  "config": "configs/syn1_ana20_markov_cv10_E3_eq.json",
+  "run_name": null,
+  "seed": null,
+  "block": "E3"
+ },
+ {
+  "config": "configs/syn1_ana20_markov_cv10_E3_pr.json",
+  "run_name": null,
+  "seed": null,
+  "block": "E3"
+ },
+ {
+  "config": "configs/syn1_ana20_gamma_cv05_P1_eq.json",
+  "run_name": null,
+  "seed": null,
+  "block": "P1"
+ },
+ {
+  "config": "configs/syn1_ana20_gamma_cv05_P1_pr.json",
+  "run_name": null,
+  "seed": null,
+  "block": "P1"
+ },
+ {
+  "config": "configs/syn1_ana20_gamma_cv05_P2_eq.json",
+  "run_name": null,
+  "seed": null,
+  "block": "P2"
+ },
+ {
+  "config": "configs/syn1_ana20_gamma_cv05_P2_pr.json",
+  "run_name": null,
+  "seed": null,
+  "block": "P2"
+ },
+ {
+  "config": "configs/syn1_ana20_gamma_cv05_P5_eq.json",
+  "run_name": null,
+  "seed": null,
+  "block": "P5"
+ },
+ {
+  "config": "configs/syn1_ana20_gamma_cv05_P5_pr.json",
+  "run_name": null,
+  "seed": null,
+  "block": "P5"
+ },
+ {
+  "config": "configs/syn1_ana20_gamma_cv05_P10_eq.json",
+  "run_name": null,
+  "seed": null,
+  "block": "P10"
+ },
+ {
+  "config": "configs/syn1_ana20_gamma_cv05_P10_pr.json",
+  "run_name": null,
+  "seed": null,
+  "block": "P10"
+ },
+ {
+  "config": "configs/syn1_ana20_gamma_cv05_P20_eq.json",
+  "run_name": null,
+  "seed": null,
+  "block": "P20"
+ },
+ {
+  "config": "configs/syn1_ana20_gamma_cv05_P20_pr.json",
+  "run_name": null,
+  "seed": null,
+  "block": "P20"
+ },
+ {
+  "config": "configs/syn1_ana20_gamma_cv05_E1_eq.json",
+  "run_name": null,
+  "seed": null,
+  "block": "E1"
+ },
+ {
+  "config": "configs/syn1_ana20_gamma_cv05_E1_pr.json",
+  "run_name": null,
+  "seed": null,
+  "block": "E1"
+ },
+ {
+  "config": "configs/syn1_ana20_gamma_cv05_E2_eq.json",
+  "run_name": null,
+  "seed": null,
+  "block": "E2"
+ },
+ {
+  "config": "configs/syn1_ana20_gamma_cv05_E2_pr.json",
+  "run_name": null,
+  "seed": null,
+  "block": "E2"
+ },
+ {
+  "config": "configs/syn1_ana20_gamma_cv05_E3_eq.json",
+  "run_name": null,
+  "seed": null,
+  "block": "E3"
+ },
+ {
+  "config": "configs/syn1_ana20_gamma_cv05_E3_pr.json",
+  "run_name": null,
+  "seed": null,
+  "block": "E3"
+ },
+ {
+  "config": "configs/syn1_ana20_markov_cv05_P1_eq.json",
+  "run_name": null,
+  "seed": null,
+  "block": "P1"
+ },
+ {
+  "config": "configs/syn1_ana20_markov_cv05_P1_pr.json",
+  "run_name": null,
+  "seed": null,
+  "block": "P1"
+ },
+ {
+  "config": "configs/syn1_ana20_markov_cv05_P2_eq.json",
+  "run_name": null,
+  "seed": null,
+  "block": "P2"
+ },
+ {
+  "config": "configs/syn1_ana20_markov_cv05_P2_pr.json",
+  "run_name": null,
+  "seed": null,
+  "block": "P2"
+ },
+ {
+  "config": "configs/syn1_ana20_markov_cv05_P5_eq.json",
+  "run_name": null,
+  "seed": null,
+  "block": "P5"
+ },
+ {
+  "config": "configs/syn1_ana20_markov_cv05_P5_pr.json",
+  "run_name": null,
+  "seed": null,
+  "block": "P5"
+ },
+ {
+  "config": "configs/syn1_ana20_markov_cv05_P10_eq.json",
+  "run_name": null,
+  "seed": null,
+  "block": "P10"
+ },
+ {
+  "config": "configs/syn1_ana20_markov_cv05_P10_pr.json",
+  "run_name": null,
+  "seed": null,
+  "block": "P10"
+ },
+ {
+  "config": "configs/syn1_ana20_markov_cv05_P20_eq.json",
+  "run_name": null,
+  "seed": null,
+  "block": "P20"
+ },
+ {
+  "config": "configs/syn1_ana20_markov_cv05_P20_pr.json",
+  "run_name": null,
+  "seed": null,
+  "block": "P20"
+ },
+ {
+  "config": "configs/syn1_ana20_markov_cv05_E1_eq.json",
+  "run_name": null,
+  "seed": null,
+  "block": "E1"
+ },
+ {
+  "config": "configs/syn1_ana20_markov_cv05_E1_pr.json",
+  "run_name": null,
+  "seed": null,
+  "block": "E1"
+ },
+ {
+  "config": "configs/syn1_ana20_markov_cv05_E2_eq.json",
+  "run_name": null,
+  "seed": null,
+  "block": "E2"
+ },
+ {
+  "config": "configs/syn1_ana20_markov_cv05_E2_pr.json",
+  "run_name": null,
+  "seed": null,
+  "block": "E2"
+ },
+ {
+  "config": "configs/syn1_ana20_markov_cv05_E3_eq.json",
+  "run_name": null,
+  "seed": null,
+  "block": "E3"
+ },
+ {
+  "config": "configs/syn1_ana20_markov_cv05_E3_pr.json",
+  "run_name": null,
+  "seed": null,
+  "block": "E3"
+ }
+]

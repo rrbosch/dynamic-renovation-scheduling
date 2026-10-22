@@ -1,0 +1,637 @@
+{
+ "_doc": "Event-trigger rungs per synthesis instance (D22, 2026-09-29). theta selects the top n_top condition states (band = 1/K of the Markov twin); measured_P is the realized per-epoch trigger probability from the lead-0 dry run (60 s budget, null TAP, 1 episode; results/_dry_event/dry_run_event_2026-09-29.csv). Paired rungs across families: P30 and P50; Gamma alone has P10, Markov alone has P65. theta = (K - n_top)/K - 1e-6 and band = 1/K at full precision (fixed 2026-09-29: the 4-decimal rounding had pushed some thresholds above their grid state, e.g. 0.963 > 26/27).",
+ "_stale": "2026-09-29: the synthesis instances were regenerated on the decision-#15/#16 Exp-3 bases (artery asset sets, new d_init, per-asset risk base, traffic_cost_factor 10). theta, band and K are unchanged (degradation block identical); measured_P and measured_nervousness were taken on the OLD asset set and are superseded by the realized rates of the syn1 runs (ga_trigger_epochs per episode).",
+ "instances": {
+  "instance_syn_ana20_gamma_cv05": {
+   "family": "gamma",
+   "cv": 0.05,
+   "lead": 0,
+   "rungs": [
+    {
+     "rung": "P10",
+     "n_top": 1,
+     "theta": 0.9629619629629629,
+     "band": 0.037037037037037035,
+     "K": 27,
+     "measured_P": 0.08,
+     "measured_nervousness": 0.244
+    },
+    {
+     "rung": "P30",
+     "n_top": 2,
+     "theta": 0.9259249259259259,
+     "band": 0.037037037037037035,
+     "K": 27,
+     "measured_P": 0.287,
+     "measured_nervousness": 0.103
+    },
+    {
+     "rung": "P50",
+     "n_top": 3,
+     "theta": 0.8888878888888888,
+     "band": 0.037037037037037035,
+     "K": 27,
+     "measured_P": 0.463,
+     "measured_nervousness": 0.072
+    }
+   ]
+  },
+  "instance_syn_ana20_gamma_cv10": {
+   "family": "gamma",
+   "cv": 0.1,
+   "lead": 0,
+   "rungs": [
+    {
+     "rung": "P10",
+     "n_top": 1,
+     "theta": 0.9583323333333333,
+     "band": 0.041666666666666664,
+     "K": 24,
+     "measured_P": 0.144,
+     "measured_nervousness": 0.164
+    },
+    {
+     "rung": "P30",
+     "n_top": 2,
+     "theta": 0.9166656666666666,
+     "band": 0.041666666666666664,
+     "K": 24,
+     "measured_P": 0.335,
+     "measured_nervousness": 0.097
+    },
+    {
+     "rung": "P50",
+     "n_top": 3,
+     "theta": 0.874999,
+     "band": 0.041666666666666664,
+     "K": 24,
+     "measured_P": 0.511,
+     "measured_nervousness": 0.069
+    }
+   ]
+  },
+  "instance_syn_ana20_gamma_cv20": {
+   "family": "gamma",
+   "cv": 0.2,
+   "lead": 0,
+   "rungs": [
+    {
+     "rung": "P10",
+     "n_top": 1,
+     "theta": 0.9411754705882353,
+     "band": 0.058823529411764705,
+     "K": 17,
+     "measured_P": 0.101,
+     "measured_nervousness": 0.243
+    },
+    {
+     "rung": "P30",
+     "n_top": 2,
+     "theta": 0.8823519411764705,
+     "band": 0.058823529411764705,
+     "K": 17,
+     "measured_P": 0.293,
+     "measured_nervousness": 0.128
+    },
+    {
+     "rung": "P50",
+     "n_top": 3,
+     "theta": 0.8235284117647058,
+     "band": 0.058823529411764705,
+     "K": 17,
+     "measured_P": 0.436,
+     "measured_nervousness": 0.102
+    }
+   ]
+  },
+  "instance_syn_ana20_gamma_cv30": {
+   "family": "gamma",
+   "cv": 0.3,
+   "lead": 0,
+   "rungs": [
+    {
+     "rung": "P10",
+     "n_top": 1,
+     "theta": 0.909089909090909,
+     "band": 0.09090909090909091,
+     "K": 11,
+     "measured_P": 0.106,
+     "measured_nervousness": 0.141
+    },
+    {
+     "rung": "P30",
+     "n_top": 2,
+     "theta": 0.8181808181818182,
+     "band": 0.09090909090909091,
+     "K": 11,
+     "measured_P": 0.218,
+     "measured_nervousness": 0.175
+    },
+    {
+     "rung": "P50",
+     "n_top": 3,
+     "theta": 0.7272717272727273,
+     "band": 0.09090909090909091,
+     "K": 11,
+     "measured_P": 0.383,
+     "measured_nervousness": 0.117
+    }
+   ]
+  },
+  "instance_syn_ana20_gamma_cv50": {
+   "family": "gamma",
+   "cv": 0.5,
+   "lead": 0,
+   "rungs": [
+    {
+     "rung": "P10",
+     "n_top": 1,
+     "theta": 0.799999,
+     "band": 0.2,
+     "K": 5,
+     "measured_P": 0.096,
+     "measured_nervousness": 0.136
+    },
+    {
+     "rung": "P30",
+     "n_top": 2,
+     "theta": 0.599999,
+     "band": 0.2,
+     "K": 5,
+     "measured_P": 0.298,
+     "measured_nervousness": 0.098
+    },
+    {
+     "rung": "P50",
+     "n_top": 3,
+     "theta": 0.39999900000000005,
+     "band": 0.2,
+     "K": 5,
+     "measured_P": 0.479,
+     "measured_nervousness": 0.043
+    }
+   ]
+  },
+  "instance_syn_ana20_markov_cv05": {
+   "family": "markov",
+   "cv": 0.05,
+   "lead": 0,
+   "rungs": [
+    {
+     "rung": "P30",
+     "n_top": 1,
+     "theta": 0.9629619629629629,
+     "band": 0.037037037037037035,
+     "K": 27,
+     "measured_P": 0.255,
+     "measured_nervousness": 0.302
+    },
+    {
+     "rung": "P50",
+     "n_top": 2,
+     "theta": 0.9259249259259259,
+     "band": 0.037037037037037035,
+     "K": 27,
+     "measured_P": 0.335,
+     "measured_nervousness": 0.336
+    },
+    {
+     "rung": "P65",
+     "n_top": 3,
+     "theta": 0.8888878888888888,
+     "band": 0.037037037037037035,
+     "K": 27,
+     "measured_P": 0.436,
+     "measured_nervousness": 0.36
+    }
+   ]
+  },
+  "instance_syn_ana20_markov_cv10": {
+   "family": "markov",
+   "cv": 0.1,
+   "lead": 0,
+   "rungs": [
+    {
+     "rung": "P30",
+     "n_top": 1,
+     "theta": 0.9583323333333333,
+     "band": 0.041666666666666664,
+     "K": 24,
+     "measured_P": 0.309,
+     "measured_nervousness": 0.68
+    },
+    {
+     "rung": "P50",
+     "n_top": 2,
+     "theta": 0.9166656666666666,
+     "band": 0.041666666666666664,
+     "K": 24,
+     "measured_P": 0.441,
+     "measured_nervousness": 0.394
+    },
+    {
+     "rung": "P65",
+     "n_top": 3,
+     "theta": 0.874999,
+     "band": 0.041666666666666664,
+     "K": 24,
+     "measured_P": 0.644,
+     "measured_nervousness": 0.479
+    }
+   ]
+  },
+  "instance_syn_ana20_markov_cv20": {
+   "family": "markov",
+   "cv": 0.2,
+   "lead": 0,
+   "rungs": [
+    {
+     "rung": "P30",
+     "n_top": 1,
+     "theta": 0.9411754705882353,
+     "band": 0.058823529411764705,
+     "K": 17,
+     "measured_P": 0.367,
+     "measured_nervousness": 0.744
+    },
+    {
+     "rung": "P50",
+     "n_top": 2,
+     "theta": 0.8823519411764705,
+     "band": 0.058823529411764705,
+     "K": 17,
+     "measured_P": 0.559,
+     "measured_nervousness": 0.629
+    },
+    {
+     "rung": "P65",
+     "n_top": 3,
+     "theta": 0.8235284117647058,
+     "band": 0.058823529411764705,
+     "K": 17,
+     "measured_P": 0.617,
+     "measured_nervousness": 0.534
+    }
+   ]
+  },
+  "instance_syn_ana20_markov_cv30": {
+   "family": "markov",
+   "cv": 0.3,
+   "lead": 0,
+   "rungs": [
+    {
+     "rung": "P30",
+     "n_top": 1,
+     "theta": 0.909089909090909,
+     "band": 0.09090909090909091,
+     "K": 11,
+     "measured_P": 0.394,
+     "measured_nervousness": 0.75
+    },
+    {
+     "rung": "P50",
+     "n_top": 2,
+     "theta": 0.8181808181818182,
+     "band": 0.09090909090909091,
+     "K": 11,
+     "measured_P": 0.67,
+     "measured_nervousness": 0.616
+    },
+    {
+     "rung": "P65",
+     "n_top": 3,
+     "theta": 0.7272717272727273,
+     "band": 0.09090909090909091,
+     "K": 11,
+     "measured_P": 0.793,
+     "measured_nervousness": 0.568
+    }
+   ]
+  },
+  "instance_syn_ana20_markov_cv50": {
+   "family": "markov",
+   "cv": 0.5,
+   "lead": 0,
+   "rungs": [
+    {
+     "rung": "P30",
+     "n_top": 1,
+     "theta": 0.799999,
+     "band": 0.2,
+     "K": 5,
+     "measured_P": 0.277,
+     "measured_nervousness": 0.214
+    },
+    {
+     "rung": "P50",
+     "n_top": 2,
+     "theta": 0.599999,
+     "band": 0.2,
+     "K": 5,
+     "measured_P": 0.564,
+     "measured_nervousness": 0.143
+    },
+    {
+     "rung": "P65",
+     "n_top": 3,
+     "theta": 0.39999900000000005,
+     "band": 0.2,
+     "K": 5,
+     "measured_P": 0.739,
+     "measured_nervousness": 0.165
+    }
+   ]
+  },
+  "instance_syn_bcn20_gamma_cv50": {
+   "family": "gamma",
+   "cv": 0.5,
+   "lead": 0,
+   "rungs": [
+    {
+     "rung": "P10",
+     "n_top": 1,
+     "theta": 0.799999,
+     "band": 0.2,
+     "K": 5
+    },
+    {
+     "rung": "P30",
+     "n_top": 2,
+     "theta": 0.599999,
+     "band": 0.2,
+     "K": 5
+    },
+    {
+     "rung": "P50",
+     "n_top": 3,
+     "theta": 0.39999900000000005,
+     "band": 0.2,
+     "K": 5
+    }
+   ],
+   "copied_from": "instance_syn_ana20_gamma_cv50 (identical degradation block; D27)"
+  },
+  "instance_syn_bcn20_gamma_cv30": {
+   "family": "gamma",
+   "cv": 0.3,
+   "lead": 0,
+   "rungs": [
+    {
+     "rung": "P10",
+     "n_top": 1,
+     "theta": 0.909089909090909,
+     "band": 0.09090909090909091,
+     "K": 11
+    },
+    {
+     "rung": "P30",
+     "n_top": 2,
+     "theta": 0.8181808181818182,
+     "band": 0.09090909090909091,
+     "K": 11
+    },
+    {
+     "rung": "P50",
+     "n_top": 3,
+     "theta": 0.7272717272727273,
+     "band": 0.09090909090909091,
+     "K": 11
+    }
+   ],
+   "copied_from": "instance_syn_ana20_gamma_cv30 (identical degradation block; D27)"
+  },
+  "instance_syn_bcn20_gamma_cv20": {
+   "family": "gamma",
+   "cv": 0.2,
+   "lead": 0,
+   "rungs": [
+    {
+     "rung": "P10",
+     "n_top": 1,
+     "theta": 0.9411754705882353,
+     "band": 0.058823529411764705,
+     "K": 17
+    },
+    {
+     "rung": "P30",
+     "n_top": 2,
+     "theta": 0.8823519411764705,
+     "band": 0.058823529411764705,
+     "K": 17
+    },
+    {
+     "rung": "P50",
+     "n_top": 3,
+     "theta": 0.8235284117647058,
+     "band": 0.058823529411764705,
+     "K": 17
+    }
+   ],
+   "copied_from": "instance_syn_ana20_gamma_cv20 (identical degradation block; D27)"
+  },
+  "instance_syn_bcn20_gamma_cv10": {
+   "family": "gamma",
+   "cv": 0.1,
+   "lead": 0,
+   "rungs": [
+    {
+     "rung": "P10",
+     "n_top": 1,
+     "theta": 0.9583323333333333,
+     "band": 0.041666666666666664,
+     "K": 24
+    },
+    {
+     "rung": "P30",
+     "n_top": 2,
+     "theta": 0.9166656666666666,
+     "band": 0.041666666666666664,
+     "K": 24
+    },
+    {
+     "rung": "P50",
+     "n_top": 3,
+     "theta": 0.874999,
+     "band": 0.041666666666666664,
+     "K": 24
+    }
+   ],
+   "copied_from": "instance_syn_ana20_gamma_cv10 (identical degradation block; D27)"
+  },
+  "instance_syn_bcn20_gamma_cv05": {
+   "family": "gamma",
+   "cv": 0.05,
+   "lead": 0,
+   "rungs": [
+    {
+     "rung": "P10",
+     "n_top": 1,
+     "theta": 0.9629619629629629,
+     "band": 0.037037037037037035,
+     "K": 27
+    },
+    {
+     "rung": "P30",
+     "n_top": 2,
+     "theta": 0.9259249259259259,
+     "band": 0.037037037037037035,
+     "K": 27
+    },
+    {
+     "rung": "P50",
+     "n_top": 3,
+     "theta": 0.8888878888888888,
+     "band": 0.037037037037037035,
+     "K": 27
+    }
+   ],
+   "copied_from": "instance_syn_ana20_gamma_cv05 (identical degradation block; D27)"
+  },
+  "instance_syn_bcn20_markov_cv50": {
+   "family": "markov",
+   "cv": 0.5,
+   "lead": 0,
+   "rungs": [
+    {
+     "rung": "P30",
+     "n_top": 1,
+     "theta": 0.799999,
+     "band": 0.2,
+     "K": 5
+    },
+    {
+     "rung": "P50",
+     "n_top": 2,
+     "theta": 0.599999,
+     "band": 0.2,
+     "K": 5
+    },
+    {
+     "rung": "P65",
+     "n_top": 3,
+     "theta": 0.39999900000000005,
+     "band": 0.2,
+     "K": 5
+    }
+   ],
+   "copied_from": "instance_syn_ana20_markov_cv50 (identical degradation block; D27)"
+  },
+  "instance_syn_bcn20_markov_cv30": {
+   "family": "markov",
+   "cv": 0.3,
+   "lead": 0,
+   "rungs": [
+    {
+     "rung": "P30",
+     "n_top": 1,
+     "theta": 0.909089909090909,
+     "band": 0.09090909090909091,
+     "K": 11
+    },
+    {
+     "rung": "P50",
+     "n_top": 2,
+     "theta": 0.8181808181818182,
+     "band": 0.09090909090909091,
+     "K": 11
+    },
+    {
+     "rung": "P65",
+     "n_top": 3,
+     "theta": 0.7272717272727273,
+     "band": 0.09090909090909091,
+     "K": 11
+    }
+   ],
+   "copied_from": "instance_syn_ana20_markov_cv30 (identical degradation block; D27)"
+  },
+  "instance_syn_bcn20_markov_cv20": {
+   "family": "markov",
+   "cv": 0.2,
+   "lead": 0,
+   "rungs": [
+    {
+     "rung": "P30",
+     "n_top": 1,
+     "theta": 0.9411754705882353,
+     "band": 0.058823529411764705,
+     "K": 17
+    },
+    {
+     "rung": "P50",
+     "n_top": 2,
+     "theta": 0.8823519411764705,
+     "band": 0.058823529411764705,
+     "K": 17
+    },
+    {
+     "rung": "P65",
+     "n_top": 3,
+     "theta": 0.8235284117647058,
+     "band": 0.058823529411764705,
+     "K": 17
+    }
+   ],
+   "copied_from": "instance_syn_ana20_markov_cv20 (identical degradation block; D27)"
+  },
+  "instance_syn_bcn20_markov_cv10": {
+   "family": "markov",
+   "cv": 0.1,
+   "lead": 0,
+   "rungs": [
+    {
+     "rung": "P30",
+     "n_top": 1,
+     "theta": 0.9583323333333333,
+     "band": 0.041666666666666664,
+     "K": 24
+    },
+    {
+     "rung": "P50",
+     "n_top": 2,
+     "theta": 0.9166656666666666,
+     "band": 0.041666666666666664,
+     "K": 24
+    },
+    {
+     "rung": "P65",
+     "n_top": 3,
+     "theta": 0.874999,
+     "band": 0.041666666666666664,
+     "K": 24
+    }
+   ],
+   "copied_from": "instance_syn_ana20_markov_cv10 (identical degradation block; D27)"
+  },
+  "instance_syn_bcn20_markov_cv05": {
+   "family": "markov",
+   "cv": 0.05,
+   "lead": 0,
+   "rungs": [
+    {
+     "rung": "P30",
+     "n_top": 1,
+     "theta": 0.9629619629629629,
+     "band": 0.037037037037037035,
+     "K": 27
+    },
+    {
+     "rung": "P50",
+     "n_top": 2,
+     "theta": 0.9259249259259259,
+     "band": 0.037037037037037035,
+     "K": 27
+    },
+    {
+     "rung": "P65",
+     "n_top": 3,
+     "theta": 0.8888878888888888,
+     "band": 0.037037037037037035,
+     "K": 27
+    }
+   ],
+   "copied_from": "instance_syn_ana20_markov_cv05 (identical degradation block; D27)"
+  }
+ },
+ "_bcn": "2026-10-20 (D27): Barcelona ladder entries copied from the ana20 entries \u2014 theta, band and K depend only on the degradation block, which is identical (same e_fail 14 y, same calibration); measured_P/nervousness dropped (Anaheim dry run), the realized rates come from the syn3 runs."
+}

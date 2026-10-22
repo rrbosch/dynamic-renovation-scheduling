@@ -21,6 +21,13 @@ class GAConfig:
                                         sample-average approximation over CRN
                                         scenarios, re-optimized every
                                         ``reopt_every`` epochs (DESIGN.md);
+                        'analytical'      — non-anticipative receding-horizon planner
+                                        with ANALYTIC expected-cost evaluation
+                                        (belief propagation over the hidden
+                                        condition; requires every sigma_h == 0):
+                                        same re-optimization schedule as 'saa',
+                                        the scenario knobs are ignored
+                                        (ANALYTICAL_DESIGN.md; synthesis paper);
                         'clairvoyant' — perfect-information solver: the episode's
                                         exact noise is replayed, the plan is
                                         optimized once at t=0 with the whole
@@ -32,11 +39,43 @@ class GAConfig:
     total_budget_s      wall-clock planning budget per evaluation episode (s).
                         Clairvoyant mode spends all of it on the single solve;
                         ``init_frac`` and the re-opt knobs are then ignored.
-    init_frac           SAA: fraction spent on the t=0 round; the rest is spread
-                        over re-optimization rounds ∝ remaining horizon.
-    reopt_every         SAA: re-optimize every k-th epoch (1 = every epoch).
-    min_round_budget_s  SAA: rounds allotted less than this are skipped and
-                        their budget carried forward.
+    init_frac           fraction spent on the t=0 round; the rest is the
+                        re-optimization pool.
+    reopt_every         re-optimize every k-th epoch (1 = every epoch).
+    budget_alloc        how the re-optimization pool is shared: 'equal' (same
+                        seconds per remaining round) or 'proportional' (∝ the
+                        remaining horizon). Every round is budgeted from the
+                        pool's REMAINING seconds over the rounds still to come,
+                        so overruns/underruns never compound (budget.py; D20).
+    min_round_budget_s  rounds allotted less than this are skipped; their share
+                        stays in the pool for the later rounds.
+    init_plan_path      '' = every episode solves its own t=0 round. Otherwise a
+                        snapshot written by experiments/ga_init_solve.py (plan,
+                        elites, pattern cache, surrogate, operator bandits): the
+                        t=0 problem is identical in every episode (same root
+                        state and belief), so it is solved ONCE with the full
+                        init pool and every episode resumes from it. The
+                        snapshot must match this config's search settings, its
+                        init seconds (init_frac * total_budget_s) and the
+                        instance (fingerprints checked); the re-opt pool is
+                        unchanged. belief / saa modes only.
+
+    Re-optimization policy (REOPT_DESIGN.md; D20)
+    ---------------------------------------------
+    reopt_policy        'periodic' — rounds at t = k, 2k, ... (k = reopt_every);
+                        'event'    — a round whenever the event fires (below);
+                        'hybrid'   — periodic rounds plus event rounds.
+    reopt_event_threshold  theta: only assets at condition >= theta can fire.
+    reopt_event_band    band width for "gets worse" (a crossing of a multiple of
+                        the band; reaching failure counts). 0 = 1/markov_n_states
+                        of the env config (Markov twins); Gamma instances must
+                        set the twin's 1/K explicitly.
+    reopt_event_lead    an asset the current plan renovates within this many
+                        epochs does not fire (0 = every crossing counts).
+    reopt_event_prior_epochs  shrinkage weight (in epochs) of the trigger-rate
+                        formula against the observed rate when the event
+                        policy estimates its future rounds for the budget.
+    nervousness_window  epochs over which plan changes are counted (metric).
     budget_mode         'wallclock' (benchmark mode) or 'generations'
                         (deterministic: fixed generation counts, for tests).
     init_generations    generations for the t=0 round in 'generations' mode
@@ -45,6 +84,12 @@ class GAConfig:
     stall_generations   stop a round after this many consecutive generations
                         without a strict improvement of the best settled
                         fitness (0 = off; the budget is then the only stop).
+    stall_seconds       method-independent convergence stop (Robbert, 2026-10-18):
+                        a round stops once the incumbent plan has not changed for
+                        this many seconds (GA: no strict improvement of the best
+                        plan; descent: no accepted column — the descent also stops
+                        when a full pass finds no improving neighbour). 0 = off.
+                        Wall-clock budgets only.
 
     Scenarios (SAA only; DESIGN.md §2.2, §2.6)
     ------------------------------------------
@@ -71,6 +116,15 @@ class GAConfig:
 
     Surrogate — the paper's XGBoost quantile regressor (CLAIRVOYANT_DESIGN.md §6)
     --------------------------------------------------------------------------
+    surrogate_gate_mape deployment gate of the F2 pricing surrogate (a median-
+                        quantile twin of the pruning surrogate, fitted at the same
+                        times): the DP lookups use it only while its rolling MAPE on
+                        the last 200 exactly-solved patterns is below this (0.25).
+    surrogate_audit_every  while the gate is open, every this-many-th unseen pattern
+                        the DP lookups would price is solved exactly instead, so the
+                        MAPE keeps measuring the deployed pricer (10; 0 = no audit).
+                        Patterns with more closures than any training pattern are
+                        always solved exactly (support guard).
     surrogate_quantile  pinball-loss quantile alpha of the XGBoost estimator
                         for uncached patterns (paper's dominant variant: 0.2).
     surrogate_min_train first fit once this many exact pattern costs are cached
@@ -118,6 +172,81 @@ class GAConfig:
     bandit_prior        initial counter value (optimism prior).
     attribution_bias    bias mutation sites by per-asset cost attribution.
 
+    Coordinate descent (coord.py; user directive 2026-10-14)
+    --------------------------------------------------------
+    cd_sweeps           per-asset DP coordinate descent: at most this many full
+                        sweeps over the assets (a sweep that accepts nothing stops
+                        early); 0 = off. Proposals are CE per-asset DP columns
+                        priced with the cheap lookups; acceptance is on the true
+                        fitness (belief / replayed), so the step never worsens it.
+    cd_polish           run the descent at the end of every GA round (t=0 and
+                        re-opt rounds) when cd_sweeps > 0.
+    cd_frac             share of a wall-clock GA round kept free for the polish
+                        (the GA loop stops early by this fraction; a stall exit
+                        hands its leftover time to the polish). Ignored in
+                        'generations' budget mode.
+    reopt_method        'ga' — a re-optimization round is a GA round (+ polish);
+                        'cd' — a re-optimization round is the descent only (no
+                        generations): the cheap every-epoch variant. The t=0
+                        round is always a GA round. Requires cd_sweeps >= 1.
+    cd_lookup           travel pricing of uncached patterns inside the DP:
+                        'gated' (default) = PLBE's F2 pricing surrogate once its
+                        rolling out-of-sample MAPE is below surrogate_gate_mape,
+                        exact TAP solves until then; 'exact'; 'f1' (additive,
+                        congestion-blind); 'surrogate' (pruning bound once fitted).
+    cd_tol              relative improvement an accepted column must bring.
+    memetic             memetic GA (2026-10-20): every memetic_every generations a
+                        coordinate-descent phase (cd_method, depth cd_sweeps) is applied,
+                        Lamarckian, to the memetic_top best distinct plans of the
+                        population that have not been descended before in this round
+                        (Hart's rule: no redundant local search on the same solution).
+                        Standard memetic parametrisation: local search frequency tau =
+                        memetic_every, depth delta = cd_sweeps (Sudholt, Handbook of
+                        Memetic Algorithms ch. 5). Needs cd_sweeps >= 1 and a
+                        deterministic fitness. The final polish (cd_polish) still runs
+                        unless the best plan was already descended. A phase runs only
+                        when the F2 pricing gate is open (cd_lookup 'gated' with the
+                        pricer's rolling MAPE below surrogate_gate_mape); before that it
+                        is skipped (ga_memetic_gated) — Robbert 2026-10-20.
+    memetic_every       local search frequency tau (generations between CD phases).
+    memetic_scope       'all' (default) or 'reopt': with 'reopt' the t=0 round is a
+                        plain GA round and phases run only in re-optimisation rounds;
+                        the memetic knobs then leave the t=0 snapshot fingerprint, so
+                        MA re-opt arms share the GA arms' t=0 solve (syn3, 2026-10-20).
+    init_method         t=0 round: 'ga' (default: seeds + generations) or 'cd' (the
+                        constructive seeds, then coordinate descent to convergence on the
+                        best seed, no generations — the CD t=0 plan of syn3). 'cd' needs
+                        cd_sweeps >= 1 and a deterministic fitness.
+    memetic_top         plans descended per phase (best distinct, not yet descended).
+    mut_dp              add the descent's move to the mutation pool (2026-10-19):
+                        one asset's whole column replaced by its per-asset DP best
+                        response to the other columns (operators.DPColumnMutation;
+                        patterns priced by the gated lookup cd_lookup). Acceptance is
+                        the GA's own; the operator bandit learns its success rate.
+                        Needs a deterministic fitness (analytical / clairvoyant).
+    mut_dp_max_per_gen  cap on draws of the DP mutation per generation (0 = none):
+                        the bandit is cost-blind and the move is dearer than a gene
+                        edit while the pricing gate is closed.
+    mut_dp_max_solves   a DP-mutation call that would need more than this many exact
+                        pattern solves (gate closed) declines instead (0 = no guard).
+                        Smoke 2026-10-19: unguarded, 22 calls = 264 s of a 300 s round.
+    cd_method           'cd' — random asset order per sweep (Gauss–Seidel);
+                        'gcd' — greedy: assets in cd_order, restart the pass from the
+                        top after every accepted column. Used by the polish; a
+                        descent re-opt round uses reopt_method's own choice.
+    cd_order            visit order of the greedy variant: 'degradation' (worst
+                        condition first), 'intervention' (earliest planned
+                        intervention first) or 'random'.
+    reopt_method        (see above) also accepts 'gcd': descent rounds in greedy mode.
+
+    Belief mode (ANALYTICAL_DESIGN.md §3)
+    ---------------------------------
+    analytical_repair_bins  number of bins M used to re-atomize a Gamma-family
+                        segment belief after a repair (exact bin masses and
+                        conditional-mean locations; exact at det_blend = 1).
+                        Measured: 16 bins deviate < 2e-5 (relative) from 96
+                        bins on N=20 plans; cost scales with the bin count.
+
     Clairvoyant reporting
     ---------------------
     report_bounds       also compute the DP-based lower bounds (LB0 /
@@ -130,11 +259,21 @@ class GAConfig:
     total_budget_s: float = 600.0
     init_frac: float = 0.5
     reopt_every: int = 1
+    budget_alloc: str = 'proportional'
     min_round_budget_s: float = 0.5
+    init_plan_path: str = ''
+    # --- re-optimization policy ---
+    reopt_policy: str = 'periodic'
+    reopt_event_threshold: float = 0.9
+    reopt_event_band: float = 0.0
+    reopt_event_lead: int = 0
+    reopt_event_prior_epochs: float = 20.0
+    nervousness_window: int = 20
     budget_mode: str = 'wallclock'
     init_generations: int = 30
     reopt_generations: int = 2
     stall_generations: int = 0
+    stall_seconds: float = 0.0
     # --- scenarios (saa) ---
     n_min: int = 10
     n_max: int = 200
@@ -152,9 +291,11 @@ class GAConfig:
     surrogate_retrain_interval: int = 1000
     surrogate_n_estimators: int = 1000
     surrogate_max_depth: int = 8
+    surrogate_gate_mape: float = 0.25
+    surrogate_audit_every: int = 10
     # --- seeding ---
     n_constructive_seeds: int = 2
-    seed_lookup: str = 'f1'
+    seed_lookup: str = 'gated'
     seed_u_quantiles: tuple = ('mean',)
     dp_n_grid: int = 64
     dp_nf_max: int = 12
@@ -165,20 +306,59 @@ class GAConfig:
     bandit_tau: float = 0.9
     bandit_prior: float = 50.0
     attribution_bias: bool = True
+    # --- belief ---
+    analytical_repair_bins: int = 16
+    # --- coordinate descent (coord.py) ---
+    cd_sweeps: int = 0
+    cd_polish: bool = True
+    cd_frac: float = 0.25
+    reopt_method: str = 'ga'
+    cd_lookup: str = 'gated'
+    cd_tol: float = 1e-6
+    cd_method: str = 'cd'
+    cd_order: str = 'degradation'
+    memetic: bool = False
+    memetic_every: int = 5
+    memetic_top: int = 3
+    memetic_scope: str = 'all'
+    init_method: str = 'ga'
+    mut_dp: bool = False
+    mut_dp_max_per_gen: int = 0
+    mut_dp_max_solves: int = 25
     # --- clairvoyant ---
     report_bounds: bool = True
 
     def __post_init__(self):
-        if self.mode not in ('saa', 'clairvoyant'):
-            raise ValueError(f"mode must be 'saa' or 'clairvoyant', got {self.mode!r}")
+        if self.mode == 'belief':                      # pre-2026-10-18 name of the analytical mode
+            object.__setattr__(self, 'mode', 'analytical')
+        if self.mode not in ('saa', 'analytical', 'clairvoyant'):
+            raise ValueError(f"mode must be 'saa', 'analytical' or 'clairvoyant', "
+                             f"got {self.mode!r}")
+        if self.analytical_repair_bins < 2:
+            raise ValueError(f"analytical_repair_bins must be >= 2, got {self.analytical_repair_bins}")
         if self.budget_mode not in ('wallclock', 'generations'):
             raise ValueError(f"budget_mode must be 'wallclock' or 'generations', "
                              f"got {self.budget_mode!r}")
+        if self.budget_alloc not in ('equal', 'proportional'):
+            raise ValueError(f"budget_alloc must be 'equal' or 'proportional', "
+                             f"got {self.budget_alloc!r}")
+        if self.reopt_policy not in ('periodic', 'event', 'hybrid'):
+            raise ValueError(f"reopt_policy must be 'periodic', 'event' or 'hybrid', "
+                             f"got {self.reopt_policy!r}")
+        if not (0.0 <= self.reopt_event_threshold <= 1.0):
+            raise ValueError("reopt_event_threshold must be in [0, 1]")
+        if self.reopt_event_band < 0.0 or self.reopt_event_lead < 0:
+            raise ValueError("reopt_event_band and reopt_event_lead must be >= 0")
+        if self.nervousness_window < 1:
+            raise ValueError("nervousness_window must be >= 1")
         if self.search_fidelity not in ('exact', 'additive'):
             raise ValueError(f"search_fidelity must be 'exact' or 'additive', "
                              f"got {self.search_fidelity!r}")
         if not (0.0 < self.init_frac <= 1.0):
             raise ValueError(f"init_frac must be in (0, 1], got {self.init_frac}")
+        if self.init_plan_path and self.mode == 'clairvoyant':
+            raise ValueError("init_plan_path applies to the belief / saa modes only "
+                             "(the clairvoyant t=0 problem differs per episode)")
         if self.n_min < 1 or self.n_max < self.n_min:
             raise ValueError(f"need 1 <= n_min <= n_max, got {self.n_min}, {self.n_max}")
         if self.pop_size < 2:
@@ -188,8 +368,61 @@ class GAConfig:
                              f"got {self.surrogate_quantile}")
         if self.n_constructive_seeds < 0:
             raise ValueError("n_constructive_seeds must be >= 0")
-        if self.seed_lookup not in ('f1', 'exact'):
-            raise ValueError(f"seed_lookup must be 'f1' or 'exact', got {self.seed_lookup!r}")
+        if self.seed_lookup not in ('gated', 'f1', 'exact', 'surrogate'):
+            raise ValueError(f"seed_lookup must be 'gated', 'f1', 'exact' or 'surrogate', "
+                             f"got {self.seed_lookup!r}")
+        if not (0.0 < self.surrogate_gate_mape <= 1.0):
+            raise ValueError("surrogate_gate_mape must be in (0, 1]")
+        if self.surrogate_audit_every < 0:
+            raise ValueError("surrogate_audit_every must be >= 0")
+        # --- coordinate descent ---
+        if self.cd_sweeps < 0:
+            raise ValueError("cd_sweeps must be >= 0 (0 = off)")
+        if not (0.0 <= self.cd_frac < 1.0):
+            raise ValueError(f"cd_frac must be in [0, 1), got {self.cd_frac}")
+        if self.reopt_method not in ('ga', 'cd', 'gcd'):
+            raise ValueError(f"reopt_method must be 'ga', 'cd' or 'gcd', got {self.reopt_method!r}")
+        if self.cd_method not in ('cd', 'gcd'):
+            raise ValueError(f"cd_method must be 'cd' or 'gcd', got {self.cd_method!r}")
+        if self.cd_order not in ('random', 'degradation', 'intervention'):
+            raise ValueError(f"cd_order must be 'random', 'degradation' or 'intervention', "
+                             f"got {self.cd_order!r}")
+        if self.cd_lookup not in ('gated', 'f1', 'exact', 'surrogate'):
+            raise ValueError(f"cd_lookup must be 'gated', 'f1', 'exact' or 'surrogate', "
+                             f"got {self.cd_lookup!r}")
+        if self.cd_tol < 0.0:
+            raise ValueError("cd_tol must be >= 0")
+        if self.reopt_method in ('cd', 'gcd') and self.cd_sweeps <= 0:
+            raise ValueError("reopt_method='cd'/'gcd' needs cd_sweeps >= 1")
+        if self.mode == 'saa' and (self.cd_sweeps > 0 or self.reopt_method in ('cd', 'gcd')):
+            raise ValueError("coordinate descent needs a deterministic fitness "
+                             "(mode 'analytical' or 'clairvoyant'), not 'saa'")
+        if self.memetic:
+            if self.cd_sweeps <= 0:
+                raise ValueError("memetic needs cd_sweeps >= 1 (the local search depth)")
+            if self.mode == 'saa':
+                raise ValueError("memetic needs a deterministic fitness (mode 'analytical' or 'clairvoyant'), not 'saa'")
+        if self.memetic_every < 1:
+            raise ValueError("memetic_every must be >= 1")
+        if self.memetic_scope not in ('all', 'reopt'):
+            raise ValueError(f"memetic_scope must be 'all' or 'reopt', got {self.memetic_scope!r}")
+        if self.init_method not in ('ga', 'cd'):
+            raise ValueError(f"init_method must be 'ga' or 'cd', got {self.init_method!r}")
+        if self.init_method == 'cd':
+            if self.cd_sweeps <= 0:
+                raise ValueError("init_method='cd' needs cd_sweeps >= 1")
+            if self.mode == 'saa':
+                raise ValueError("init_method='cd' needs a deterministic fitness (mode 'analytical' or 'clairvoyant'), not 'saa'")
+        if self.memetic_top < 1:
+            raise ValueError("memetic_top must be >= 1")
+        if self.mode == 'saa' and self.mut_dp:
+            raise ValueError("mut_dp needs a deterministic fitness (mode 'analytical' or 'clairvoyant'), not 'saa'")
+        if self.mut_dp_max_per_gen < 0:
+            raise ValueError("mut_dp_max_per_gen must be >= 0 (0 = uncapped)")
+        if self.mut_dp_max_solves < 0:
+            raise ValueError("mut_dp_max_solves must be >= 0 (0 = no guard)")
+        if self.stall_seconds < 0.0:
+            raise ValueError("stall_seconds must be >= 0 (0 = off)")
         if self.search_tap_rel_gap < 0.0:
             raise ValueError("search_tap_rel_gap must be >= 0")
 

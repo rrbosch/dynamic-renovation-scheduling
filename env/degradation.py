@@ -13,6 +13,8 @@ consumes a fixed amount of randomness per asset.
 """
 from __future__ import annotations
 
+from functools import lru_cache
+
 import numpy as np
 from scipy.special import gammaincinv, ndtr
 
@@ -81,6 +83,113 @@ def wiener_step(
 # Discrete Markov dynamics (instance-level `dynamics: "markov"`)
 # ---------------------------------------------------------------------------
 
+MARKOV_HAZARDS = ('uniform', 'escalating', 'geometric')
+
+
+def markov_hazard_table(n_states: int, dt: float, e_fail, hazard: str = 'uniform',
+                        ratio: float = 1.0) -> np.ndarray:
+    """Per-state advance probabilities ``p[y]``, y = 0..K-1, of the K-state chain.
+
+    The chain is fully described by this table (2026-09-26 refactor): the env
+    step, the clairvoyant stepper/DP and the GA planner all read it, so the
+    three cannot drift apart. ``e_fail`` (years; scalar or (N,)) is the target
+    expected pristine-to-failure lifetime; the returned shape is
+    ``e_fail.shape + (K,)``. Hazards:
+
+    'uniform'     p[y] = K*dt/e_fail                (legacy; may exceed 1, the
+                                                     step clamps, as before)
+    'escalating'  p[y] = x*2^y, x = (2-2^(1-K))*dt/e_fail   (legacy Exp-3
+                                                     ladder, unclamped table)
+    'geometric'   p[y] = p0 * ratio^(y/(K-1)), the hazard as a fixed curve of
+                  NORMALIZED condition anchored at p(0) = p0 and p(1) = p0*ratio
+                  (last pre-failure state); ratio = 1 is uniform, ratio =
+                  2^(K-1) is the escalating ladder. Entries are CLAMPED at 1 and
+                  p0 is recalibrated (closed form when no clamp binds, bisection
+                  otherwise) so that dt * sum_y 1/p[y] == e_fail holds for every
+                  K <= e_fail/dt — saturated top states then advance surely.
+                  Raises if K*dt > e_fail (the chain cannot be that slow).
+    """
+    K = int(n_states)
+    e = np.asarray(e_fail, dtype=float)
+    scalar = e.ndim == 0
+    e = np.atleast_1d(e)
+    ys = np.arange(K, dtype=float)
+    if hazard == 'uniform':
+        tab = np.broadcast_to((K * dt / e)[:, None], (e.shape[0], K)).copy()
+    elif hazard == 'escalating':
+        x = (2.0 - 2.0 ** (1 - K)) * dt / e
+        tab = x[:, None] * 2.0 ** ys[None, :]
+    elif hazard == 'geometric':
+        r = float(ratio)
+        if r <= 0.0:
+            raise ValueError(f"markov_hazard_ratio must be > 0, got {r}")
+        shape = np.ones(K) if (K == 1 or r == 1.0) else r ** (ys / (K - 1))
+        inv_sum = float(np.sum(1.0 / shape))
+        tab = np.empty((e.shape[0], K))
+        for i, ei in enumerate(e):
+            if K * dt > ei * (1.0 + 1e-12):
+                raise ValueError(f"markov chain infeasible: K*dt = {K * dt:g} > e_fail = {ei:g}")
+            p0 = dt * inv_sum / ei
+            if p0 * shape[-1] <= 1.0:
+                tab[i] = p0 * shape
+                continue
+            lo, hi = 0.0, 1.0          # life(p0) = dt*sum 1/min(1, p0*shape) decreases in p0
+            for _ in range(200):
+                mid = 0.5 * (lo + hi)
+                life = dt * float(np.sum(1.0 / np.minimum(1.0, mid * shape)))
+                if life > ei:
+                    lo = mid
+                else:
+                    hi = mid
+            row = np.minimum(1.0, hi * shape)
+            # 1/(1 - 2e-16) rounds to 1.0, so the bisection can stop a few ulps
+            # short of a saturated state: snap those to exactly 1 (sure advance).
+            tab[i] = np.where(row >= 1.0 - 1e-12, 1.0, row)
+    else:
+        raise ValueError(f"unknown markov hazard {hazard!r} (expected one of {MARKOV_HAZARDS})")
+    return tab[0] if scalar else tab
+
+
+@lru_cache(maxsize=256)
+def _hazard_table_cached(n_states: int, dt: float, hazard: str, ratio: float,
+                         e_bytes: bytes, n: int) -> np.ndarray:
+    e = np.frombuffer(e_bytes, dtype=float, count=n)
+    tab = markov_hazard_table(n_states, dt, e, hazard, ratio)
+    tab.setflags(write=False)
+    return tab
+
+
+def markov_hazard_at(table: np.ndarray, d, n_states: int, continuous: bool = False) -> np.ndarray:
+    """Advance hazard at condition ``d`` from a table whose last axis is the
+    state (table broadcasts against ``d.shape + (K,)``).
+
+    ``continuous=False``: the tier lookup y = round(d*K) clipped to K-1 (the
+    exact on-grid chain). ``continuous=True`` (blended off-grid conditions):
+    geometric interpolation between neighbouring table entries at
+    z = min(d*K, K-1) — equal to the tier ladder at grid points, smooth
+    between them, and for the escalating table identical to the analytic
+    continuation x*2^z used before this refactor.
+    """
+    K = int(n_states)
+    d = np.asarray(d, dtype=float)
+    tab = np.broadcast_to(np.asarray(table, dtype=float), d.shape + (K,))
+
+    def take(y):
+        return np.take_along_axis(tab, y[..., None], axis=-1)[..., 0]
+
+    if not continuous:
+        y = np.clip(np.round(d * K), 0, K - 1).astype(int)
+        return take(y)
+    z = np.minimum(d * K, K - 1)
+    y0 = np.clip(np.floor(z), 0, K - 1).astype(int)
+    frac = z - y0
+    y1 = np.minimum(y0 + 1, K - 1)
+    t0 = take(y0)
+    t1 = take(y1)
+    step = np.where(t0 > 0.0, t1 / np.where(t0 > 0.0, t0, 1.0), 1.0)
+    return t0 * step ** frac
+
+
 def markov_degrade_step(
     d: np.ndarray,
     alpha0: np.ndarray,
@@ -92,6 +201,7 @@ def markov_degrade_step(
     n_states: int = 10,
     hazard: str = 'uniform',
     det_blend: float = 0.0,
+    hazard_ratio: float = 1.0,
 ) -> np.ndarray:
     """Advance-one-state Markov deterioration chain on a 1/n_states grid.
 
@@ -112,12 +222,21 @@ def markov_degrade_step(
     e_fail_i = beta_i/alpha0_i so instances can switch dynamics without
     re-deriving parameters. Two hazard shapes:
 
+    The chain is parameterized by its per-state table (markov_hazard_table):
+
     hazard='uniform' — the same p in every state:
         E[pristine -> failure] = n_states / p epochs  =  e_fail_i / dt
         =>  p_i = n_states * dt / e_fail_i
         Lifespans are Negative-Binomial (sum of n_states geometrics),
-        CV = sqrt((1-p)/(n_states*p)) — for sf20-like values (p ~ 0.18, K=10)
-        CV ~ 0.68: markedly noisier than the calibrated Gamma regime.
+        CV = sqrt((1-p)/n_states) — for sf20-like values (p ~ 0.18, K=10)
+        CV ~ 0.29 (formula corrected 2026-09-26; the old text quoted 0.68).
+        The state count is therefore a determinism knob: CV falls with K and
+        the chain is deterministic at K = e_fail/dt (p = 1).
+
+    hazard='geometric' (2026-09-26) — p[y] = p0 * ratio^(y/(K-1)): a fixed
+        hazard curve of normalized condition, clamped at 1 and recalibrated to
+        e_fail, so K can be varied at a fixed shape (synthesis paper D18);
+        ratio = 1 is uniform, ratio = 2^(K-1) reproduces the escalating ladder.
 
     hazard='escalating' (Exp-3, W8) — the transition probability DOUBLES with
     the state index: p(y) = x * 2^y for y = 0..K-1 (with K=4: x/2x/4x/8x).
@@ -133,28 +252,19 @@ def markov_degrade_step(
     Consumes the same uniforms `u` as gamma_step (CRN-compatible: shared u maps
     to the same quantile decision across candidate actions).
     """
-    e_fail = beta / alpha0
-    if hazard == 'uniform':
-        p = n_states * dt / e_fail
-    elif hazard == 'escalating':
-        x = (2.0 - 2.0 ** (1 - n_states)) * dt / e_fail
-        if det_blend > 0.0:
-            # Blended trajectories live off the 1/K grid: use the ANALYTIC
-            # continuation of the doubling ladder (user, 2026-09-04),
-            # p(d) = x * 2^(d*K) — doubling per stage, so the exponent is
-            # d*K; equals the tier ladder exactly at grid points and is
-            # smooth between them. Exponent capped at the last pre-failure
-            # state (mirror of the tier clip below).
-            p = x * 2.0 ** np.minimum(d * n_states, n_states - 1)
-        else:
-            # current state index from the condition grid (d_init off-grid
-            # rounds to the nearest state; failed assets are handled by the
-            # advance clamp)
-            y = np.clip(np.round(d * n_states), 0, n_states - 1)
-            p = x * 2.0 ** y
-    else:
-        raise ValueError(f"unknown markov hazard {hazard!r} "
-                         f"(expected 'uniform' | 'escalating')")
+    e_fail = np.asarray(beta, dtype=float) / np.asarray(alpha0, dtype=float)
+    e_arr = np.ascontiguousarray(np.atleast_1d(e_fail))
+    table = _hazard_table_cached(int(n_states), float(dt), str(hazard), float(hazard_ratio),
+                                 e_arr.tobytes(), int(e_arr.shape[0]))
+    if np.ndim(e_fail) == 0:
+        table = table[0]
+    # On-grid chain: tier lookup y = round(d*K) (d_init off-grid rounds to the
+    # nearest state; failed assets are handled by the advance clamp). Blended
+    # trajectories (det_blend > 0) live off the grid and use the analytic
+    # continuation between table entries (user, 2026-09-04): smooth doubling
+    # for the escalating ladder, exact at grid points, capped at the last
+    # pre-failure state.
+    p = markov_hazard_at(table, d, n_states, continuous=det_blend > 0.0)
     p = (1.0 - (1.0 - restrict_degrad_multiplier) * ell) * p
     pc = np.minimum(p, 1.0)
     advance = u < pc

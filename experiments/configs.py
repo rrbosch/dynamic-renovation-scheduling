@@ -160,6 +160,12 @@ def build_experiment(config: ExperimentConfig):
     # 3. EnvConfig — all parameters from instance
     d_init = np.array(inst['d_init'], dtype=float) if inst.get('d_init') is not None else None
 
+    def _instance_det_blend(inst_) -> float:
+        b = float(inst_.get('det_blend', 0.0))
+        if not (0.0 <= b <= 1.0):
+            raise ValueError(f"instance det_blend must be in [0, 1], got {b}")
+        return b
+
     env_config = EnvConfig(
         n_assets=n_assets,
         dt=inst['dt'],
@@ -173,6 +179,13 @@ def build_experiment(config: ExperimentConfig):
         dynamics=str(inst.get('dynamics', 'gamma_wiener')),
         markov_n_states=int(inst.get('markov_n_states', 10)),
         markov_hazard=str(inst.get('markov_hazard', 'uniform')),
+        markov_hazard_ratio=float(inst.get('markov_hazard_ratio', 1.0)),
+        # TRUE-dynamics blend of the instance (synthesis paper, 2026-09-20):
+        # increment = det_blend*E[increment] + (1-det_blend)*sampled. 0 (default)
+        # = fully stochastic. The PPO curriculum ladder overrides it TRANSIENTLY
+        # around collection with values >= it and returns to it (composition
+        # rule, PPOTrainer); every evaluation runs at exactly this value.
+        det_blend=_instance_det_blend(inst),
         mu_h=_arr(inst['mu_h'], n_assets),
         sigma_h=_arr(inst['sigma_h'], n_assets),
         delta_repair=inst['delta_repair'],

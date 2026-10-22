@@ -1,0 +1,120 @@
+[
+ {
+  "solves": [
+   {
+    "config": "configs/syn1_ana20_gamma_cv50_S.json"
+   },
+   {
+    "config": "configs/syn1_ana20_gamma_cv50_S.json",
+    "seed": 43
+   },
+   {
+    "config": "configs/syn1_ana20_gamma_cv50_S.json",
+    "seed": 44
+   },
+   {
+    "config": "configs/syn1_ana20_markov_cv50_S.json"
+   },
+   {
+    "config": "configs/syn1_ana20_gamma_cv30_S.json"
+   },
+   {
+    "config": "configs/syn1_ana20_markov_cv30_S.json"
+   },
+   {
+    "config": "configs/syn1_ana20_markov_cv30_S.json",
+    "seed": 43
+   },
+   {
+    "config": "configs/syn1_ana20_markov_cv30_S.json",
+    "seed": 44
+   },
+   {
+    "config": "configs/syn1_ana20_gamma_cv20_S.json"
+   },
+   {
+    "config": "configs/syn1_ana20_markov_cv20_S.json"
+   },
+   {
+    "config": "configs/syn1_ana20_gamma_cv10_S.json"
+   },
+   {
+    "config": "configs/syn1_ana20_gamma_cv10_S.json",
+    "seed": 43
+   },
+   {
+    "config": "configs/syn1_ana20_gamma_cv10_S.json",
+    "seed": 44
+   },
+   {
+    "config": "configs/syn1_ana20_markov_cv10_S.json"
+   },
+   {
+    "config": "configs/syn1_ana20_gamma_cv05_S.json"
+   },
+   {
+    "config": "configs/syn1_ana20_markov_cv05_S.json"
+   }
+  ],
+  "procs": 16
+ },
+ {
+  "solves": [
+   {
+    "config": "configs/syn1_ana20_gamma_cv50_P1_eq.json"
+   },
+   {
+    "config": "configs/syn1_ana20_gamma_cv50_P1_eq.json",
+    "seed": 43
+   },
+   {
+    "config": "configs/syn1_ana20_gamma_cv50_P1_eq.json",
+    "seed": 44
+   },
+   {
+    "config": "configs/syn1_ana20_markov_cv50_P1_eq.json"
+   },
+   {
+    "config": "configs/syn1_ana20_gamma_cv30_P1_eq.json"
+   },
+   {
+    "config": "configs/syn1_ana20_markov_cv30_P1_eq.json"
+   },
+   {
+    "config": "configs/syn1_ana20_markov_cv30_P1_eq.json",
+    "seed": 43
+   },
+   {
+    "config": "configs/syn1_ana20_markov_cv30_P1_eq.json",
+    "seed": 44
+   },
+   {
+    "config": "configs/syn1_ana20_gamma_cv20_P1_eq.json"
+   },
+   {
+    "config": "configs/syn1_ana20_markov_cv20_P1_eq.json"
+   },
+   {
+    "config": "configs/syn1_ana20_gamma_cv10_P1_eq.json"
+   },
+   {
+    "config": "configs/syn1_ana20_gamma_cv10_P1_eq.json",
+    "seed": 43
+   },
+   {
+    "config": "configs/syn1_ana20_gamma_cv10_P1_eq.json",
+    "seed": 44
+   },
+   {
+    "config": "configs/syn1_ana20_markov_cv10_P1_eq.json"
+   },
+   {
+    "config": "configs/syn1_ana20_gamma_cv05_P1_eq.json"
+   },
+   {
+    "config": "configs/syn1_ana20_markov_cv05_P1_eq.json"
+   }
+  ],
+  "procs": 16
+ }
+]

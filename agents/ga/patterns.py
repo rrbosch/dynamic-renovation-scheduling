@@ -67,10 +67,32 @@ class PatternCostCache:
     then always bounded by 0 — plain evaluation with cutoff-only pruning).
     """
 
-    def __init__(self, table: PatternTable, solver, surrogate=None):
+    def __init__(self, table: PatternTable, solver, surrogate=None, pricer=None,
+                 ape_window: int = 200, audit_every: int = 10):
         self.table = table
         self.solver = solver
-        self.surrogate = surrogate
+        self.surrogate = surrogate          # PLBE pruning bound (optimistic quantile)
+        # F2 pricing model (2026-10-18, Robbert): a median-quantile surrogate used by the
+        # per-asset DPs to price unseen closure patterns once it is accurate enough. Its
+        # accuracy is measured ONLINE: every exact solve of a pattern the pricer had a
+        # prediction for contributes |pred - exact| / exact to a rolling window, so the
+        # MAPE is out-of-sample and keeps updating while the pricer is deployed (the
+        # descent's acceptance still solves candidates exactly).
+        self.pricer = pricer
+        from collections import deque
+        self.recent_ape = deque(maxlen=int(ape_window))
+        # Deployment monitoring (smoke of 2026-10-18: once open, the gate never closed
+        # during seeding because the DPs stopped solving exactly, so the MAPE window froze
+        # on the easy early patterns while the pricer mispriced the dense later ones):
+        #   * audit -- every ``audit_every``-th unseen pattern a price() call would predict
+        #     is solved exactly instead (scored, cached), so the MAPE keeps measuring the
+        #     deployed pricer;  0 = no audit.
+        #   * support guard -- a pattern with more non-nominal assets than any pattern the
+        #     pricer was fitted on is outside the training support and is solved exactly.
+        self.audit_every = int(audit_every)
+        self.n_priced = 0                   # pricer predictions served (misses, not cached)
+        self.n_audit = 0                    # exact solves taken by the audit / support guard
+        self.pricer_support = 0             # max non-nominal count in the pricer's training rows
         self._values: dict[int, float] = {0: 0.0}   # all-nominal is exactly 0
         self.n_solves = 0
 
@@ -92,9 +114,14 @@ class PatternCostCache:
         the surrogate when its retrain interval has elapsed."""
         v = self._values.get(gid)
         if v is None:
+            pred = None
+            if self.pricer is not None and self.pricer.trained:
+                pred = float(self.pricer.predict(self.table.row(gid))[0])
             v = float(self.solver.cost_from_config(self.table.row(gid)))
             self._values[gid] = v
             self.n_solves += 1
+            if pred is not None and v > 0.0:
+                self.recent_ape.append(abs(pred - v) / v)
             self.refit_if_due()
         return v
 
@@ -109,20 +136,25 @@ class PatternCostCache:
     # ------------------------------------------------------------------
 
     def refit_if_due(self, force: bool = False) -> bool:
-        s = self.surrogate
-        if s is None:
-            return False
+        """(Re)fit the pruning surrogate and the pricer when their retrain intervals
+        have elapsed (each on its own schedule). Returns True if the pruning
+        surrogate was fitted (the historical return value)."""
         n_train = len(self._values) - 1
-        if n_train < s.min_train:
-            return False
-        if not force and s.trained and \
-                (self.n_solves - s.last_fit_solves) < s.retrain_interval:
-            return False
-        rows, vals = self.training_data()
-        ok = s.fit(rows, vals)
-        if ok:
-            s.last_fit_solves = self.n_solves
-        return ok
+        rows = vals = None
+        fitted_surrogate = False
+        for m in (self.surrogate, self.pricer):
+            if m is None or n_train < m.min_train:
+                continue
+            if not force and m.trained and (self.n_solves - m.last_fit_solves) < m.retrain_interval:
+                continue
+            if rows is None:
+                rows, vals = self.training_data()
+            if m.fit(rows, vals):
+                m.last_fit_solves = self.n_solves
+                fitted_surrogate = fitted_surrogate or (m is self.surrogate)
+                if m is self.pricer:
+                    self.pricer_support = int((rows != 0).sum(axis=1).max())
+        return fitted_surrogate
 
     # ------------------------------------------------------------------
     # Estimates for uncached patterns
@@ -148,3 +180,55 @@ class PatternCostCache:
 
     def surrogate_trained(self) -> bool:
         return self.surrogate is not None and self.surrogate.trained
+
+    # ------------------------------------------------------------------
+    # F2 pricing with a deployment gate
+    # ------------------------------------------------------------------
+
+    def price(self, gids: np.ndarray) -> np.ndarray:
+        """Price per pattern id: cached exact value, else the pricer's prediction --
+        except for the audit sample (every ``audit_every``-th prediction) and patterns
+        outside the pricer's training support, which are solved exactly (and scored)."""
+        gids = np.asarray(gids, dtype=int)
+        out = np.zeros(len(gids), dtype=float)
+        miss = []
+        for k, g in enumerate(gids):
+            v = self._values.get(int(g))
+            if v is None:
+                miss.append(k)
+            else:
+                out[k] = v
+        if miss:
+            if self.pricer is None or not self.pricer.trained:
+                raise RuntimeError("pricer not trained — check pricer_ready() first")
+            idx = np.array(miss, dtype=int)
+            rows = self.table.rows(gids[idx])
+            n_nonnominal = (rows != 0).sum(axis=1)
+            predict = np.zeros(len(idx), dtype=bool)
+            for j, (k, g) in enumerate(zip(idx, gids[idx])):
+                outside = self.pricer_support > 0 and n_nonnominal[j] > self.pricer_support
+                audit = self.audit_every > 0 and (self.n_priced % self.audit_every) == 0
+                self.n_priced += 1
+                if outside or audit:
+                    out[k] = self.solve(int(g))             # exact, cached, APE scored
+                    self.n_audit += 1
+                else:
+                    predict[j] = True
+            if predict.any():
+                out[idx[predict]] = self.pricer.predict(rows[predict])
+        return out
+
+    @property
+    def pricer_mape(self):
+        """Rolling out-of-sample MAPE of the pricer over the last ``ape_window`` scored
+        solves; None until the window is full (opening the gate on a handful of early
+        predictions let a one-seed surrogate misprice the next seeds, 2026-10-18)."""
+        if len(self.recent_ape) < self.recent_ape.maxlen:
+            return None
+        return float(np.mean(self.recent_ape))
+
+    def pricer_ready(self, gate_mape: float) -> bool:
+        """Deployment gate: trained AND rolling MAPE below ``gate_mape``."""
+        m = self.pricer_mape
+        return (self.pricer is not None and self.pricer.trained and m is not None
+                and m < float(gate_mape))

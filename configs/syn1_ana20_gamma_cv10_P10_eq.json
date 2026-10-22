@@ -1,0 +1,42 @@
+{
+  "network": "anaheim",
+  "tap_backend": "fast",
+  "seed": 42,
+  "instance": "instances/synthesis/instance_syn_ana20_gamma_cv10.json",
+  "training": {
+    "n_episodes": 1,
+    "n_eval_episodes": 16,
+    "final_eval_episodes": 16,
+    "n_workers": 16,
+    "eval_seed": 42
+  },
+  "agent": {
+    "agent_type": "ga",
+    "extra": {
+      "mode": "belief",
+      "total_budget_s": 172800,
+      "budget_mode": "wallclock",
+      "stall_generations": 300,
+      "pop_size": 32,
+      "search_fidelity": "exact",
+      "search_tap_rel_gap": 0.01,
+      "surrogate_quantile": 0.2,
+      "surrogate_min_train": 500,
+      "surrogate_retrain_interval": 1000,
+      "n_constructive_seeds": 3,
+      "seed_lookup": "f1",
+      "dp_n_grid": 64,
+      "dp_nf_max": 12,
+      "adaptive_operators": true,
+      "attribution_bias": true,
+      "min_round_budget_s": 1.0,
+      "report_bounds": false,
+      "reopt_policy": "periodic",
+      "reopt_every": 10,
+      "budget_alloc": "equal",
+      "init_frac": 0.5,
+      "init_plan_path": "results/syn1_init/ana20_gamma_cv10_init24h.pkl"
+    }
+  },
+  "run_name": "syn1/ana20_gamma_cv10_P10_eq"
+}

@@ -1,0 +1,122 @@
+[
+ {
+  "config": "configs/syn1f_ana20_gamma_cv50_clairvoyant_ga.json",
+  "run_name": null,
+  "seed": null,
+  "block": "GA"
+ },
+ {
+  "config": "configs/syn1f_ana20_markov_cv50_clairvoyant_ga.json",
+  "run_name": null,
+  "seed": null,
+  "block": "GA"
+ },
+ {
+  "config": "configs/syn1f_ana20_gamma_cv30_clairvoyant_ga.json",
+  "run_name": null,
+  "seed": null,
+  "block": "GA"
+ },
+ {
+  "config": "configs/syn1f_ana20_markov_cv30_clairvoyant_ga.json",
+  "run_name": null,
+  "seed": null,
+  "block": "GA"
+ },
+ {
+  "config": "configs/syn1f_ana20_gamma_cv20_clairvoyant_ga.json",
+  "run_name": null,
+  "seed": null,
+  "block": "GA"
+ },
+ {
+  "config": "configs/syn1f_ana20_markov_cv20_clairvoyant_ga.json",
+  "run_name": null,
+  "seed": null,
+  "block": "GA"
+ },
+ {
+  "config": "configs/syn1f_ana20_gamma_cv10_clairvoyant_ga.json",
+  "run_name": null,
+  "seed": null,
+  "block": "GA"
+ },
+ {
+  "config": "configs/syn1f_ana20_markov_cv10_clairvoyant_ga.json",
+  "run_name": null,
+  "seed": null,
+  "block": "GA"
+ },
+ {
+  "config": "configs/syn1f_ana20_gamma_cv05_clairvoyant_ga.json",
+  "run_name": null,
+  "seed": null,
+  "block": "GA"
+ },
+ {
+  "config": "configs/syn1f_ana20_markov_cv05_clairvoyant_ga.json",
+  "run_name": null,
+  "seed": null,
+  "block": "GA"
+ },
+ {
+  "config": "configs/syn1f_ana20_gamma_cv50_clairvoyant.json",
+  "run_name": null,
+  "seed": null,
+  "block": "DP"
+ },
+ {
+  "config": "configs/syn1f_ana20_markov_cv50_clairvoyant.json",
+  "run_name": null,
+  "seed": null,
+  "block": "DP"
+ },
+ {
+  "config": "configs/syn1f_ana20_gamma_cv30_clairvoyant.json",
+  "run_name": null,
+  "seed": null,
+  "block": "DP"
+ },
+ {
+  "config": "configs/syn1f_ana20_markov_cv30_clairvoyant.json",
+  "run_name": null,
+  "seed": null,
+  "block": "DP"
+ },
+ {
+  "config": "configs/syn1f_ana20_gamma_cv20_clairvoyant.json",
+  "run_name": null,
+  "seed": null,
+  "block": "DP"
+ },
+ {
+  "config": "configs/syn1f_ana20_markov_cv20_clairvoyant.json",
+  "run_name": null,
+  "seed": null,
+  "block": "DP"
+ },
+ {
+  "config": "configs/syn1f_ana20_gamma_cv10_clairvoyant.json",
+  "run_name": null,
+  "seed": null,
+  "block": "DP"
+ },
+ {
+  "config": "configs/syn1f_ana20_markov_cv10_clairvoyant.json",
+  "run_name": null,
+  "seed": null,
+  "block": "DP"
+ },
+ {
+  "config": "configs/syn1f_ana20_gamma_cv05_clairvoyant.json",
+  "run_name": null,
+  "seed": null,
+  "block": "DP"
+ },
+ {
+  "config": "configs/syn1f_ana20_markov_cv05_clairvoyant.json",
+  "run_name": null,
+  "seed": null,
+  "block": "DP"
+ }
+]

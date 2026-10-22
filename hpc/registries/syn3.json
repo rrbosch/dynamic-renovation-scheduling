@@ -1,0 +1,122 @@
+[
+ {
+  "config": "configs/syn3_bcn20_gamma_cv50_PI-MA.json",
+  "run_name": null,
+  "seed": null,
+  "block": "PI"
+ },
+ {
+  "config": "configs/syn3_bcn20_gamma_cv50_PI-DP.json",
+  "run_name": null,
+  "seed": null,
+  "block": "PI"
+ },
+ {
+  "config": "configs/syn3_bcn20_markov_cv50_PI-MA.json",
+  "run_name": null,
+  "seed": null,
+  "block": "PI"
+ },
+ {
+  "config": "configs/syn3_bcn20_markov_cv50_PI-DP.json",
+  "run_name": null,
+  "seed": null,
+  "block": "PI"
+ },
+ {
+  "config": "configs/syn3_bcn20_gamma_cv30_PI-MA.json",
+  "run_name": null,
+  "seed": null,
+  "block": "PI"
+ },
+ {
+  "config": "configs/syn3_bcn20_gamma_cv30_PI-DP.json",
+  "run_name": null,
+  "seed": null,
+  "block": "PI"
+ },
+ {
+  "config": "configs/syn3_bcn20_markov_cv30_PI-MA.json",
+  "run_name": null,
+  "seed": null,
+  "block": "PI"
+ },
+ {
+  "config": "configs/syn3_bcn20_markov_cv30_PI-DP.json",
+  "run_name": null,
+  "seed": null,
+  "block": "PI"
+ },
+ {
+  "config": "configs/syn3_bcn20_gamma_cv20_PI-MA.json",
+  "run_name": null,
+  "seed": null,
+  "block": "PI"
+ },
+ {
+  "config": "configs/syn3_bcn20_gamma_cv20_PI-DP.json",
+  "run_name": null,
+  "seed": null,
+  "block": "PI"
+ },
+ {
+  "config": "configs/syn3_bcn20_markov_cv20_PI-MA.json",
+  "run_name": null,
+  "seed": null,
+  "block": "PI"
+ },
+ {
+  "config": "configs/syn3_bcn20_markov_cv20_PI-DP.json",
+  "run_name": null,
+  "seed": null,
+  "block": "PI"
+ },
+ {
+  "config": "configs/syn3_bcn20_gamma_cv10_PI-MA.json",
+  "run_name": null,
+  "seed": null,
+  "block": "PI"
+ },
+ {
+  "config": "configs/syn3_bcn20_gamma_cv10_PI-DP.json",
+  "run_name": null,
+  "seed": null,
+  "block": "PI"
+ },
+ {
+  "config": "configs/syn3_bcn20_markov_cv10_PI-MA.json",
+  "run_name": null,
+  "seed": null,
+  "block": "PI"
+ },
+ {
+  "config": "configs/syn3_bcn20_markov_cv10_PI-DP.json",
+  "run_name": null,
+  "seed": null,
+  "block": "PI"
+ },
+ {
+  "config": "configs/syn3_bcn20_gamma_cv05_PI-MA.json",
+  "run_name": null,
+  "seed": null,
+  "block": "PI"
+ },
+ {
+  "config": "configs/syn3_bcn20_gamma_cv05_PI-DP.json",
+  "run_name": null,
+  "seed": null,
+  "block": "PI"
+ },
+ {
+  "config": "configs/syn3_bcn20_markov_cv05_PI-MA.json",
+  "run_name": null,
+  "seed": null,
+  "block": "PI"
+ },
+ {
+  "config": "configs/syn3_bcn20_markov_cv05_PI-DP.json",
+  "run_name": null,
+  "seed": null,
+  "block": "PI"
+ }
+]

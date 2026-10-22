@@ -1,0 +1,62 @@
+[
+ {
+  "config": "configs/syn1_ana20_gamma_cv50_S.json",
+  "run_name": null,
+  "seed": null,
+  "block": "S"
+ },
+ {
+  "config": "configs/syn1_ana20_markov_cv50_S.json",
+  "run_name": null,
+  "seed": null,
+  "block": "S"
+ },
+ {
+  "config": "configs/syn1_ana20_gamma_cv30_S.json",
+  "run_name": null,
+  "seed": null,
+  "block": "S"
+ },
+ {
+  "config": "configs/syn1_ana20_markov_cv30_S.json",
+  "run_name": null,
+  "seed": null,
+  "block": "S"
+ },
+ {
+  "config": "configs/syn1_ana20_gamma_cv20_S.json",
+  "run_name": null,
+  "seed": null,
+  "block": "S"
+ },
+ {
+  "config": "configs/syn1_ana20_markov_cv20_S.json",
+  "run_name": null,
+  "seed": null,
+  "block": "S"
+ },
+ {
+  "config": "configs/syn1_ana20_gamma_cv10_S.json",
+  "run_name": null,
+  "seed": null,
+  "block": "S"
+ },
+ {
+  "config": "configs/syn1_ana20_markov_cv10_S.json",
+  "run_name": null,
+  "seed": null,
+  "block": "S"
+ },
+ {
+  "config": "configs/syn1_ana20_gamma_cv05_S.json",
+  "run_name": null,
+  "seed": null,
+  "block": "S"
+ },
+ {
+  "config": "configs/syn1_ana20_markov_cv05_S.json",
+  "run_name": null,
+  "seed": null,
+  "block": "S"
+ }
+]

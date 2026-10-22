@@ -1,5 +1,12 @@
 # Adaptive GA planner with Progressive Lower Bound Evaluation (`agents/ga/`)
 
+> **Third mode, 2026-09-15:** `GAConfig.mode='analytical'` — the same receding-horizon
+> planner with an *analytic* expected-cost fitness (belief propagation over the hidden
+> condition, deterministic closure trajectory under deterministic renovation durations)
+> replacing the SAA scenario average. Built for the static-vs-dynamic synthesis paper;
+> design and derivation in [ANALYTICAL_DESIGN.md](ANALYTICAL_DESIGN.md). SAA stays as its
+> validation arm.
+
 > **Revision 2026-09-08 (user-directed; supersedes the parts of this document it
 > contradicts):**
 > 1. **Two modes, one search core** — `GAConfig.mode`: `'saa'` = the receding-horizon
@@ -19,12 +26,20 @@
 >    avenue is not implemented.
 > 4. **Seeds = random-permutation constructive build** (`seed.py`,
 >    `n_constructive_seeds`): assets are placed in a random order; each is solved by
->    its exact per-asset DP against the already-placed assets' fixed plans (their
->    realized closure classes priced from the cache where solved, else the F1
->    additive estimate — `seed_lookup='f1'`; `'exact'` solves every lookup pattern),
->    with not-yet-placed assets treated as non-existent. The surrogate is never used
->    for seeding: in the ana20_mk check an early surrogate (200 patterns) mispriced
->    single closures ~100x and every seed collapsed to a do-nothing plan.
+>    its per-asset DP (analytical mode: `analytical_dp.AnalyticalProposer`) against the
+>    already-placed assets' fixed plans — their closure patterns priced from the cache
+>    where solved, else by `seed_lookup`: `'gated'` (default, D25 §5, 2026-10-18) = PLBE's
+>    F2 pricing surrogate (median-quantile twin of the pruning surrogate) once its rolling
+>    out-of-sample MAPE over a full 200-solve window is below `surrogate_gate_mape`, exact
+>    TAP solves until then; `'exact'`; `'f1'` (additive, congestion-blind). Not-yet-placed
+>    assets are treated as non-existent. Two guards keep the gate honest while the pricer is
+>    deployed (`patterns.PatternCostCache.price`): every `surrogate_audit_every`-th priced
+>    pattern is solved exactly instead (so the MAPE keeps measuring the deployed model —
+>    without it the gate opened at ~700 solves during seed 1 on gamma_cv30 and never saw
+>    another exact solve: seeds 22.7 B vs 6.3 B with exact pricing), and patterns denser
+>    than any training pattern are solved exactly (support guard). History: in the ana20_mk
+>    check an early pruning surrogate (200 patterns) mispriced single closures ~100x and
+>    every seed collapsed to a do-nothing plan — hence the gate rather than a bare surrogate.
 >    SAA mode plans the seeds on the certainty-equivalent path (`CENoiseBank`),
 >    clairvoyant mode on the replayed noise. The former `seed_dp` CE-DP-under-F1 seed
 >    (§2.4) is gone.
@@ -410,3 +425,83 @@ adaptive_operators=true, seed_dp=true, budget_mode='wallclock'`.
    reports CVaR10; the SAA structure supports it directly.
 5. Whether the **executed-plan majority cleanup** (canonicalize genes that are
    no-ops in ≥x% of scenarios) is worth adding as a sixth mutation operator.
+
+## Coordinate descent (coord.py; 2026-10-14)
+
+Per-asset DP coordinate descent is a plan-improvement step (Robbert's directive: re-solve
+one asset's whole column with the other columns fixed, rather than a one-step lookahead that
+would insert actions without re-timing the later ones). For each asset in a random
+permutation: build the (3, H) travel penalty of the asset's class given the others' closure
+trajectory (`seed.asset_penalty_lut`: cached exact pattern values, else the gated F2 pricer
+with audit and support guard — `cd_lookup='gated'`, see §4 of the recipe — exact solves while
+the gate is closed), run `clairvoyant.perasset_dp` from the asset's
+observed start state (`h0/ell0/r0/nf0`, added 2026-10-14; mid-renovation assets stay locked
+until completion) once per CE quantile, and accept the best candidate column only if the
+PLAN's true fitness (belief / replayed, exact travel at the search fidelity, one batched
+`_simulate_into` + `settle`) improves by `cd_tol`. Stop when a sweep accepts nothing, after
+`cd_sweeps` sweeps, or when the round budget is exhausted. Monotone in the fitness by
+construction, whatever the CE proposals are worth.
+
+Two uses (`GAConfig`): `cd_polish` — after every GA round (the GA loop leaves `cd_frac` of a
+wall-clock round to it; a stall exit hands over its leftover); `reopt_method='cd'` — a
+re-optimization round is the descent only (no generations), the cheap every-epoch variant.
+The t=0 round is always a GA round (+ polish). Metrics `ga_cd_*`, `ga_reopt_method`.
+
+**The descent's move as a mutation (`operators.DPColumnMutation`, `mut_dp`, 2026-10-19).** syn2
+showed the descent beats a GA round at low CV while the GA keeps an edge at high CV through closure
+coordination; `mut_dp=True` adds the descent's single move to the mutation pool so one method has both:
+one call replaces ONE asset's column (site sampled like the other mutations, attribution-biased) by its
+per-asset DP best response to the other columns (analytical DP; CE DP on the replayed path in
+clairvoyant mode), patterns priced by the gated lookup. No exact evaluation inside — acceptance is the
+GA's own, and the operator bandit learns the move's success rate like any other mutation's. The bandit
+is cost-blind (success per draw, not per second); two guards: `mut_dp_max_solves` (25) makes a call
+decline when the gate is closed and its LUT would need more exact pattern solves than that (smoke
+2026-10-19: unguarded, 22 calls cost 264 s of a 300 s round through 1349 solves), and
+`mut_dp_max_per_gen` caps the draws per generation. One instance is bound per GA round
+(root and horizon fixed). Metrics `ga_mut_dp_{calls,changed,seconds,lut_solves}` and, new, the
+mutation bandit's draw probabilities `ga_mut_p_<name>` for every operator. Kept, off by default:
+Robbert judged the move wasteful as a mutation (the same asset is re-solved in unchanged contexts).
+
+**Memetic alternation (`memetic`, 2026-10-20).** The combination that replaced it: GA generations
+alternating with coordinate-descent phases, parametrised the standard memetic way (Sudholt,
+"Parametrization and balancing local and global search", Handbook of Memetic Algorithms; Hart 1994):
+local search **frequency** tau = `memetic_every` (a CD phase after every tau generations), local search
+**depth** delta = `cd_sweeps` (passes per descent; the descent's own convergence check ends it early), and
+**targets** = the `memetic_top` best distinct plans of the population that were not descended before in
+the round (Hart's rule against redundant local search on the same solution; a descended plan is
+recorded both before and after its descent). Lamarckian: an improved plan replaces its individual
+(re-simulated so its attribution scores exist). A per-round **proposal memo** in `coordinate_descent`
+(key: asset + the other columns' closure classes) lets every later descent reuse a proposal whose
+context has not changed, so repeated phases cost only the assets whose context moved; the memo is used
+in memetic GA rounds only, so CD-only rounds and the plain polish behave as before. The final polish is
+skipped when the best plan was already descended. **Phases run only when the F2 pricing gate is open**
+(Robbert 2026-10-20): with a cold cache every descent prices its 20 LUTs by exact TAP solves (smoke on
+gamma cv30 from a 10-min snapshot: > 40 min for 20 generations vs 6 min plain); a gated phase is counted
+in `ga_memetic_gated`. No pricer (additive fidelity) or a non-gated `cd_lookup`: no gate. Metrics
+`ga_memetic_{phases,descents,accepted,seconds,skipped,gated}`; in memetic rounds `ga_cd_*` are the
+round's descent totals.
+`memetic_scope='reopt'` confines phases to re-optimisation rounds (the t=0 round is a plain GA round and the
+memetic knobs leave the snapshot fingerprint, so MA re-opt arms share the GA arms' t=0 solve);
+`init_method='cd'` makes the t=0 round the constructive seeds plus a descent to convergence of the best one
+(no generations). With memetic phases at t=0 the cd_* knobs stay in the fingerprint (syn3, 2026-10-20).
+
+### CE paths for the DPs (2026-10-14)
+`scenarios.CENoiseBank`: Gamma assets see the mean (or quantile) increment every epoch; Markov
+assets see an equidistributed uniform sequence (golden-ratio recurrence, per-asset phase), because
+a constant uniform never advances a low-hazard state and made every Markov seed and CD proposal
+a do-nothing column (found 2026-10-14 on the syn1 markov instances).
+
+### Belief proposals and greedy descent (2026-10-18)
+Diagnosis on the converged syn1 plans (mid-episode root, same incumbent): a 300 s GA round found
+−6.8 % (markov cv50) / −1.2 % (gamma cv50) where the CE-proposal descent found −0.4 % / −0.05 %, with
+3 quantile paths or exact lookups changing nothing. The per-asset DP on one certainty-equivalent
+path proposes columns optimal for that path, not for the belief's hedged timing. Replacement
+(`analytical_dp.AnalyticalProposer`, `cd_proposals='analytical'`, default): for a renovate-only column the
+asset's expected risk is the evaluator's own psum recursion restricted to one cycle, so the
+belief-optimal column given the others' closure classes is a DP over cycle start epochs, O(H²),
+exact to 1e-13 against `simulate_analytical`. Root cases (observed d0, restricted rate, inherited
+failure counter, mid-renovation lock) are handled; repairs/restrictions are left to the GA.
+Greedy variant (`cd_method`/`reopt_method='gcd'`, Robbert's directive): assets in `cd_order`
+('degradation' worst-first, or 'intervention' earliest-planned-first), restart the pass after every
+accepted column; converged when a full pass accepts nothing. Naming of arms: [method][interval|E]
+— GA1/GA2/GA5/GAE, CD1/CD2/CD5/CDE, GCD1/GCD2/GCD5/GCDE (syn2, `configs/gen_synthesis_batch2.py`).

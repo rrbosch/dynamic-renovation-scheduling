@@ -146,3 +146,61 @@ def test_dp_determinism():
     a = perasset_dp(p, 0.6, u, eps, H, gamma, n_grid=128)
     b = perasset_dp(p, 0.6, u, eps, H, gamma, n_grid=128)
     assert np.array_equal(a, b)
+
+
+# ---------------------------------------------------------------------------
+# Non-free start states (GA coordinate descent, 2026-10-14)
+# ---------------------------------------------------------------------------
+
+@pytest.mark.parametrize("start", [dict(ell0=1.0), dict(r0=1.0), dict(nf0=3.0, d0=1.0),
+                                   dict(ell0=1.0, r0=1.0, nf0=1.0, d0=1.0)])
+def test_dp_nonfree_start_matches_bruteforce(start):
+    """From a restricted / repaired / failed start the DP is still (near-)optimal:
+    within grid slack of the brute-force minimum computed with the same start."""
+    H, gamma = 6, 0.97
+    p = _params()
+    rng = np.random.default_rng(7)
+    u = rng.uniform(0, 1, H)
+    eps = rng.standard_normal(H)
+    d0 = start.pop('d0', 0.6)
+    best = np.inf
+    for seq in itertools.product(range(4), repeat=H):
+        best = min(best, asset_plan_cost(p, d0, np.array(seq), u, eps, gamma, **start))
+    plan = perasset_dp(p, d0, u, eps, H, gamma, n_grid=256, nf_max=12, **start)
+    dp_cost = asset_plan_cost(p, d0, plan, u, eps, gamma, **start)
+    assert dp_cost >= best - 1e-3
+    assert dp_cost <= best * (1 + 1e-3) + 1.0
+
+
+def test_dp_mid_renovation_start():
+    """h0 > 0: the asset is locked (NONE, class renovating) until the renovation
+    completes, then planned from d = 0; return_value prices the locked epochs with
+    the renovating-class penalty only and equals asset_plan_cost from the same start."""
+    H, gamma = 12, 0.97
+    p = _params(mu_h=1.5)                       # mu_h*dt = 0.75
+    p['sigma_h'] = 0.0                          # deterministic completion
+    rng = np.random.default_rng(2)
+    u = rng.uniform(0, 1, H)
+    eps = rng.standard_normal(H)
+    tp = np.zeros((3, H)); tp[2] = 5e5; tp[1] = 1e5
+    plan, val = perasset_dp(p, 0.9, u, eps, H, gamma, travel_penalty=tp, n_grid=256,
+                            nf_max=12, return_value=True, h0=0.7)
+    assert plan[0] == InfraEnv.ACTION_NONE                       # ceil(0.7/0.75) = 1 locked epoch
+    _, cls0, pa0, st = _asset_step(p, (0.9, 0.7, 0.0, 0.0, 0.0), int(plan[0]), u[0], eps[0])
+    assert cls0 == 2 and pa0 == 0.0 and st[0] == 0.0 and st[1] == 0.0   # free at d = 0
+    cost = asset_plan_cost(p, 0.9, plan, u, eps, gamma, travel_penalty=tp, h0=0.7)
+    assert val == pytest.approx(cost, rel=2e-2)                  # grid slack only (Gamma grid)
+    # fresh at d = 0 after the lock, do-nothing can be optimal on a short horizon
+    assert cost <= asset_plan_cost(p, 0.9, np.zeros(H, int), u, eps, gamma,
+                                   travel_penalty=tp, h0=0.7) + 1e-6
+
+
+def test_dp_start_kwargs_default_to_free_asset():
+    H, gamma = 20, 0.97
+    p = _params()
+    rng = np.random.default_rng(9)
+    u = rng.uniform(0, 1, H); eps = rng.standard_normal(H)
+    a = perasset_dp(p, 0.6, u, eps, H, gamma, n_grid=128, return_value=True)
+    b = perasset_dp(p, 0.6, u, eps, H, gamma, n_grid=128, return_value=True,
+                    h0=0.0, ell0=0.0, r0=0.0, nf0=0.0)
+    assert np.array_equal(a[0], b[0]) and a[1] == b[1]

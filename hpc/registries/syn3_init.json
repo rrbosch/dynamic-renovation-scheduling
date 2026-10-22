@@ -1,0 +1,155 @@
+[
+ {
+  "solves": [
+   {
+    "config": "configs/syn3_bcn20_gamma_cv50_GA1.json"
+   },
+   {
+    "config": "configs/syn3_bcn20_gamma_cv50_GA1.json",
+    "seed": 43
+   },
+   {
+    "config": "configs/syn3_bcn20_gamma_cv50_GA1.json",
+    "seed": 44
+   },
+   {
+    "config": "configs/syn3_bcn20_gamma_cv50_SMA.json"
+   },
+   {
+    "config": "configs/syn3_bcn20_gamma_cv50_SMA.json",
+    "seed": 43
+   },
+   {
+    "config": "configs/syn3_bcn20_gamma_cv50_SMA.json",
+    "seed": 44
+   },
+   {
+    "config": "configs/syn3_bcn20_gamma_cv50_SCD.json"
+   },
+   {
+    "config": "configs/syn3_bcn20_markov_cv50_GA1.json"
+   },
+   {
+    "config": "configs/syn3_bcn20_markov_cv50_SMA.json"
+   },
+   {
+    "config": "configs/syn3_bcn20_markov_cv50_SCD.json"
+   },
+   {
+    "config": "configs/syn3_bcn20_gamma_cv30_GA1.json"
+   },
+   {
+    "config": "configs/syn3_bcn20_gamma_cv30_SMA.json"
+   },
+   {
+    "config": "configs/syn3_bcn20_gamma_cv30_SCD.json"
+   },
+   {
+    "config": "configs/syn3_bcn20_markov_cv30_GA1.json"
+   }
+  ],
+  "procs": 16
+ },
+ {
+  "solves": [
+   {
+    "config": "configs/syn3_bcn20_markov_cv30_GA1.json",
+    "seed": 43
+   },
+   {
+    "config": "configs/syn3_bcn20_markov_cv30_GA1.json",
+    "seed": 44
+   },
+   {
+    "config": "configs/syn3_bcn20_markov_cv30_SMA.json"
+   },
+   {
+    "config": "configs/syn3_bcn20_markov_cv30_SMA.json",
+    "seed": 43
+   },
+   {
+    "config": "configs/syn3_bcn20_markov_cv30_SMA.json",
+    "seed": 44
+   },
+   {
+    "config": "configs/syn3_bcn20_markov_cv30_SCD.json"
+   },
+   {
+    "config": "configs/syn3_bcn20_gamma_cv20_GA1.json"
+   },
+   {
+    "config": "configs/syn3_bcn20_gamma_cv20_SMA.json"
+   },
+   {
+    "config": "configs/syn3_bcn20_gamma_cv20_SCD.json"
+   },
+   {
+    "config": "configs/syn3_bcn20_markov_cv20_GA1.json"
+   },
+   {
+    "config": "configs/syn3_bcn20_markov_cv20_SMA.json"
+   },
+   {
+    "config": "configs/syn3_bcn20_markov_cv20_SCD.json"
+   },
+   {
+    "config": "configs/syn3_bcn20_gamma_cv10_GA1.json"
+   },
+   {
+    "config": "configs/syn3_bcn20_gamma_cv10_GA1.json",
+    "seed": 43
+   }
+  ],
+  "procs": 16
+ },
+ {
+  "solves": [
+   {
+    "config": "configs/syn3_bcn20_gamma_cv10_GA1.json",
+    "seed": 44
+   },
+   {
+    "config": "configs/syn3_bcn20_gamma_cv10_SMA.json"
+   },
+   {
+    "config": "configs/syn3_bcn20_gamma_cv10_SMA.json",
+    "seed": 43
+   },
+   {
+    "config": "configs/syn3_bcn20_gamma_cv10_SMA.json",
+    "seed": 44
+   },
+   {
+    "config": "configs/syn3_bcn20_gamma_cv10_SCD.json"
+   },
+   {
+    "config": "configs/syn3_bcn20_markov_cv10_GA1.json"
+   },
+   {
+    "config": "configs/syn3_bcn20_markov_cv10_SMA.json"
+   },
+   {
+    "config": "configs/syn3_bcn20_markov_cv10_SCD.json"
+   },
+   {
+    "config": "configs/syn3_bcn20_gamma_cv05_GA1.json"
+   },
+   {
+    "config": "configs/syn3_bcn20_gamma_cv05_SMA.json"
+   },
+   {
+    "config": "configs/syn3_bcn20_gamma_cv05_SCD.json"
+   },
+   {
+    "config": "configs/syn3_bcn20_markov_cv05_GA1.json"
+   },
+   {
+    "config": "configs/syn3_bcn20_markov_cv05_SMA.json"
+   },
+   {
+    "config": "configs/syn3_bcn20_markov_cv05_SCD.json"
+   }
+  ],
+  "procs": 16
+ }
+]

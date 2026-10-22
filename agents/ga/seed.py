@@ -45,25 +45,78 @@ def ce_uniform(alpha0: np.ndarray, dt: float, quantile) -> np.ndarray:
     return np.full(a.shape, q)
 
 
+def asset_penalty_lut(kappa: np.ndarray, i: int, cache: PatternCostCache, f1,
+                      lookup: str = 'gated', gate_mape: float = 0.25) -> tuple[np.ndarray, dict]:
+    """(3, H) undiscounted travel penalty for asset ``i`` given the other assets'
+    closure classes ``kappa`` (H, N): row k = joint pattern cost with asset i in
+    class k. Cached exact values where present; otherwise, by ``lookup``:
+    ``'gated'`` (default; PLBE's F2 with a deployment gate, Robbert 2026-10-18) —
+    the pricing surrogate once its rolling out-of-sample MAPE is below ``gate_mape``
+    (``cache.pricer_ready``), exact solves until then; ``'exact'`` — always solve;
+    ``'f1'`` — the additive estimate (ignores congestion between closures: it
+    clusters renovations); ``'surrogate'`` — the pruning surrogate's bound once
+    fitted (F1 before). The other assets' share is the same in every row, so only
+    differences between rows matter to a DP."""
+    if lookup not in ('gated', 'f1', 'exact', 'surrogate'):
+        raise ValueError(f"lookup must be 'gated', 'f1', 'exact' or 'surrogate', got {lookup!r}")
+    table = cache.table
+    H = kappa.shape[0]
+    lut = np.zeros((3, H))
+    n_exact = n_estimated = 0
+    use_sur = lookup == 'surrogate' and cache.surrogate_trained()
+    if lookup == 'gated':
+        lookup = 'pricer' if cache.pricer_ready(gate_mape) else 'exact'
+    for k in range(3):
+        rows = kappa.copy()
+        rows[:, i] = k
+        uniq, inv = np.unique(rows, axis=0, return_inverse=True)
+        inv = np.asarray(inv).reshape(-1)
+        gids = table.ids_for(uniq)
+        vals = np.empty(len(gids))
+        miss = []
+        for j, g in enumerate(gids):
+            g = int(g)
+            if cache.has(g):
+                vals[j] = cache.value(g)
+            elif lookup == 'exact':
+                vals[j] = cache.solve(g)
+                n_exact += 1
+            else:
+                miss.append(j)
+        if miss:
+            if lookup == 'pricer':
+                n0 = cache.n_audit
+                vals[miss] = cache.price(gids[miss])
+                n_exact += cache.n_audit - n0            # audit / support-guard solves
+            elif use_sur:
+                vals[miss] = cache.bounds(gids[miss])
+            else:
+                vals[miss] = f1.cost_from_config_batch(uniq[miss])
+            n_estimated += len(miss)
+        lut[k] = vals[inv]
+    return lut, {'exact_solves': n_exact, 'estimated': n_estimated}
+
+
 def build_constructive_seed(env, root: State, horizon: int,
                             u: np.ndarray, eps: np.ndarray,
                             cache: PatternCostCache, f1, rng: np.random.Generator,
                             n_grid: int = 64, nf_max: int = 12,
-                            lookup: str = 'f1') -> tuple[np.ndarray, dict]:
+                            lookup: str = 'gated', proposer=None,
+                            gate_mape: float = 0.25) -> tuple[np.ndarray, dict]:
     """One constructive seed (H, N) uint8 plus build statistics.
 
     ``u``/``eps`` are the (H, N) noise columns the DPs plan against; ``f1`` an
     AdditiveTravel model (used when ``lookup='f1'`` for uncached patterns).
-    ``perasset_dp`` assumes a free asset (h = ell = r = nf = 0) — true at t0 = 0;
-    from a non-free root the seed is an approximate intent (the projection
-    semantics keep it valid).
+    ``proposer`` (analytical mode): an ``analytical_dp.AnalyticalProposer`` whose
+    ``column(i, lut)`` replaces the CE ``perasset_dp`` — the seeds then minimise the
+    asset's expected cost under the analytical model (2026-10-18; no certainty-
+    equivalent path anywhere in analytical mode).
     """
-    if lookup not in ('f1', 'exact'):
-        raise ValueError(f"lookup must be 'f1' or 'exact', got {lookup!r}")
+    if lookup not in ('gated', 'f1', 'exact', 'surrogate'):
+        raise ValueError(f"lookup must be 'gated', 'f1', 'exact' or 'surrogate', got {lookup!r}")
     cfg = env.config
     N = cfg.n_assets
     H = int(horizon)
-    table = cache.table
     X = np.zeros((H, N), dtype=np.uint8)
     perm = rng.permutation(N)
     n_exact = 0
@@ -72,28 +125,12 @@ def build_constructive_seed(env, root: State, horizon: int,
         # Closure classes of the placed assets over the horizon (unplaced assets
         # have NONE genes -> class 0 throughout: they "do not exist").
         kappa = closure_trajectory(env, root, X, u, eps)          # (H, N)
-        lut = np.zeros((3, H))
-        for k in range(3):
-            rows = kappa.copy()
-            rows[:, i] = k
-            uniq, inv = np.unique(rows, axis=0, return_inverse=True)
-            inv = np.asarray(inv).reshape(-1)
-            gids = table.ids_for(uniq)
-            vals = np.empty(len(gids))
-            miss = []
-            for j, g in enumerate(gids):
-                g = int(g)
-                if cache.has(g):
-                    vals[j] = cache.value(g)
-                elif lookup == 'exact':
-                    vals[j] = cache.solve(g)
-                    n_exact += 1
-                else:
-                    miss.append(j)
-            if miss:
-                vals[miss] = f1.cost_from_config_batch(uniq[miss])
-                n_estimated += len(miss)
-            lut[k] = vals[inv]
+        lut, st = asset_penalty_lut(kappa, int(i), cache, f1, lookup, gate_mape)
+        n_exact += st['exact_solves']
+        n_estimated += st['estimated']
+        if proposer is not None:                    # analytical mode (analytical_dp.py)
+            X[:, i] = proposer.column(int(i), lut)
+            continue
         p = _asset_params(cfg, int(i))
         X[:, i] = perasset_dp(
             p, float(root.d[i]), u[:, i], eps[:, i], H, cfg.gamma,

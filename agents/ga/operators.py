@@ -227,6 +227,107 @@ def mut_flip(g: np.ndarray, rng: np.random.Generator,
 
 MUTATIONS = (mut_shift, mut_add, mut_swap, mut_remove, mut_flip)
 MUTATION_NAMES = ('shift', 'add', 'swap', 'remove', 'flip')
+DP_COLUMN_NAME = 'dp_column'
+
+
+class DPColumnMutation:
+    """The coordinate-descent move as a mutation (Robbert, 2026-10-19): replace ONE
+    asset's whole action column by its per-asset DP best response given the other
+    columns — the analytical DP in analytical mode (analytical_dp.AnalyticalProposer),
+    the certainty-equivalent DP on the replayed path in clairvoyant mode — with the
+    others' closure patterns priced by the same gated lookup as the descent
+    (seed.asset_penalty_lut; D25 §5). No exact evaluation inside: acceptance is the
+    GA's own (PLBE evaluation + (mu+lambda) survival), and the operator bandit learns
+    its success rate like any other mutation's. The site is sampled like the other
+    mutations' (attribution-biased, uniform without scores).
+
+    Bound to a round: ``root`` and the horizon are fixed, so one instance is built
+    per GA round (agent._optimize_impl) and its counters are that round's.
+    Signature as the module-level mutations: ``__call__(g, rng, scores) -> bool``.
+    """
+
+    name = DP_COLUMN_NAME
+
+    def __init__(self, env, root, horizon: int, cache, f1, *, lookup: str = 'gated',
+                 gate_mape: float = 0.25, noises=None, n_grid: int = 64, nf_max: int = 12,
+                 max_solves: int = 0):
+        from agents.ga.analytical_dp import AnalyticalProposer
+        self.env, self.root, self.H = env, root, int(horizon)
+        self.cache, self.f1 = cache, f1
+        self.lookup, self.gate_mape = lookup, float(gate_mape)
+        self.n_grid, self.nf_max = int(n_grid), int(nf_max)
+        self.noises = list(noises) if noises else None       # clairvoyant: [(u, eps)]
+        cfg = env.config
+        self.N = int(cfg.n_assets)
+        if self.noises is None:                                # analytical mode
+            self.proposer = AnalyticalProposer(cfg, root, self.H)
+            self.params = None
+            self.u0, self.eps0 = np.full((self.H, self.N), 0.5), np.zeros((self.H, self.N))
+        else:
+            from agents.clairvoyant import _asset_params
+            self.proposer = None
+            self.params = [_asset_params(cfg, i) for i in range(self.N)]
+            self.u0, self.eps0 = self.noises[0]
+        # guard (smoke 2026-10-19: with the gate closed, 22 calls cost 264 s of a 300 s round
+        # through 1349 exact solves): a call whose LUT would need more than ``max_solves``
+        # exact pattern solves declines (no change, bandit counts a failed draw); 0 = no guard
+        self.max_solves = int(max_solves)
+        self.n_calls = 0
+        self.n_changed = 0
+        self.n_declined = 0
+        self.seconds = 0.0
+        self.lut_exact_solves = 0
+
+    def unseen_patterns(self, kappa: np.ndarray, i: int) -> int:
+        """Patterns the (3, H) LUT of asset ``i`` would have to price without a cached value."""
+        n = 0
+        for k in range(3):
+            rows = kappa.copy(); rows[:, i] = k
+            for gid in np.unique(self.cache.table.ids_for(np.unique(rows, axis=0))):
+                n += not self.cache.has(int(gid))
+        return n
+
+    def column(self, g: np.ndarray, i: int) -> np.ndarray | None:
+        """The DP best response of asset ``i`` to the other columns of ``g``; None when the
+        guard declines (gate closed and more than ``max_solves`` patterns to solve)."""
+        from agents.ga.seed import asset_penalty_lut
+        from agents.ga.simulate import closure_trajectory
+        kappa = closure_trajectory(self.env, self.root, g, self.u0, self.eps0)
+        if self.max_solves and self.lookup in ('gated', 'exact') and                 not (self.lookup == 'gated' and self.cache.pricer_ready(self.gate_mape)) and                 self.unseen_patterns(kappa, i) > self.max_solves:
+            return None
+        lut, st = asset_penalty_lut(kappa, i, self.cache, self.f1, self.lookup, self.gate_mape)
+        self.lut_exact_solves += st['exact_solves']
+        if self.proposer is not None:
+            return self.proposer.column(i, lut)
+        from agents.clairvoyant import perasset_dp
+        cfg = self.env.config
+        u, eps = self.noises[0]
+        root = self.root
+        return perasset_dp(self.params[i], float(root.d[i]), u[:, i], eps[:, i], self.H, cfg.gamma,
+                           travel_penalty=lut, n_grid=self.n_grid, nf_max=self.nf_max,
+                           h0=float(root.h[i]), ell0=float(root.ell[i]),
+                           r0=float(root.r[i]), nf0=float(root.n_fail[i])).astype(np.uint8)
+
+    def __call__(self, g: np.ndarray, rng: np.random.Generator,
+                 scores: np.ndarray | None) -> bool:
+        import time
+        t = time.monotonic()
+        self.n_calls += 1
+        H, N = g.shape
+        if H != self.H or N != self.N:
+            raise ValueError(f'DPColumnMutation bound to ({self.H}, {self.N}), got genome {g.shape}')
+        i = _asset_simplex(scores, N, rng)
+        col = self.column(g, i)
+        if col is None:
+            self.n_declined += 1
+            self.seconds += time.monotonic() - t
+            return False
+        changed = not np.array_equal(col, g[:, i])
+        if changed:
+            g[:, i] = col
+            self.n_changed += 1
+        self.seconds += time.monotonic() - t
+        return changed
 
 
 # ---------------------------------------------------------------------------

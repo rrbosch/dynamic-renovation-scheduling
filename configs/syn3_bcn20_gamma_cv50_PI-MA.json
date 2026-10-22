@@ -1,0 +1,47 @@
+{
+  "network": "barcelona",
+  "tap_backend": "algb",
+  "seed": 42,
+  "instance": "instances/synthesis/instance_syn_bcn20_gamma_cv50.json",
+  "training": {
+    "n_episodes": 1,
+    "n_eval_episodes": 16,
+    "final_eval_episodes": 16,
+    "n_workers": 16,
+    "eval_seed": 42
+  },
+  "agent": {
+    "agent_type": "ga",
+    "extra": {
+      "budget_mode": "wallclock",
+      "stall_generations": 0,
+      "pop_size": 32,
+      "search_fidelity": "exact",
+      "search_tap_rel_gap": 0.01,
+      "surrogate_quantile": 0.2,
+      "surrogate_min_train": 500,
+      "surrogate_retrain_interval": 1000,
+      "n_constructive_seeds": 3,
+      "seed_lookup": "gated",
+      "dp_n_grid": 64,
+      "dp_nf_max": 12,
+      "adaptive_operators": true,
+      "attribution_bias": true,
+      "min_round_budget_s": 1.0,
+      "report_bounds": true,
+      "mode": "clairvoyant",
+      "total_budget_s": 421200,
+      "stall_seconds": 3600.0,
+      "cd_sweeps": 10,
+      "cd_polish": false,
+      "cd_order": "degradation",
+      "cd_lookup": "gated",
+      "surrogate_gate_mape": 0.25,
+      "memetic": true,
+      "memetic_scope": "all",
+      "memetic_every": 50,
+      "memetic_top": 3
+    }
+  },
+  "run_name": "syn3/bcn20_gamma_cv50_PI-MA"
+}

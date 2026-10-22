@@ -1,0 +1,782 @@
+[
+ {
+  "config": "configs/syn2_ana20_gamma_cv50_S.json",
+  "run_name": null,
+  "seed": null,
+  "block": "S"
+ },
+ {
+  "config": "configs/syn2_ana20_gamma_cv50_GA1.json",
+  "run_name": null,
+  "seed": null,
+  "block": "GA"
+ },
+ {
+  "config": "configs/syn2_ana20_gamma_cv50_GA2.json",
+  "run_name": null,
+  "seed": null,
+  "block": "GA"
+ },
+ {
+  "config": "configs/syn2_ana20_gamma_cv50_GA5.json",
+  "run_name": null,
+  "seed": null,
+  "block": "GA"
+ },
+ {
+  "config": "configs/syn2_ana20_gamma_cv50_GAE.json",
+  "run_name": null,
+  "seed": null,
+  "block": "GA"
+ },
+ {
+  "config": "configs/syn2_ana20_gamma_cv50_CD1.json",
+  "run_name": null,
+  "seed": null,
+  "block": "CD"
+ },
+ {
+  "config": "configs/syn2_ana20_gamma_cv50_CD2.json",
+  "run_name": null,
+  "seed": null,
+  "block": "CD"
+ },
+ {
+  "config": "configs/syn2_ana20_gamma_cv50_CD5.json",
+  "run_name": null,
+  "seed": null,
+  "block": "CD"
+ },
+ {
+  "config": "configs/syn2_ana20_gamma_cv50_CDE.json",
+  "run_name": null,
+  "seed": null,
+  "block": "CD"
+ },
+ {
+  "config": "configs/syn2_ana20_gamma_cv50_GCD1.json",
+  "run_name": null,
+  "seed": null,
+  "block": "GCD"
+ },
+ {
+  "config": "configs/syn2_ana20_gamma_cv50_GCD2.json",
+  "run_name": null,
+  "seed": null,
+  "block": "GCD"
+ },
+ {
+  "config": "configs/syn2_ana20_gamma_cv50_GCD5.json",
+  "run_name": null,
+  "seed": null,
+  "block": "GCD"
+ },
+ {
+  "config": "configs/syn2_ana20_gamma_cv50_GCDE.json",
+  "run_name": null,
+  "seed": null,
+  "block": "GCD"
+ },
+ {
+  "config": "configs/syn2_ana20_markov_cv50_S.json",
+  "run_name": null,
+  "seed": null,
+  "block": "S"
+ },
+ {
+  "config": "configs/syn2_ana20_markov_cv50_GA1.json",
+  "run_name": null,
+  "seed": null,
+  "block": "GA"
+ },
+ {
+  "config": "configs/syn2_ana20_markov_cv50_GA2.json",
+  "run_name": null,
+  "seed": null,
+  "block": "GA"
+ },
+ {
+  "config": "configs/syn2_ana20_markov_cv50_GA5.json",
+  "run_name": null,
+  "seed": null,
+  "block": "GA"
+ },
+ {
+  "config": "configs/syn2_ana20_markov_cv50_GAE.json",
+  "run_name": null,
+  "seed": null,
+  "block": "GA"
+ },
+ {
+  "config": "configs/syn2_ana20_markov_cv50_CD1.json",
+  "run_name": null,
+  "seed": null,
+  "block": "CD"
+ },
+ {
+  "config": "configs/syn2_ana20_markov_cv50_CD2.json",
+  "run_name": null,
+  "seed": null,
+  "block": "CD"
+ },
+ {
+  "config": "configs/syn2_ana20_markov_cv50_CD5.json",
+  "run_name": null,
+  "seed": null,
+  "block": "CD"
+ },
+ {
+  "config": "configs/syn2_ana20_markov_cv50_CDE.json",
+  "run_name": null,
+  "seed": null,
+  "block": "CD"
+ },
+ {
+  "config": "configs/syn2_ana20_markov_cv50_GCD1.json",
+  "run_name": null,
+  "seed": null,
+  "block": "GCD"
+ },
+ {
+  "config": "configs/syn2_ana20_markov_cv50_GCD2.json",
+  "run_name": null,
+  "seed": null,
+  "block": "GCD"
+ },
+ {
+  "config": "configs/syn2_ana20_markov_cv50_GCD5.json",
+  "run_name": null,
+  "seed": null,
+  "block": "GCD"
+ },
+ {
+  "config": "configs/syn2_ana20_markov_cv50_GCDE.json",
+  "run_name": null,
+  "seed": null,
+  "block": "GCD"
+ },
+ {
+  "config": "configs/syn2_ana20_gamma_cv30_S.json",
+  "run_name": null,
+  "seed": null,
+  "block": "S"
+ },
+ {
+  "config": "configs/syn2_ana20_gamma_cv30_GA1.json",
+  "run_name": null,
+  "seed": null,
+  "block": "GA"
+ },
+ {
+  "config": "configs/syn2_ana20_gamma_cv30_GA2.json",
+  "run_name": null,
+  "seed": null,
+  "block": "GA"
+ },
+ {
+  "config": "configs/syn2_ana20_gamma_cv30_GA5.json",
+  "run_name": null,
+  "seed": null,
+  "block": "GA"
+ },
+ {
+  "config": "configs/syn2_ana20_gamma_cv30_GAE.json",
+  "run_name": null,
+  "seed": null,
+  "block": "GA"
+ },
+ {
+  "config": "configs/syn2_ana20_gamma_cv30_CD1.json",
+  "run_name": null,
+  "seed": null,
+  "block": "CD"
+ },
+ {
+  "config": "configs/syn2_ana20_gamma_cv30_CD2.json",
+  "run_name": null,
+  "seed": null,
+  "block": "CD"
+ },
+ {
+  "config": "configs/syn2_ana20_gamma_cv30_CD5.json",
+  "run_name": null,
+  "seed": null,
+  "block": "CD"
+ },
+ {
+  "config": "configs/syn2_ana20_gamma_cv30_CDE.json",
+  "run_name": null,
+  "seed": null,
+  "block": "CD"
+ },
+ {
+  "config": "configs/syn2_ana20_gamma_cv30_GCD1.json",
+  "run_name": null,
+  "seed": null,
+  "block": "GCD"
+ },
+ {
+  "config": "configs/syn2_ana20_gamma_cv30_GCD2.json",
+  "run_name": null,
+  "seed": null,
+  "block": "GCD"
+ },
+ {
+  "config": "configs/syn2_ana20_gamma_cv30_GCD5.json",
+  "run_name": null,
+  "seed": null,
+  "block": "GCD"
+ },
+ {
+  "config": "configs/syn2_ana20_gamma_cv30_GCDE.json",
+  "run_name": null,
+  "seed": null,
+  "block": "GCD"
+ },
+ {
+  "config": "configs/syn2_ana20_markov_cv30_S.json",
+  "run_name": null,
+  "seed": null,
+  "block": "S"
+ },
+ {
+  "config": "configs/syn2_ana20_markov_cv30_GA1.json",
+  "run_name": null,
+  "seed": null,
+  "block": "GA"
+ },
+ {
+  "config": "configs/syn2_ana20_markov_cv30_GA2.json",
+  "run_name": null,
+  "seed": null,
+  "block": "GA"
+ },
+ {
+  "config": "configs/syn2_ana20_markov_cv30_GA5.json",
+  "run_name": null,
+  "seed": null,
+  "block": "GA"
+ },
+ {
+  "config": "configs/syn2_ana20_markov_cv30_GAE.json",
+  "run_name": null,
+  "seed": null,
+  "block": "GA"
+ },
+ {
+  "config": "configs/syn2_ana20_markov_cv30_CD1.json",
+  "run_name": null,
+  "seed": null,
+  "block": "CD"
+ },
+ {
+  "config": "configs/syn2_ana20_markov_cv30_CD2.json",
+  "run_name": null,
+  "seed": null,
+  "block": "CD"
+ },
+ {
+  "config": "configs/syn2_ana20_markov_cv30_CD5.json",
+  "run_name": null,
+  "seed": null,
+  "block": "CD"
+ },
+ {
+  "config": "configs/syn2_ana20_markov_cv30_CDE.json",
+  "run_name": null,
+  "seed": null,
+  "block": "CD"
+ },
+ {
+  "config": "configs/syn2_ana20_markov_cv30_GCD1.json",
+  "run_name": null,
+  "seed": null,
+  "block": "GCD"
+ },
+ {
+  "config": "configs/syn2_ana20_markov_cv30_GCD2.json",
+  "run_name": null,
+  "seed": null,
+  "block": "GCD"
+ },
+ {
+  "config": "configs/syn2_ana20_markov_cv30_GCD5.json",
+  "run_name": null,
+  "seed": null,
+  "block": "GCD"
+ },
+ {
+  "config": "configs/syn2_ana20_markov_cv30_GCDE.json",
+  "run_name": null,
+  "seed": null,
+  "block": "GCD"
+ },
+ {
+  "config": "configs/syn2_ana20_gamma_cv20_S.json",
+  "run_name": null,
+  "seed": null,
+  "block": "S"
+ },
+ {
+  "config": "configs/syn2_ana20_gamma_cv20_GA1.json",
+  "run_name": null,
+  "seed": null,
+  "block": "GA"
+ },
+ {
+  "config": "configs/syn2_ana20_gamma_cv20_GA2.json",
+  "run_name": null,
+  "seed": null,
+  "block": "GA"
+ },
+ {
+  "config": "configs/syn2_ana20_gamma_cv20_GA5.json",
+  "run_name": null,
+  "seed": null,
+  "block": "GA"
+ },
+ {
+  "config": "configs/syn2_ana20_gamma_cv20_GAE.json",
+  "run_name": null,
+  "seed": null,
+  "block": "GA"
+ },
+ {
+  "config": "configs/syn2_ana20_gamma_cv20_CD1.json",
+  "run_name": null,
+  "seed": null,
+  "block": "CD"
+ },
+ {
+  "config": "configs/syn2_ana20_gamma_cv20_CD2.json",
+  "run_name": null,
+  "seed": null,
+  "block": "CD"
+ },
+ {
+  "config": "configs/syn2_ana20_gamma_cv20_CD5.json",
+  "run_name": null,
+  "seed": null,
+  "block": "CD"
+ },
+ {
+  "config": "configs/syn2_ana20_gamma_cv20_CDE.json",
+  "run_name": null,
+  "seed": null,
+  "block": "CD"
+ },
+ {
+  "config": "configs/syn2_ana20_gamma_cv20_GCD1.json",
+  "run_name": null,
+  "seed": null,
+  "block": "GCD"
+ },
+ {
+  "config": "configs/syn2_ana20_gamma_cv20_GCD2.json",
+  "run_name": null,
+  "seed": null,
+  "block": "GCD"
+ },
+ {
+  "config": "configs/syn2_ana20_gamma_cv20_GCD5.json",
+  "run_name": null,
+  "seed": null,
+  "block": "GCD"
+ },
+ {
+  "config": "configs/syn2_ana20_gamma_cv20_GCDE.json",
+  "run_name": null,
+  "seed": null,
+  "block": "GCD"
+ },
+ {
+  "config": "configs/syn2_ana20_markov_cv20_S.json",
+  "run_name": null,
+  "seed": null,
+  "block": "S"
+ },
+ {
+  "config": "configs/syn2_ana20_markov_cv20_GA1.json",
+  "run_name": null,
+  "seed": null,
+  "block": "GA"
+ },
+ {
+  "config": "configs/syn2_ana20_markov_cv20_GA2.json",
+  "run_name": null,
+  "seed": null,
+  "block": "GA"
+ },
+ {
+  "config": "configs/syn2_ana20_markov_cv20_GA5.json",
+  "run_name": null,
+  "seed": null,
+  "block": "GA"
+ },
+ {
+  "config": "configs/syn2_ana20_markov_cv20_GAE.json",
+  "run_name": null,
+  "seed": null,
+  "block": "GA"
+ },
+ {
+  "config": "configs/syn2_ana20_markov_cv20_CD1.json",
+  "run_name": null,
+  "seed": null,
+  "block": "CD"
+ },
+ {
+  "config": "configs/syn2_ana20_markov_cv20_CD2.json",
+  "run_name": null,
+  "seed": null,
+  "block": "CD"
+ },
+ {
+  "config": "configs/syn2_ana20_markov_cv20_CD5.json",
+  "run_name": null,
+  "seed": null,
+  "block": "CD"
+ },
+ {
+  "config": "configs/syn2_ana20_markov_cv20_CDE.json",
+  "run_name": null,
+  "seed": null,
+  "block": "CD"
+ },
+ {
+  "config": "configs/syn2_ana20_markov_cv20_GCD1.json",
+  "run_name": null,
+  "seed": null,
+  "block": "GCD"
+ },
+ {
+  "config": "configs/syn2_ana20_markov_cv20_GCD2.json",
+  "run_name": null,
+  "seed": null,
+  "block": "GCD"
+ },
+ {
+  "config": "configs/syn2_ana20_markov_cv20_GCD5.json",
+  "run_name": null,
+  "seed": null,
+  "block": "GCD"
+ },
+ {
+  "config": "configs/syn2_ana20_markov_cv20_GCDE.json",
+  "run_name": null,
+  "seed": null,
+  "block": "GCD"
+ },
+ {
+  "config": "configs/syn2_ana20_gamma_cv10_S.json",
+  "run_name": null,
+  "seed": null,
+  "block": "S"
+ },
+ {
+  "config": "configs/syn2_ana20_gamma_cv10_GA1.json",
+  "run_name": null,
+  "seed": null,
+  "block": "GA"
+ },
+ {
+  "config": "configs/syn2_ana20_gamma_cv10_GA2.json",
+  "run_name": null,
+  "seed": null,
+  "block": "GA"
+ },
+ {
+  "config": "configs/syn2_ana20_gamma_cv10_GA5.json",
+  "run_name": null,
+  "seed": null,
+  "block": "GA"
+ },
+ {
+  "config": "configs/syn2_ana20_gamma_cv10_GAE.json",
+  "run_name": null,
+  "seed": null,
+  "block": "GA"
+ },
+ {
+  "config": "configs/syn2_ana20_gamma_cv10_CD1.json",
+  "run_name": null,
+  "seed": null,
+  "block": "CD"
+ },
+ {
+  "config": "configs/syn2_ana20_gamma_cv10_CD2.json",
+  "run_name": null,
+  "seed": null,
+  "block": "CD"
+ },
+ {
+  "config": "configs/syn2_ana20_gamma_cv10_CD5.json",
+  "run_name": null,
+  "seed": null,
+  "block": "CD"
+ },
+ {
+  "config": "configs/syn2_ana20_gamma_cv10_CDE.json",
+  "run_name": null,
+  "seed": null,
+  "block": "CD"
+ },
+ {
+  "config": "configs/syn2_ana20_gamma_cv10_GCD1.json",
+  "run_name": null,
+  "seed": null,
+  "block": "GCD"
+ },
+ {
+  "config": "configs/syn2_ana20_gamma_cv10_GCD2.json",
+  "run_name": null,
+  "seed": null,
+  "block": "GCD"
+ },
+ {
+  "config": "configs/syn2_ana20_gamma_cv10_GCD5.json",
+  "run_name": null,
+  "seed": null,
+  "block": "GCD"
+ },
+ {
+  "config": "configs/syn2_ana20_gamma_cv10_GCDE.json",
+  "run_name": null,
+  "seed": null,
+  "block": "GCD"
+ },
+ {
+  "config": "configs/syn2_ana20_markov_cv10_S.json",
+  "run_name": null,
+  "seed": null,
+  "block": "S"
+ },
+ {
+  "config": "configs/syn2_ana20_markov_cv10_GA1.json",
+  "run_name": null,
+  "seed": null,
+  "block": "GA"
+ },
+ {
+  "config": "configs/syn2_ana20_markov_cv10_GA2.json",
+  "run_name": null,
+  "seed": null,
+  "block": "GA"
+ },
+ {
+  "config": "configs/syn2_ana20_markov_cv10_GA5.json",
+  "run_name": null,
+  "seed": null,
+  "block": "GA"
+ },
+ {
+  "config": "configs/syn2_ana20_markov_cv10_GAE.json",
+  "run_name": null,
+  "seed": null,
+  "block": "GA"
+ },
+ {
+  "config": "configs/syn2_ana20_markov_cv10_CD1.json",
+  "run_name": null,
+  "seed": null,
+  "block": "CD"
+ },
+ {
+  "config": "configs/syn2_ana20_markov_cv10_CD2.json",
+  "run_name": null,
+  "seed": null,
+  "block": "CD"
+ },
+ {
+  "config": "configs/syn2_ana20_markov_cv10_CD5.json",
+  "run_name": null,
+  "seed": null,
+  "block": "CD"
+ },
+ {
+  "config": "configs/syn2_ana20_markov_cv10_CDE.json",
+  "run_name": null,
+  "seed": null,
+  "block": "CD"
+ },
+ {
+  "config": "configs/syn2_ana20_markov_cv10_GCD1.json",
+  "run_name": null,
+  "seed": null,
+  "block": "GCD"
+ },
+ {
+  "config": "configs/syn2_ana20_markov_cv10_GCD2.json",
+  "run_name": null,
+  "seed": null,
+  "block": "GCD"
+ },
+ {
+  "config": "configs/syn2_ana20_markov_cv10_GCD5.json",
+  "run_name": null,
+  "seed": null,
+  "block": "GCD"
+ },
+ {
+  "config": "configs/syn2_ana20_markov_cv10_GCDE.json",
+  "run_name": null,
+  "seed": null,
+  "block": "GCD"
+ },
+ {
+  "config": "configs/syn2_ana20_gamma_cv05_S.json",
+  "run_name": null,
+  "seed": null,
+  "block": "S"
+ },
+ {
+  "config": "configs/syn2_ana20_gamma_cv05_GA1.json",
+  "run_name": null,
+  "seed": null,
+  "block": "GA"
+ },
+ {
+  "config": "configs/syn2_ana20_gamma_cv05_GA2.json",
+  "run_name": null,
+  "seed": null,
+  "block": "GA"
+ },
+ {
+  "config": "configs/syn2_ana20_gamma_cv05_GA5.json",
+  "run_name": null,
+  "seed": null,
+  "block": "GA"
+ },
+ {
+  "config": "configs/syn2_ana20_gamma_cv05_GAE.json",
+  "run_name": null,
+  "seed": null,
+  "block": "GA"
+ },
+ {
+  "config": "configs/syn2_ana20_gamma_cv05_CD1.json",
+  "run_name": null,
+  "seed": null,
+  "block": "CD"
+ },
+ {
+  "config": "configs/syn2_ana20_gamma_cv05_CD2.json",
+  "run_name": null,
+  "seed": null,
+  "block": "CD"
+ },
+ {
+  "config": "configs/syn2_ana20_gamma_cv05_CD5.json",
+  "run_name": null,
+  "seed": null,
+  "block": "CD"
+ },
+ {
+  "config": "configs/syn2_ana20_gamma_cv05_CDE.json",
+  "run_name": null,
+  "seed": null,
+  "block": "CD"
+ },
+ {
+  "config": "configs/syn2_ana20_gamma_cv05_GCD1.json",
+  "run_name": null,
+  "seed": null,
+  "block": "GCD"
+ },
+ {
+  "config": "configs/syn2_ana20_gamma_cv05_GCD2.json",
+  "run_name": null,
+  "seed": null,
+  "block": "GCD"
+ },
+ {
+  "config": "configs/syn2_ana20_gamma_cv05_GCD5.json",
+  "run_name": null,
+  "seed": null,
+  "block": "GCD"
+ },
+ {
+  "config": "configs/syn2_ana20_gamma_cv05_GCDE.json",
+  "run_name": null,
+  "seed": null,
+  "block": "GCD"
+ },
+ {
+  "config": "configs/syn2_ana20_markov_cv05_S.json",
+  "run_name": null,
+  "seed": null,
+  "block": "S"
+ },
+ {
+  "config": "configs/syn2_ana20_markov_cv05_GA1.json",
+  "run_name": null,
+  "seed": null,
+  "block": "GA"
+ },
+ {
+  "config": "configs/syn2_ana20_markov_cv05_GA2.json",
+  "run_name": null,
+  "seed": null,
+  "block": "GA"
+ },
+ {
+  "config": "configs/syn2_ana20_markov_cv05_GA5.json",
+  "run_name": null,
+  "seed": null,
+  "block": "GA"
+ },
+ {
+  "config": "configs/syn2_ana20_markov_cv05_GAE.json",
+  "run_name": null,
+  "seed": null,
+  "block": "GA"
+ },
+ {
+  "config": "configs/syn2_ana20_markov_cv05_CD1.json",
+  "run_name": null,
+  "seed": null,
+  "block": "CD"
+ },
+ {
+  "config": "configs/syn2_ana20_markov_cv05_CD2.json",
+  "run_name": null,
+  "seed": null,
+  "block": "CD"
+ },
+ {
+  "config": "configs/syn2_ana20_markov_cv05_CD5.json",
+  "run_name": null,
+  "seed": null,
+  "block": "CD"
+ },
+ {
+  "config": "configs/syn2_ana20_markov_cv05_CDE.json",
+  "run_name": null,
+  "seed": null,
+  "block": "CD"
+ },
+ {
+  "config": "configs/syn2_ana20_markov_cv05_GCD1.json",
+  "run_name": null,
+  "seed": null,
+  "block": "GCD"
+ },
+ {
+  "config": "configs/syn2_ana20_markov_cv05_GCD2.json",
+  "run_name": null,
+  "seed": null,
+  "block": "GCD"
+ },
+ {
+  "config": "configs/syn2_ana20_markov_cv05_GCD5.json",
+  "run_name": null,
+  "seed": null,
+  "block": "GCD"
+ },
+ {
+  "config": "configs/syn2_ana20_markov_cv05_GCDE.json",
+  "run_name": null,
+  "seed": null,
+  "block": "GCD"
+ }
+]

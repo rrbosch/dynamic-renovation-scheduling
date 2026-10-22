@@ -190,13 +190,13 @@ def test_stochastic_transition_threads_det_blend():
 # Trainer: rung ladder + eval isolation
 # ---------------------------------------------------------------------------
 
-def _stub_trainer(monkeypatch, training_overrides, rewards=-1.0):
+def _stub_trainer(monkeypatch, training_overrides, rewards=-1.0, instance=None):
     from types import SimpleNamespace
     from experiments.configs import ExperimentConfig, build_experiment
     cfg = ExperimentConfig.from_json(json.dumps({
         'network': 'sioux_falls', 'tap_backend': 'null', 'seed': 42,
         'run_name': '_detblend_test/ppo',
-        'instance': str(ROOT / 'instances' / 'instance_sf20.json'),
+        'instance': str(instance or (ROOT / 'instances' / 'instance_sf20.json')),
         'agent': {'agent_type': 'ppo'},
         'training': {
             'n_episodes': 100000, 'eval_interval': 10**9, 'n_eval_episodes': 2,
@@ -219,7 +219,7 @@ def _stub_trainer(monkeypatch, training_overrides, rewards=-1.0):
                                    'entropy': 0.0, 'critic_ev': 0.0})
 
     def fake_eval(*a, **k):
-        assert trainer.env.config.det_blend == 0.0
+        assert trainer.env.config.det_blend == trainer.true_det_blend
         return {'mean_cost': 1.0, 'std_cost': 0.0}
 
     monkeypatch.setattr(trainer, 'evaluate', fake_eval)
@@ -455,3 +455,100 @@ def test_ev_gate_holds_rung_until_critic_catches_up(monkeypatch):
     r0 = [e for e in trainer._phase_events if e['phase'] == 'rung0'][0]
     assert r0['exit'] == 'plateau' and r0['ev'] >= 0.5
     assert trainer.env.config.det_blend == 0.0
+
+
+# ---------------------------------------------------------------------------
+# Composition rule (2026-09-20): instance TRUE det_blend + transient ladder
+# ---------------------------------------------------------------------------
+
+def _blended_instance(tmp_path, blend):
+    inst = json.loads((ROOT / 'instances' / 'instance_sf20.json').read_text(encoding='utf8'))
+    inst['det_blend'] = blend
+    p = tmp_path / f'inst_blend_{blend}.json'
+    p.write_text(json.dumps(inst), encoding='utf8')
+    return p
+
+
+def test_ladder_alpha_composes_with_base():
+    from training.ppo_trainer import _DetBlendLadder
+    noop = lambda *a, **k: None
+    lad = _DetBlendLadder(5, 1.0, 0.0, None, False, noop, noop, 'T', base=0.4)
+    assert [round(lad.alpha(i), 6) for i in range(5)] == [1.0, 0.85, 0.7, 0.55, 0.4]
+    assert not lad.final_rung
+    lad.i = 4
+    assert lad.final_rung and lad.alpha() == pytest.approx(0.4)
+    legacy = _DetBlendLadder(5, 1.0, 0.0, None, False, noop, noop, 'T')
+    assert [legacy.alpha(i) for i in range(5)] == [1.0, 0.75, 0.5, 0.25, 0.0]
+    off = _DetBlendLadder(0, 1.0, 0.0, None, False, noop, noop, 'T', base=0.3)
+    assert off.alpha() == 0.3 and off.final_rung
+
+
+def test_instance_det_blend_is_loaded_and_validated(tmp_path):
+    from experiments.configs import ExperimentConfig, build_experiment
+    p = _blended_instance(tmp_path, 0.4)
+    cfg = ExperimentConfig.from_json(json.dumps({
+        'network': 'sioux_falls', 'tap_backend': 'null', 'seed': 42,
+        'run_name': '_detblend_test/ppo_inst', 'instance': str(p),
+        'agent': {'agent_type': 'ppo'},
+        'training': {'n_episodes': 1, 'n_eval_episodes': 1, 'eval_seed': 42, 'n_workers': 1},
+    }))
+    env, agent, trainer = build_experiment(cfg)
+    assert env.config.det_blend == 0.4 and trainer.true_det_blend == 0.4
+    bad = _blended_instance(tmp_path, 1.5)
+    cfg_bad = ExperimentConfig.from_json(json.dumps({
+        'network': 'sioux_falls', 'tap_backend': 'null', 'seed': 42,
+        'run_name': '_detblend_test/ppo_bad', 'instance': str(bad),
+        'agent': {'agent_type': 'ppo'},
+        'training': {'n_episodes': 1, 'n_eval_episodes': 1, 'eval_seed': 42, 'n_workers': 1},
+    }))
+    with pytest.raises(ValueError, match='det_blend'):
+        build_experiment(cfg_bad)
+
+
+def test_ladder_composes_with_instance_blend(monkeypatch, tmp_path):
+    """An instance whose TRUE dynamics carry det_blend = 0.4 trains on rungs
+    0.4 + 0.6*(1 - i/4) — from 1 down to 0.4, never below — and the env is
+    restored to the instance config after every batch."""
+    import time as _time
+    from types import SimpleNamespace
+    p = _blended_instance(tmp_path, 0.4)
+    trainer, seen = _stub_trainer(monkeypatch, {
+        'time_budget': 8.0, 'det_blend_rungs': 5, 'det_blend_plateau_seconds': 0.15,
+    }, instance=p)
+    assert trainer.env.config.det_blend == 0.4 and trainer.true_det_blend == 0.4
+    state = {'v': 0.0}
+
+    def declining_collect(collect_env, phase, start_ep, n_batch):
+        seen.append(trainer.env.config.det_blend)
+        state['v'] -= 0.01
+        _time.sleep(0.002)
+        return SimpleNamespace(rewards=[-1.0 + state['v']] * 12)
+
+    monkeypatch.setattr(trainer, '_collect_batch', declining_collect)
+    base_cfg = trainer.env.config
+    trainer.train()
+    assert trainer.env.config is base_cfg
+    assert trainer.env.config.det_blend == 0.4
+    assert seen[0] == pytest.approx(1.0)
+    assert seen == sorted(seen, reverse=True)
+    assert min(seen) == pytest.approx(0.4)
+    expected = [0.4 + 0.6 * (1 - i / 4) for i in range(5)]
+    assert all(any(abs(s - e) < 1e-9 for e in expected) for s in seen)
+    assert len(set(round(s, 9) for s in seen)) >= 3
+
+
+def test_evaluate_runs_at_instance_blend_and_rejects_others(tmp_path):
+    from experiments.configs import ExperimentConfig, build_experiment
+    p = _blended_instance(tmp_path, 0.4)
+    cfg = ExperimentConfig.from_json(json.dumps({
+        'network': 'sioux_falls', 'tap_backend': 'null', 'seed': 42,
+        'run_name': '_detblend_test/ppo_eval_blend', 'instance': str(p),
+        'agent': {'agent_type': 'ppo'},
+        'training': {'n_episodes': 1, 'n_eval_episodes': 1, 'eval_seed': 42, 'n_workers': 1},
+    }))
+    env, agent, trainer = build_experiment(cfg)
+    res = trainer.evaluate(n_episodes=1)              # the truth: accepted
+    assert np.isfinite(res['mean_cost'])
+    trainer.env.config = dataclasses.replace(trainer.env.config, det_blend=0.0)
+    with pytest.raises(AssertionError, match='real dynamics'):
+        trainer.evaluate(n_episodes=1)                # a leaked override: rejected

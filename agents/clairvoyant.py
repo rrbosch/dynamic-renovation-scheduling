@@ -186,6 +186,7 @@ def _asset_params(cfg, asset: int) -> dict:
         'dynamics': dyn,
         'K': int(getattr(cfg, 'markov_n_states', 10)),
         'hazard': str(getattr(cfg, 'markov_hazard', 'uniform')),
+        'ratio': float(getattr(cfg, 'markov_hazard_ratio', 1.0)),
         # markov + every sigma_h == 0 -> deterministic drift renovation (Exp-3
         # twins); markov + any sigma_h > 0 -> geometric completion draw. The env
         # decides this GLOBALLY (np.all over assets), so the flag is global too.
@@ -197,17 +198,12 @@ def _markov_pc(p: dict, d, ell):
     """Clamped advance probability of the markov chain at condition ``d`` under
     restriction flag ``ell`` (vectorised over ``d``) — mirrors
     ``env.degradation.markov_degrade_step`` at det_blend = 0 (evaluation)."""
+    from env.degradation import markov_hazard_at, markov_hazard_table
     K = p['K']
     e_fail = p['beta'] / p['alpha0']
     dd = np.asarray(d, dtype=float)
-    if p['hazard'] == 'uniform':
-        pr = np.full(dd.shape, K * p['dt'] / e_fail)
-    elif p['hazard'] == 'escalating':
-        x = (2.0 - 2.0 ** (1 - K)) * p['dt'] / e_fail
-        y = np.clip(np.round(dd * K), 0, K - 1)
-        pr = x * 2.0 ** y
-    else:
-        raise ValueError(f"unknown markov hazard {p['hazard']!r}")
+    table = markov_hazard_table(K, p['dt'], e_fail, p['hazard'], p.get('ratio', 1.0))
+    pr = markov_hazard_at(table, dd, K)
     pr = (1.0 - (1.0 - p['f']) * ell) * pr
     return np.minimum(pr, 1.0)
 
@@ -376,18 +372,39 @@ def _renovation_completion(p: dict, eps_col: np.ndarray, horizon: int) -> np.nda
     return c
 
 
+def _initial_completion(p: dict, eps_col: np.ndarray, horizon: int, h0: float) -> int:
+    """Epoch at which a renovation ALREADY IN PROGRESS at epoch 0 (remaining work
+    ``h0`` > 0) completes — the asset is free again at that epoch; ``horizon`` if
+    never. Same arithmetic as ``_renovation_completion`` from ``h = h0`` at ``s = 0``."""
+    mu, dt = p['mu_h'], p['dt']
+    if p.get('geometric_ren', False):
+        done = ndtr(np.asarray(eps_col, dtype=float)) < min(mu * dt, 1.0)
+        idx = np.flatnonzero(done[:horizon])
+        return int(idx[0]) + 1 if idx.size else int(horizon)
+    sig = 0.0 if p.get('dynamics', 'gamma_wiener') == 'markov' else p['sigma_h']
+    sdt = dt ** 0.5
+    h = float(h0)
+    for t in range(horizon):
+        h = h - mu * dt + sig * sdt * eps_col[t]
+        if h <= 0.0:
+            return t + 1
+    return int(horizon)
+
+
 def asset_plan_cost(
     p: dict, d0: float, intended, u_col: np.ndarray, eps_col: np.ndarray,
-    gamma: float, travel_penalty: np.ndarray | None = None,
+    gamma: float, travel_penalty: np.ndarray | None = None, *,
+    h0: float = 0.0, ell0: float = 0.0, r0: float = 0.0, nf0: float = 0.0,
 ) -> float:
     """Exact discounted per-asset cost of an intended action column against the
     fixed noise: ``Σ_t γ^t (c_maint + c_risk + travel_penalty[class_t, t])``. This
     is precisely the objective ``perasset_dp`` minimises (with the same
     ``travel_penalty`` convention), so it is the reference for testing the DP and
-    the per-asset evaluator for the coordination step."""
+    the per-asset evaluator for the coordination step. ``h0/ell0/r0/nf0`` give a
+    non-free start state (defaults: a free asset)."""
     H = len(intended)
     tp = np.zeros((3, H)) if travel_penalty is None else np.asarray(travel_penalty, float)
-    state = (float(d0), 0.0, 0.0, 0.0, 0.0)
+    state = (float(d0), float(h0), float(ell0), float(r0), float(nf0))
     total = 0.0
     disc = 1.0
     for t in range(H):
@@ -400,9 +417,17 @@ def asset_plan_cost(
 def perasset_dp(
     p: dict, d0: float, u_col: np.ndarray, eps_col: np.ndarray,
     horizon: int, gamma: float, travel_penalty: np.ndarray | None = None,
-    n_grid: int = 128, nf_max: int = 24, return_value: bool = False,
+    n_grid: int = 128, nf_max: int = 24, return_value: bool = False, *,
+    h0: float = 0.0, ell0: float = 0.0, r0: float = 0.0, nf0: float = 0.0,
 ):
     """Exact (up to a condition grid) per-asset DP over all four actions.
+
+    Start state (2026-10-14, GA coordinate descent): ``h0`` > 0 = remaining work of
+    a renovation already in progress (the asset is locked, class renovating, until
+    it completes — then free at d = 0), ``ell0``/``r0`` the restriction/repair
+    latches, ``nf0`` the failed counter. Defaults = a free asset (the only case
+    before 2026-10-14; bit-identical). The backward recursion is unchanged — it
+    covers every free state — only the deployment start and ``return_value`` differ.
 
     Minimises the discounted per-asset cost ``Σ_t γ^t (c_maint + c_risk +
     travel_penalty[class_t, t])`` against the asset's fixed noise. ``travel_penalty``
@@ -529,7 +554,7 @@ def perasset_dp(
 
     # Reconstruct by deploying the policy on the EXACT (un-snapped) trajectory.
     intended = np.zeros(H, dtype=int)
-    state = (float(d0), 0.0, 0.0, 0.0, 0.0)
+    state = (float(d0), float(h0), float(ell0), float(r0), float(nf0))
     for t in range(H):
         d, h, ell, r, nf = state
         if h <= 0.0:
@@ -540,8 +565,15 @@ def perasset_dp(
         a_exec, _, _, state = _asset_step(p, state, a, u_col[t], eps_col[t])
         intended[t] = a_exec
     if return_value:
-        b0 = to_bin(float(d0))
-        return intended, float(V[0, b0, 0, 0, 0])     # grid-optimal cost-to-go from the start
+        # grid-optimal cost-to-go from the start state
+        if h0 > 0.0:
+            # locked epochs: travel class 2 only (no maint; no risk while h > 0),
+            # then free at d = 0 with cleared latches
+            c0 = _initial_completion(p, eps_col, H, float(h0))
+            value = cumP[min(c0, H)] + (V[c0, to_bin(0.0), 0, 0, 0] if c0 < H else 0.0)
+        else:
+            value = V[0, to_bin(float(d0)), int(ell0), int(r0), min(int(nf0), nf_max)]
+        return intended, float(value)
     return intended
 
 
@@ -601,11 +633,13 @@ def _travel_from_caps(env, caps: np.ndarray) -> float:
     return cfg.traffic_cost_factor * cfg.vot * extra * cfg.dt * 365
 
 
-def _asset_classes(p, d0, intended, u_col, eps_col, horizon) -> np.ndarray:
+def _asset_classes(p, d0, intended, u_col, eps_col, horizon, *,
+                   h0: float = 0.0, ell0: float = 0.0, r0: float = 0.0,
+                   nf0: float = 0.0) -> np.ndarray:
     """Per-epoch capacity class (0 normal / 1 restricted / 2 renovating) realized
-    by one asset's intended plan."""
+    by one asset's intended plan (from a free asset unless a start state is given)."""
     cls = np.zeros(horizon, dtype=int)
-    state = (float(d0), 0.0, 0.0, 0.0, 0.0)
+    state = (float(d0), float(h0), float(ell0), float(r0), float(nf0))
     for t in range(horizon):
         _, c, _, state = _asset_step(p, state, int(intended[t]), u_col[t], eps_col[t])
         cls[t] = c
