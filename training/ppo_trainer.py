@@ -663,7 +663,10 @@ class PPOTrainer:
                 global_ep += 1
                 _maybe_snapshot(global_ep)
                 if _pls > 0:
-                    _sig = stats.get('bc_loss', stats.get('l_clip'))
+                    # update_bc returns 'l_bc' (agents/ppo.py); before 2026-10-22 this read
+                    # 'bc_loss', the signal was always None and PT always left at the
+                    # plateau window (1 h) after PT start (PAPER_PLAN decision #24)
+                    _sig = stats.get('l_bc', stats.get('bc_loss', stats.get('l_clip')))
                     if _sig is not None and _sig < _p0_best:
                         _p0_best, _p0_best_t = _sig, time.monotonic()
                     elif time.monotonic() - _p0_best_t > _pls:

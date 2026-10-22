@@ -272,6 +272,12 @@ def _run_one(config_path: str, args, auto_resume: bool = False) -> None:
     else:
         # Save final evaluation and agent (episodes saved incrementally during evaluate)
         _n_fe = int((raw.get('training') or {}).get('final_eval_episodes', 50))
+        # Tuned heuristics (decision #23): score on the validation episodes first,
+        # so the per-instance best heuristic is selected without the test seed.
+        _n_val = int((raw.get('training') or {}).get('validation_eval_episodes', 0))
+        if _n_val > 0 and isinstance(trainer, OptunaHeuristicTrainer):
+            trainer.evaluate_validation(
+                _n_val, seed_offset=int((raw.get('training') or {}).get('validation_seed_offset', 1000)))
         results = trainer.evaluate(n_episodes=_n_fe, resume=True, save_episodes=True)
         trainer.logger.save_agent(agent)
         if results['episodes'] and hasattr(agent, 'value_fn') and agent.value_fn._fitted:

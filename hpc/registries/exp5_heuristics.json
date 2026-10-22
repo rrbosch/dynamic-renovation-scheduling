@@ -1,0 +1,146 @@
+[
+ {
+  "config": "configs/exp5h_bcn20_mk_reactive.json",
+  "run_name": null,
+  "seed": null,
+  "block": "reactive"
+ },
+ {
+  "config": "configs/exp5h_bcn20_mk_paced.json",
+  "run_name": null,
+  "seed": null,
+  "block": "paced"
+ },
+ {
+  "config": "configs/exp5h_bcn20_mk_reactiveperasset.json",
+  "run_name": null,
+  "seed": null,
+  "block": "reactiveperasset"
+ },
+ {
+  "config": "configs/exp5h_bcn20_mk_leadtime.json",
+  "run_name": null,
+  "seed": null,
+  "block": "leadtime"
+ },
+ {
+  "config": "configs/exp5h_bcn20_mk_netconcurrency.json",
+  "run_name": null,
+  "seed": null,
+  "block": "netconcurrency"
+ },
+ {
+  "config": "configs/exp5h_bcn20_mk_holding.json",
+  "run_name": null,
+  "seed": null,
+  "block": "holding"
+ },
+ {
+  "config": "configs/exp5h_bcn20_mk_valuedensity.json",
+  "run_name": null,
+  "seed": null,
+  "block": "valuedensity"
+ },
+ {
+  "config": "configs/exp5h_bcn20_mk_worstfirst.json",
+  "run_name": null,
+  "seed": null,
+  "block": "worstfirst"
+ },
+ {
+  "config": "configs/exp5h_bcn40_mk_reactive.json",
+  "run_name": null,
+  "seed": null,
+  "block": "reactive"
+ },
+ {
+  "config": "configs/exp5h_bcn40_mk_paced.json",
+  "run_name": null,
+  "seed": null,
+  "block": "paced"
+ },
+ {
+  "config": "configs/exp5h_bcn40_mk_reactiveperasset.json",
+  "run_name": null,
+  "seed": null,
+  "block": "reactiveperasset"
+ },
+ {
+  "config": "configs/exp5h_bcn40_mk_leadtime.json",
+  "run_name": null,
+  "seed": null,
+  "block": "leadtime"
+ },
+ {
+  "config": "configs/exp5h_bcn40_mk_netconcurrency.json",
+  "run_name": null,
+  "seed": null,
+  "block": "netconcurrency"
+ },
+ {
+  "config": "configs/exp5h_bcn40_mk_holding.json",
+  "run_name": null,
+  "seed": null,
+  "block": "holding"
+ },
+ {
+  "config": "configs/exp5h_bcn40_mk_valuedensity.json",
+  "run_name": null,
+  "seed": null,
+  "block": "valuedensity"
+ },
+ {
+  "config": "configs/exp5h_bcn40_mk_worstfirst.json",
+  "run_name": null,
+  "seed": null,
+  "block": "worstfirst"
+ },
+ {
+  "config": "configs/exp5h_bcn80_mk_reactive.json",
+  "run_name": null,
+  "seed": null,
+  "block": "reactive"
+ },
+ {
+  "config": "configs/exp5h_bcn80_mk_paced.json",
+  "run_name": null,
+  "seed": null,
+  "block": "paced"
+ },
+ {
+  "config": "configs/exp5h_bcn80_mk_reactiveperasset.json",
+  "run_name": null,
+  "seed": null,
+  "block": "reactiveperasset"
+ },
+ {
+  "config": "configs/exp5h_bcn80_mk_leadtime.json",
+  "run_name": null,
+  "seed": null,
+  "block": "leadtime"
+ },
+ {
+  "config": "configs/exp5h_bcn80_mk_netconcurrency.json",
+  "run_name": null,
+  "seed": null,
+  "block": "netconcurrency"
+ },
+ {
+  "config": "configs/exp5h_bcn80_mk_holding.json",
+  "run_name": null,
+  "seed": null,
+  "block": "holding"
+ },
+ {
+  "config": "configs/exp5h_bcn80_mk_valuedensity.json",
+  "run_name": null,
+  "seed": null,
+  "block": "valuedensity"
+ },
+ {
+  "config": "configs/exp5h_bcn80_mk_worstfirst.json",
+  "run_name": null,
+  "seed": null,
+  "block": "worstfirst"
+ }
+]

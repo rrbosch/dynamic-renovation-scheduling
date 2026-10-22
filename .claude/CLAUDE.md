@@ -52,7 +52,7 @@ S_t = (d, h, ell, r, n_fail)
 
 ### Dynamics & cost
 
-Degradation (Gamma), renovation duration (Wiener), and the full cost function
+Degradation (Gamma process, or the Markov escalating-hazard chain of the `_mk` instances — the paper's main case), renovation duration (Wiener drift + volatility; deterministic when σ_h = 0, as in exp5), and the full cost function
 `C(S_t, A_t) = C_maint + C_travel + C_risk` (with the escalating `C_risk`) are specified in
 `.claude/rules/mdp-cost-model.md`. Summary: cost = maintenance + extra-travel (VOT, annualized)
 + escalating failure risk; the objective minimises the expected discounted total.
@@ -90,9 +90,12 @@ split, and the `ValueFn` vs `PolicyNetwork` feature-space difference.
 ```
 project/
 ├── env/
-│   ├── network.py          NetworkData, load_sioux_falls, load_amsterdam (stub)
-│   ├── degradation.py      gamma_step, wiener_step
+│   ├── network.py          NetworkData, load_network, load_sioux_falls, load_anaheim, load_barcelona,
+│   │                       load_amsterdam (stub)
+│   ├── degradation.py      gamma_step, wiener_step, markov_degrade_step, markov hazard table
 │   ├── tap.py              TAPSolver protocol, FastTAP (numba), NullTAP, make_tap
+│   ├── tap_algb.py         AlgBTAP (Algorithm B, warm-started bushes; exp5 backend 'algb')
+│   ├── zone_pairs.py       zone-splitting asset-pair test
 │   ├── surrogate.py        SurrogateTAP (legacy flow-predicting stub)
 │   ├── travel_model.py     TravelCostModel ABC, ExactTravel (F3), AdditiveTravel (F1),
 │   │                       SurrogateTravel (F2, on-policy), closure_config, make_label_sink
@@ -109,16 +112,25 @@ project/
 │   ├── ranking.py          RankingValueFn
 │   ├── actor_critic.py     PolicyNetwork, ActorCriticAgent
 │   ├── rollout.py          MonteCarloRolloutAgent
-│   ├── clairvoyant.py      ClairvoyantAgent (perfect-information lower bound)
+│   ├── clairvoyant.py      ClairvoyantAgent (perfect-information solution, DP/BCD; secondary reference)
+│   ├── ga/                 PLBE-GA (mode 'saa' planner / 'clairvoyant' = the perfect-information floor of record)
+│   ├── ppo.py              PPOAgent (flat / per_asset / ar actors, symlog, anchor KL)
 │   └── marl.py             CTDEAgent (stub)
 ├── training/
 │   ├── buffer.py           Transition, ReplayBuffer
 │   ├── trainer.py          TrainingConfig, Trainer (incl. gated VFA promotion)
-│   └── exit_trainer.py     ExItConfig, ExItTrainer (expert iteration on the PPO actor)
+│   ├── exit_trainer.py     ExItConfig, ExItTrainer (expert iteration on the PPO actor)
+│   ├── ppo_trainer.py      PPOConfig, PPOTrainer (HT/PT/TS/CV/T curriculum ladder)
+│   └── goexplore.py        surprise-prioritised Go-Explore restarts
 ├── experiments/
 │   ├── configs.py          AgentConfig, ExperimentConfig, build_experiment
 │   ├── generate_instance.py  Generate per-asset parameters JSON
 │   ├── run.py              CLI entry point
+│   ├── evaluate_checkpoints.py  posthoc_eval (validation selection, decision #14)
+│   ├── process_results.py  standardized results processor (--policy selected)
+│   ├── instance_audit.py   instance acceptance audit (C1-C7)
+│   ├── select_best_heuristic.py  per-instance best tuned heuristic (validation-selected)
+│   └── make_paper_tables.py  manuscript tables from instances/configs
 │   └── sweep.py            Parallel sweep over configs
 ├── instances/              Generated instance JSON files
 ├── utils/
@@ -143,9 +155,9 @@ Per-file API reference is split into path-scoped rules (they load when you open 
 ## 6. Current Status
 
 ### Implemented and working
-- `env/network.py`: Sioux Falls network, `load_sioux_falls(n_assets=N)`
+- `env/network.py`: Sioux Falls, Anaheim and Barcelona networks (`load_network` dispatch; Barcelona with per-link BPR exponents)
 - `env/degradation.py`: `gamma_step`, `wiener_step`
-- `env/tap.py`: `FastTAP` (numba FW), `NullTAP`, `make_tap`
+- `env/tap.py`: `FastTAP` (numba FW), `NullTAP`, `make_tap`; `env/tap_algb.py`: `AlgBTAP` (Algorithm B)
 - `env/mdp.py`: Full MDP with 5-variable state, escalating risk cost, VOT travel cost
 - `env/travel_model.py`: multi-fidelity `TravelCostModel` (F1 additive / F2 on-policy XGBoost
   surrogate with symlog target, label store, demand-driven labeling / F3 exact), plugged via
@@ -180,13 +192,13 @@ Per-file API reference is split into path-scoped rules (they load when you open 
   predict inverts the target transform and re-adds the advantage baseline, so it composes
   in Q = C + V' — both require `calibrate=True`)
 - `agents/rollout.py`: `MonteCarloRolloutAgent` (fixed/adaptive Wilcoxon budgeting)
-- `agents/clairvoyant.py`: `ClairvoyantAgent` — perfect-information (wait-and-see) **lower bound**.
+- `agents/clairvoyant.py`: `ClairvoyantAgent` — perfect-information (wait-and-see) solution (a heuristic upper bound on the perfect-information optimum; the paper calls the floor of record, the PLBE-GA clairvoyant in `agents/ga`, an empirical floor, never a lower bound — decision #13).
   Replays each eval seed's exact future via `keyed_philox` and solves the deterministic plan with an
   exact per-asset 4-action DP (`perasset_dp`, grid + renovation macro) coordinated by **block-coordinate
   descent** through the exact TAP travel lookup. Reports an optimality gap per seed (`UB` vs `LB0` =
   travel-free decomposition, optionally `LB-cache`). Non-learning; `Trainer.train()` no-ops and
   `evaluate()` pre-solves per seed via the new `Agent.on_episode_start` hook. (SDP/non-anticipative
-  counterpart deferred — see EXPERIMENTS.md §0c.)
+  counterpart deferred — see EXPERIMENTS.md W5.)
 - Round-5 machinery (2026-08-03, `.claude/rules/agents-internals.md` for details):
   monotone-constrained XGB V' (`extra.monotone_vf`), warm-start boosting with tree
   forgetting (`extra.vf_warm_refit`), `SeparableValueFn` (`value_fn: 'separable'`),
@@ -221,13 +233,12 @@ vehicle-minutes and multi-homed, plus network/TAP and multi-fidelity travel-mode
 
 - **No global random state; environment randomness is stateless and phase-keyed.** There is no mutable `env.rng`. All env noise derives from `env.noise.keyed_philox("phase", seed, episode_idx, ...)` (blake2b→Philox); callers arm each episode with `env.begin_episode(phase, episode_idx, base_seed=None)`. Distinct `phase` tags ("training"/"evaluation"/"warmstart"/"optuna_trial"/"rollout") give structurally independent streams; evaluation omits agent identity from the key → **shared CRN across agents** (paired comparison). Runs are a pure function of `(config.seed, phase, episode_idx)` — reproducible, resume-safe, parallelism-invariant; no env RNG is checkpointed. Other RNGs (warmstart action-flip, action_gen permutation, model fitting) still pass an explicit `np.random.Generator`. (Mechanics: `.claude/rules/randomness-and-crn.md`.)
 - **`ADPAgent` vs `DQNAgent` (separate classes, no `bootstrap_mode` param).** `ADPAgent`: target = `mc_return - cost`; V' trained on post-decision features. `DQNAgent`: target = `cost + γ·V(s_next; θ_prev)` — natural for standard DQN/MARL. Both `post_state` and `next_state` are stored in every `Transition`.
-- **TAP as swappable callable.** `InfraEnv` takes `tap_fn: TAPSolver`. Config selects `'fast'` (default) or `'null'`. `make_tap` raises `ValueError` for any other backend string.
+- **TAP as swappable callable.** `InfraEnv` takes `tap_fn: TAPSolver`. Config selects `'fast'` (default), `'algb'` (Algorithm B) or `'null'`. `make_tap` raises `ValueError` for any other backend string.
 - **Action generators rank by `Q(s,a) = c_maint + c_risk + c_travel + V'(s_post)`.** All three cost components that are deterministic given (s,a) are computed explicitly. `env.travel_cost(s_post)` calls TAP during search — this is intentional. `env.step()` also calls TAP once for the committed action.
 - **Feasibility is checked strictly.** `env.assert_feasible()` raises `ValueError` on infeasible actions (unlike the spec which said silent masking — code validates).
 - **Action generators must pre-check feasibility before calling `post_decision_state()`.** Compute `feas = env.feasible_actions(state)` once and check `feas[i, a]` before evaluating each candidate. Pass `check=False` to `post_decision_state()` to skip the redundant internal `assert_feasible()` call. External / novel agents that skip pre-checking should use the default `check=True`.
 - **Vectorize over assets.** Degradation and renovation updates are one numpy call each.
-- **AequilibraE graph reuse.** Built once on `AequilibraeTAP.__init__`, capacity arrays updated in place per `solve()`.
-- **TAP caches are bounded.** Both `FastTAP` and `AequilibraeTAP` use `_BoundedCache(maxsize=10_000)` (LRU eviction) to prevent unbounded memory growth over long training runs.
+- **TAP caches are bounded.** `FastTAP` uses `_BoundedCache(maxsize=10_000)` (LRU eviction). `AlgBTAP` has no memo cache: it warm-starts its bushes, so a repeated closure state is re-solved within tolerance, not bit-identically.
 - **Multi-core parallelization via `n_workers`.** Single config parameter in `TrainingConfig` (JSON: `training.n_workers`, default 1). Rules: (1) evaluation always parallelizes episodes across workers; (2) value-based training parallelizes episode collection between VFA updates; (3) `MonteCarloRolloutAgent` parallelizes the N rollouts per Q estimation call using a persistent pool; (4) only ONE layer of parallelism active at a time (no nesting); (5) uses `multiprocessing.get_context('spawn')` on Windows; (6) each worker reconstructs its own `InfraEnv` + TAP from `(network, tap_backend, env_config, seed)` to avoid pickling numba/TAP objects; (7) `n_workers=1` produces identical results to pre-parallelization code.
 
 ---

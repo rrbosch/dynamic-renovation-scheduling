@@ -326,7 +326,8 @@ class OptunaHeuristicTrainer:
     # ------------------------------------------------------------------
 
     def evaluate(self, n_episodes: int | None = None, resume: bool = False,
-                 save_episodes: bool = False) -> dict:
+                 save_episodes: bool = False, eval_seed: int | None = None,
+                 logger: RunLogger | None = None) -> dict:
         """
         Run the tuned heuristic greedily for n_episodes.
 
@@ -335,15 +336,22 @@ class OptunaHeuristicTrainer:
         each completed episode incrementally when ``save_episodes`` is set, and
         skips already-completed episodes when ``resume`` is set.
 
-        Per-episode seeds are derived deterministically from
-        (base_seed, 0xFFFF0000, ep_idx) so a resumed run reproduces the same
-        scenarios. This seed space never overlaps the tuning seeds.
+        Episodes are armed with env.begin_episode("evaluation", ep_idx, seed),
+        the shared-CRN key of every other evaluator, so a resumed run reproduces
+        the same scenarios; the "evaluation" phase tag never overlaps the
+        "optuna_trial" tuning episodes.
+
+        ``eval_seed`` / ``logger`` (2026-10-21, decision #23) redirect the pass to
+        another CRN base seed and run dir — the validation pass of
+        ``evaluate_validation``; the defaults are the test pass.
         """
         if n_episodes is None:
             n_episodes = self.n_tuning_episodes
 
         env = self.env
         agent = self.agent
+        lg = self.logger if logger is None else logger
+        seed = self.base_seed if eval_seed is None else int(eval_seed)
         gamma = env.config.gamma
         tail_epochs = int(self.T_tail / env.config.dt)
         eval_length = env.config.T + tail_epochs
@@ -358,17 +366,18 @@ class OptunaHeuristicTrainer:
         prior_costs: list[float] = []
         if resume and save_episodes:
             import os, time
-            run_dir = Path(self.logger.run_dir)
-            csv_p, bp_p = run_dir / 'eval_episodes.csv', run_dir / 'best_params.json'
+            run_dir = Path(lg.run_dir)
+            csv_p = run_dir / 'eval_episodes.csv'
+            bp_p = Path(self.logger.run_dir) / 'best_params.json'
             if csv_p.exists() and bp_p.exists() and os.path.getmtime(csv_p) < os.path.getmtime(bp_p):
                 stale = run_dir / f"eval_episodes_stale_{time.strftime('%Y%m%d-%H%M%S')}.csv"
                 csv_p.rename(stale)
                 print(f"held-out CSV predates best_params.json — stale (renamed to "
                       f"{stale.name}); evaluating the current params from scratch")
-            completed = self.logger.count_completed_eval_episodes()
+            completed = lg.count_completed_eval_episodes()
             if completed > 0:
                 print(f"Resuming evaluation: {completed}/{n_episodes} episodes already done")
-                prior_costs = self.logger.load_eval_episode_costs(gamma)
+                prior_costs = lg.load_eval_episode_costs(gamma)
         remaining = n_episodes - completed
 
         if remaining <= 0:
@@ -380,7 +389,7 @@ class OptunaHeuristicTrainer:
             }
 
         if save_episodes:
-            self.logger.start_eval(append=(completed > 0))
+            lg.start_eval(append=(completed > 0))
 
         episode_costs = []
         episodes = []
@@ -400,7 +409,7 @@ class OptunaHeuristicTrainer:
             # Shared-CRN evaluation: same ("evaluation", base_seed, ep_idx) key
             # as the standard Trainer, so the tuned heuristic is evaluated on the
             # exact same episodes as the ADP / rollout agents.
-            env.begin_episode("evaluation", ep_idx, base_seed=self.base_seed)
+            env.begin_episode("evaluation", ep_idx, base_seed=seed)
             state = env.reset()
             total_cost = 0.0
             ep_data = []
@@ -426,8 +435,8 @@ class OptunaHeuristicTrainer:
                 # horizon (matches the standard Trainer's evaluation).
 
             if save_episodes:
-                self.logger.append_episode(ep_idx, ep_data)
-                self.logger.append_agent_metrics(ep_idx, ep_data)
+                lg.append_episode(ep_idx, ep_data)
+                lg.append_agent_metrics(ep_idx, ep_data)
             episode_costs.append(total_cost)
             episodes.append(ep_data)
 
@@ -437,6 +446,22 @@ class OptunaHeuristicTrainer:
             'std_cost': float(np.std(all_costs)),
             'episodes': episodes,
         }
+
+    def evaluate_validation(self, n_episodes: int, seed_offset: int = 1000) -> dict:
+        """Score the tuned heuristic on the VALIDATION episodes (decision #23).
+
+        Same CRN key as the PPO validation selection (decision #14): phase
+        "evaluation", base seed + ``seed_offset``, strict TAP, T + tail horizon.
+        Writes <run>/validation/eval_episodes.csv; the per-instance best heuristic
+        is chosen on these episodes (experiments/select_best_heuristic.py) and
+        reported on the test pass, never chosen on it. Resumes like evaluate().
+        """
+        lg = RunLogger(os.path.join(self.logger.run_dir, 'validation'))
+        res = self.evaluate(n_episodes=n_episodes, resume=True, save_episodes=True,
+                            eval_seed=self.base_seed + int(seed_offset), logger=lg)
+        print(f"[validation] {n_episodes} episodes on seed {self.base_seed + int(seed_offset)}: "
+              f"mean_cost={res['mean_cost']:.4g}")
+        return res
 
     # ------------------------------------------------------------------
     # CSV output

@@ -56,23 +56,23 @@ were removed; details in the 2026-08-06 notation audit.
 | `z_p^0` | `config.d_init` | `None` ⇒ sampled U(0, 0.5) at reset |
 | `𝒰(S_t)`, action `u_p^t` | `env.feasible_actions` | repair once per cycle (`r == 0`), nothing while `h > 0`, restrict only if `ℓ == 0`; `allow_repair` / `allow_restrict` toggles |
 | `L_p` | `config.asset_lengths_m[i]` | asset length (metres) |
-| `c_p^ren`, `c_p^rep` | `config.c_ren[i]`, `config.c_rep[i]` | length-proportional: 50 000·L_i / 25 000·L_i |
+| `c_p^ren`, `c_p^rep` | `config.c_ren[i]`, `config.c_rep[i]` | length-proportional: 50 000·L_i / 25 000·L_i × the instance's maintenance scale (`comments.maint_cost_scale`; 0.37 on the Barcelona bcn instances → 18 500 / 9 250 €/m) |
 | `c_p^risk` | `config.risk_rate()[i]` | €/m/year per failure step, per asset (`risk_base_per_asset`, floored at `config.risk_base`; decision #15) |
 | `ω` | `config.traffic_cost_factor` | daily expansion factor (peak-hour equivalents per day; 10 on the Exp-3 instances, decision #16) |
-| `ν` | `config.vot` | €/vehicle-hour. Symbol clash: NOT `network.bpr_nu` (the BPR exponent, 4.0) |
+| `ν` | `config.vot` | €/vehicle-hour. Symbol clash: NOT `network.bpr_nu` (the BPR exponent: scalar 4.0, or a per-edge `(E,)` array on Barcelona) |
 | `tt_base` | `env._c_travel_baseline` | baseline total travel time in **vehicle-minutes** (the /60 comes after subtraction). No longer the single home: `ExactTravel._baseline` holds a copy; `SurrogateTravel` encodes it implicitly (its labels are extra veh-h *relative to* it) |
-| `T` | `config.T` | planning horizon in **epochs** (default 120 = 60 yr at dt = 0.5), NOT years. Evaluation episodes run `T + tail_epochs` |
+| `T` | `config.T` | planning horizon in **epochs** (= instance `years` / dt; 160 = 80 yr on the bcn instances), NOT years. Evaluation episodes run `T + tail_epochs` |
 | `T_tail` | instance JSON `T_tail` → `tail_epochs` | evaluation tail: **years** in the instance (default 1× `e_fail_mean`); `configs.py` converts via `int(T_tail / dt)` |
 | `Δt` | `config.dt` | epoch length in years (0.5) |
-| `γ` | `config.gamma` | **already the per-epoch factor** — `configs.py:163` sets `gamma = inst['gamma'] ** inst['dt']`; the annual value (e.g. 0.97) exists only in the instance JSON. All discounting uses `config.gamma ** t` with `t` = epoch index |
+| `γ` | `config.gamma` | **already the per-epoch factor** — `configs.py:173` sets `gamma = inst['gamma'] ** inst['dt']`; the annual value (e.g. 0.97) exists only in the instance JSON. All discounting uses `config.gamma ** t` with `t` = epoch index |
 
 ### Network / TAP
 
 | Paper | Code | Notes |
 |---|---|---|
-| `r_ij`, `σ_ij` | `network.free_flow_tt`, `network.nominal_capacities` | BPR constants: `bpr_beta` = 0.15, `bpr_nu` = 4.0 |
+| `r_ij`, `σ_ij` | `network.free_flow_tt`, `network.nominal_capacities` | BPR constants: `bpr_beta` = 0.15, `bpr_nu` = 4.0 (Sioux Falls/Anaheim) or a per-edge exponent array (Barcelona, recovered by `load_barcelona`) |
 | one asset = one bidirectional link | `NetworkData.asset_edges` `(N, 2)` | both directed edges get the asset's capacity factor; `asset_indices = asset_edges[:, 0]` for flow lookups |
-| equilibrium tolerance | `FastTAP.rel_gap_tol` = 1e-3 | `max_iter` = 100 |
+| equilibrium tolerance | `make_tap(backend=...)`: `'fast'` = FastTAP (Frank-Wolfe), `'algb'` = AlgBTAP (Algorithm B, exp5) | strict 1e-3 for evaluation; training 1e-2 via `set_rel_gap` |
 
 ### Multi-fidelity travel model (post-dates the old table)
 
@@ -80,7 +80,7 @@ were removed; details in the 2026-08-06 notation audit.
 |---|---|---|
 | `κ` | `travel_model.closure_config(state)` | `(N,)` uint8: 0 nominal / 1 restricted / 2 renovating. Derived per state — `EnvConfig` itself has no `kappa` field |
 | `TTD(κ)` | `TravelCostModel.evh_from_config(κ)` | extra vehicle-hours vs baseline; € conversion `tcf · vot · evh · dt · 365` |
-| F1 / F2 / F3 | `AdditiveTravel` / `SurrogateTravel` / `ExactTravel` | additive LUT / on-policy XGBoost / Frank-Wolfe TAP (`env/travel_model.py`) |
+| F1 / F2 / F3 | `AdditiveTravel` / `SurrogateTravel` / `ExactTravel` | additive LUT / on-policy XGBoost / exact TAP, FW or Algorithm B (`env/travel_model.py`) |
 | x/y/z labeling rule | `travel_surrogate.every_episodes` (x), `top_y` (y), `promote_after` (z) | demand-driven labeling schedule + promotion z-rule |
 | — | `pairwise_ranking_accuracy` | the surrogate go/no-go metric |
 | — | `LabelSink.exclude_phases=('evaluation',)` | invariant: evaluation never feeds the surrogate |

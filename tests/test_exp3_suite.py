@@ -178,7 +178,7 @@ def test_phase_loss_plateau_graduates_pt_and_ts(monkeypatch, capsys):
     monkeypatch.setattr(trainer, '_collect_batch',
                         lambda *a, **k: stub_roll)
     monkeypatch.setattr(trainer.agent, 'update_bc',
-                        lambda r: {'bc_loss': 1.0})     # never improves after ep 1
+                        lambda r: {'l_bc': 1.0})        # the key update_bc returns; never improves after ep 1
     monkeypatch.setattr(trainer.agent, 'update_ppo',
                         lambda r: {'l_clip': 0.0, 'l_value': 0.0,
                                    'entropy': 0.0, 'critic_ev': 0.0})
@@ -188,6 +188,7 @@ def test_phase_loss_plateau_graduates_pt_and_ts(monkeypatch, capsys):
     trainer.train()
     out = capsys.readouterr().out
     assert 'Phase 0 graduation: training loss not improved' in out
+    assert '(best 1.0000)' in out     # the BC loss was read (None would leave best = inf)
     assert 'Phase 1 graduation: training objective' in out
     assert 'Phase 2: full environment training' in out
 

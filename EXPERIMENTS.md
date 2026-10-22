@@ -19,6 +19,10 @@ below only summarizes it.
 
 ## 0. Overall Goal
 
+> **2026-10-22:** the goal below is the 2026-07 plan. Current goal: the PPO ablation ladder (exp5, then exp6
+> with stochastic renovation durations) on the synthetic Barcelona family for a T&M paper at EJOR; Exp 0-4 are
+> historical (RL Paper `PAPER_PLAN.md` #22-#25).
+
 Show, **through experiments, which RL approach is most suitable** for this infrastructure-maintenance
 MDP. Strategy: **start small, then scale up**, across three experiments:
 
@@ -34,7 +38,7 @@ matters. Each step is small enough to be tractable before committing compute to 
 
 ---
 
-## CURRENT — Surrogate campaign on `instance_sf20` (2026-07 →)
+## HISTORICAL — Surrogate campaign on `instance_sf20` (2026-07 → 2026-08; not reported, RL Paper #22)
 
 > **Authoritative log: [docs/surrogate_tap_integration.md](docs/surrogate_tap_integration.md)
 > §9–§9g** (design: §2–§8). This is the summary.
@@ -238,7 +242,8 @@ truncated-rollout VFA (`rollout_horizon`). Configs:
 
 Exp-0 screening is CLOSED (round-5 results, §9g). **COURSE CHANGE 2026-08-31 (PAPER_PLAN
 decision #9): W8 — the PPO ablation ladder on the Anaheim gamma/Markov suite — is now the
-critical path.** W1's remaining items, W2's re-runs, W4's follow-ups, W5 and W7 are
+critical path.** **Update 2026-10-22: the W8 critical path is exp5 on the Barcelona markov twins (RL Paper
+decisions #21/#22); the Anaheim Exp-3/4 batches are historical and not reported.** W1's remaining items, W2's re-runs, W4's follow-ups, W5 and W7 are
 PARKED (their completed results stand as the method-comparison backdrop); W6 refocuses
 on the W8 table. Historical ordering note (pre-pivot): W0 gates everything; W1 and W2
 were the critical path; W3–W5 behind them; W6 alongside; W7 awaiting its benchmark run.
@@ -251,7 +256,7 @@ were the critical path; W3–W5 behind them; W6 alongside; W7 awaiting its bench
 - [x] Tagged **`exp0-close`** (2026-08-07) for the reproducibility statement.
 - [ ] Optional: script to scan `results/` and auto-fill run status here (old open item).
 
-### W1 — Exp 1: multi-seed confirmation on sf20 (paper §5 main results; PAPER_PLAN P4/G2)
+### W1 — Exp 1: multi-seed confirmation on sf20 (PARKED; not reported after RL Paper decision #22)
 Champion set from §9g finding 7: **portfolio, seqroll_h20, ppo_surr, dcl_h5, valuedensity,
 clairvoyant** (+ dqn_look as value-based representative). 5 seeds × 50 shared-CRN episodes,
 rliable-style stratified-bootstrap CIs + paired Wilcoxon.
@@ -380,7 +385,7 @@ Prerequisites (ALL DONE 2026-08-19 except Amsterdam):
   contiguous stages T 0–6 / B 7–34 / C 35–48**, all build-canaried (35 OK now; the 14
   stage-C wraps correctly wait for stage-B PPO actors). Every embedded valuedensity node
   is re-tuned per instance from stage-T output on regeneration (sf20 fallback until then).
-- [ ] `load_amsterdam`: still gated on G1/paper-type (unchanged — do not start on spec).
+- [ ] `load_amsterdam`: G1 closed 2026-10-21 — Amsterdam is a POSSIBLE real-network capstone (decision #22); still a stub, do not start on spec.
 
 **Stage-T round trip (2026-08-20).** First tuning results came back and taught three things:
 1. **Centroid-connector leak (FIXED):** 4 of 5 Anaheim instances had assets on TNTP
@@ -563,8 +568,76 @@ Design + full rationale: [agents/ga/DESIGN.md](agents/ga/DESIGN.md); config sche
   to the instance's `b`, never below — and `evaluate()` asserts `det_blend == b` instead of
   `== 0`. Behaviour at b = 0 (every existing instance, incl. the running exp3b batch) is
   bit-identical. Tests: `tests/test_det_blend.py` (19, four new).
+- [x] **Markov hazard table (2026-09-26, user-requested shared-code refactor):** the K-state
+  chain is now fully described by a per-asset table `p[y]` (`env/degradation.py::
+  markov_hazard_table` / `markov_hazard_at`), read by the env step, the clairvoyant stepper/DP
+  and the GA planner alike. 'uniform' and 'escalating' reproduce the old arithmetic
+  bit-for-bit (locked by `tests/test_markov_hazard_table.py`); new hazard `'geometric'`
+  (`markov_hazard_ratio` = p(1)/p(0), instance key) is a fixed curve of normalized
+  condition, clamped at 1 and recalibrated to e_fail, so the state count K can be varied
+  as the synthesis paper's Markov α knob (D18). Existing instances unaffected.
+- [x] **Synthesis instance ladders (2026-09-28):** `configs/gen_synthesis_instances.py` →
+  `instances/synthesis/instance_syn_ana{20,40,80,150}_{gamma,markov}_cv{50,30,20,10,05}.json`
+  (40 files). Lifespan CV ∈ {0.5, 0.3, 0.2, 0.1, 0.05} is the uncertainty axis; everything
+  else (assets, lengths, costs, d_init, μ_h, horizon) is copied from the Exp-3 gamma base.
+  Gamma: (α0, β) solved jointly for discrete-time pristine mean lifespan == e_fail AND the
+  target CV (fixed β/α0 would let the mean drift 14.9 → 14.3 y across the ladder). Markov:
+  hazard 'geometric' ratio 8, K nearest to the target CV (ana20: K = 5/11/17/24/27 →
+  CV 0.509/0.298/0.193/0.093/0.041), mean exactly e_fail, d_init shared (unsnapped).
+  Monte Carlo through the env step functions confirms means/CVs; tests
+  `tests/test_synthesis_instances.py` (9). `--check` flag reruns the Monte Carlo.
+- [!] **FINDING 2026-09-29 (affects Exp-3 and the synthesis ladder): four unclosable assets
+  dominate ana20.** Single-closure travel (F1 LUT, exact TAP, η_ren = 0.05) on
+  `instance_exp3_ana20`: asset 0 = 148 B per epoch (890 B per renovation), asset 1 = 35 B,
+  asset 5 = 27 B, asset 7 = 15 B per epoch — vs 0.4–5 M for the other 16 and c_ren 25–77 M.
+  Never renovating those four and paying escalating risk for the whole horizon costs 20–34 B
+  discounted (34 B at mean failure times; repairs/restrictions trim it), which is the risk
+  floor every policy shows (GA-belief 22–25 B, DP clairvoyant
+  22.4 B, PPO 43 B): the instance's optimum is degenerate ("let the critical corridors fail"),
+  a BPR-explosion artifact of fixed demand + 5 % residual capacity on corridors without
+  alternatives, not a scheduling trade-off. The same four assets sit in every synthesis
+  ladder instance (copied base). Diagnosis runs: GA-belief with null TAP 2.1 B vs exact TAP
+  24.9 B (20 min) / 22.3 B (additive fidelity) / 28.3 B (no surrogate). Fix options (decision
+  pending): exclude corridors whose per-renovation closure travel exceeds κ·c_ren at
+  generation, cap EVH per epoch, or raise η_ren for such corridors.
+  **→ Superseded 2026-09-29** by decisions #15/#16 (per-asset risk base, artery candidates,
+  traffic_cost_factor 10). The synthesis ladders (`instances/synthesis/`) are regenerated
+  from the new exp3 bases with only the degradation block changed
+  (`gen_synthesis_instances.py --base-dir`, provenance incl. base sha256 in comments);
+  `configs/synthesis_event_ladder.json` measured rates are stale until re-measured.
+- [ ] **syn1 prepared 2026-09-29 (synthesis batch 1, ana20 CV ladder, 10 instances; not committed).**
+  Generator `configs/gen_synthesis_batch.py`; upload `syn1_sync.tar.gz` (tracked + untracked
+  files of the merged checkout). **Shared t=0 solve (v2, same day):** the t=0 problem is identical
+  in every episode and in every re-optimizing arm of an instance (fixed d_init -> same root, same
+  belief, same 24 h init pool), so it is solved once and loaded by every episode
+  (`agents/ga/init_snapshot.py`: plan + elites + pattern cache + surrogate + bandits, refused on
+  any search/budget/instance/horizon/root mismatch; `GAConfig.init_plan_path`). Per-episode
+  budgets unchanged (P/E: 24 h t=0 plan + own 24 h re-opt pool; S: 48 h plan). Removes the
+  duplicated t=0 work (GA SBU ~160k -> ~76k) and the GA's t=0 run-to-run noise from the
+  episode spread.
+  - `syn1_init` (bundle, `hpc/submit_ga_init.sh` -> `experiments/ga_init_solve.py`): task 0 =
+    ten 48 h solves (S) + 6 replicate solves, task 1 = ten 24 h solves (P/E) + 6 replicates
+    (agent seeds 43/44 on gamma cv50, gamma cv10, markov cv30: the GA's own t=0 spread).
+    Snapshots in `results/syn1_init/` (excluded from result packs by `--exclude='*.pkl'`).
+  - `syn1_static` (10): S, 50 episodes of plan execution; `--dependency=afterok:<init>_0`.
+  - `syn1_ga` (160): P{1,2,5,10,20}_{eq,pr} + E{1,2,3}_{eq,pr}, 16 episodes (one wave),
+    walltime 29 h; `--dependency=afterok:<init>_1`.
+  - Sample size is sequential: `experiments/syn1_sample_size.py` reads wave 1, computes the SD
+    of PAIRED differences (arm vs S, best vs runner-up) and the episodes needed for a 1 %
+    half-width; re-dispatching with a larger `--episodes` runs only the new episodes
+    (Trainer.evaluate resume skips episodes already in eval_episodes.csv).
+  - `syn1_floors` (20) and `syn1_ppo` (50, HT_PT_TS_T x 5 seeds) as before.
+  - NB `training.final_eval_episodes` must equal the episode count: experiments/run.py's final
+    evaluation reads it (default 50), not n_eval_episodes.
+  - Event-ladder fix: the JSON's 4-decimal thetas had been rounded ABOVE their grid state in
+    12 of 30 rungs (e.g. 0.963 > 26/27), which disables the top-1 rung for on-grid Markov
+    states; thetas are now exact and the generator derives them from K (test added).
+  - GA metrics: `ga_trigger_epochs` / new `ga_reopt_skipped` are refreshed every epoch (they
+    were only written inside an optimisation round).
+  - Checks: full suite on the merged tree 353 passed / 4 skipped; 240/240 configs build with
+    risk_rate == instance risk_base_per_asset; smoke runs of S, P5, E1, E3, both floor solvers.
 
-### W8 — Exp-3: PPO ablation ladder on the Anaheim gamma/Markov suite (COURSE CHANGE 2026-08-31 — critical path)
+### W8 — PPO ablation ladder (Anaheim Exp-3/4 historical; exp5 on Barcelona = the paper, see the exp5 entries below)
 
 Supervisor-meeting outcome (PAPER_PLAN decision #9): the paper's narrative is **PPO and
 its variants**; the Exp-2b champion rotation showed no single-method story, but ppo_surr
@@ -575,6 +648,135 @@ DCL-h20 wrap, remaining exp2b stamps/wrap re-runs — all PARKED; the exp2b tabl
 as the method-comparison backdrop). W5 (SDP bound) and W7 (GA) stay parked.
 
 **Stage nomenclature** (run-name grammar; a config is the ordered stage list it runs):
+- [ ] **syn1 part 1 (2026-10-08; `rl_syn1_part1.tar.gz`): floors + t=0 solves.** DP/BCD floors
+  3.98–4.38 B (gamma cv50→cv05) and 4.31–4.61 B (markov); clairvoyant GA 2–5 % above DP on every
+  instance (paired t ≥ 13), GA stopping on stall after 15–30 min/episode, BCD in 3–5 sweeps.
+  Cost split 57/40/3 % travel/maint/risk. The t=0 solves all stopped on the 300-generation stall
+  (0.4–6.8 h): the 24 h and 48 h snapshots are identical; replicate seeds spread 0.3 % (gamma)
+  to +3.8 % (markov cv30). Static-plan expected cost / DP floor: 1.98→1.09 (gamma), 1.63→1.12
+  (markov) across the CV ladder. PPO (syn1_ppo) had 10/50 runs 3–8 h into training; nothing
+  evaluated. Write-up in the paper folder, `analysis/syn1_part1.md`. Pitfall: re-discount
+  eval_episodes.csv with gamma**dt (the env's per-epoch value), not the annual instance gamma.
+- [ ] **syn1 package 2026-10-12 (packed mid-batch; `analysis/syn1_status_2026-10-12.md` in the paper
+  folder).** S complete; 2/160 P/E runs done; PPO unevaluated. Belief evaluator validated: strict-TAP
+  re-evaluation of the static plan = realized 50-episode mean (maint+risk +0.1–0.5 %, travel exact).
+  `ga_best_fitness`/snapshot `plan_cost` are at `search_tap_rel_gap` 0.01 → travel +5–7 %, total
+  +2–3 % vs realized: never compare planned with realized. markov cv50 P20: −5.6 % vs S (paired
+  t −7.9), `budget_alloc` eq ≡ pr because every round stops on `stall_generations` (0.7 h of the
+  24 h pool used); GA jobs finish in ~1 h, not 29 h.
+- [ ] **GA coordinate descent built 2026-10-14 (not committed; synthesis).** `agents/ga/coord.py`:
+  per-asset DP coordinate descent (CE proposals via `perasset_dp` from the observed start state —
+  `agents/clairvoyant.py` gained backward-compatible `h0/ell0/r0/nf0` kwargs on `perasset_dp`,
+  `asset_plan_cost`, `_asset_classes`, plus `_initial_completion`; travel priced by
+  `seed.asset_penalty_lut`, extracted from the constructive seed; acceptance on the true belief /
+  replayed fitness, batched). `GAConfig`: `cd_sweeps`, `cd_polish`, `cd_frac`, `reopt_method`
+  ('ga'|'cd'), `cd_lookup`, `cd_quantiles`, `cd_tol`; metrics `ga_cd_*`. Old t=0 snapshots still
+  load when the cd_* knobs are at their defaults. Tests: 3 DP (non-free starts vs brute force,
+  mid-renovation lock, defaults bit-identical) + 11 GA.
+- [!] **FINDING 2026-10-14: the Markov certainty-equivalent path was degenerate.** `CENoiseBank` gave
+  every asset a constant uniform (0.70 at 'mean'); a Markov asset advances iff u < p(state) and
+  p = 0.08–0.39 in the low states of the cv50 chain, so the CE path NEVER degraded and every
+  per-asset DP (constructive seeds, and the new coordinate descent) answered "do nothing" on all
+  Markov instances — the seeds the syn1 Markov GAs started from were empty plans. Fix: for
+  markov dynamics the bank now uses an equidistributed golden-ratio sequence per asset
+  (frequency of advances ≈ p in every window, deterministic, de-synchronised across assets);
+  the DP on it plans ~5 renovations per asset over the 94-year horizon (test added). Gamma
+  paths unchanged. Affects every Markov seed from now on (syn1 Markov GA results stand as run).
+- [ ] **CD smoke 2026-10-14** (ana20 markov/gamma cv50, 1 episode, 600 s + 600 s): realized B€ —
+  S 10.95 / 8.87; P5 7.17 / 6.93; P5+polish 7.63 / 6.51; CD1 (descent every epoch) 7.16 / 6.44;
+  CD5 6.85 / 6.71. Descent-only rounds ≥ GA rounds at equal budget, 3–15 s per round, lowest
+  nervousness (0.13). Write-up: paper folder `analysis/cd_smoke_2026-10-14.md`. Next: syn2 arms.
+- [x] **syn1 complete (2026-10-17, `rl_syn1.tar.gz`): 160 GA re-opt runs × 16 eps, S × 50, floors, PPO cv50
+  only.** Re-opt gain vs S: P1 −30/−21 % (gamma/markov cv50) → −1.7/−1.4 % (cv05); monotone in
+  frequency; E3 between P1 and P2 at half the rounds; P1 closes 47–68 % of the S→DP gap at CV ≥ 0.1.
+  PPO HT_PT_TS_T cv50: 6.17 ± 0.36 / 6.61 ± 0.14 B (beats S, loses to P1…P10); 40 PPO runs stopped at
+  12–30 h unevaluated (parked). eq ≡ pr (≤ 0.16 B). Write-up in the paper folder,
+  `analysis/syn1_results.md`.
+- [ ] **Descent diagnosis + belief proposals + GCD (2026-10-18; synthesis, not committed).** On the
+  converged syn1 plans a descent round to convergence costs seconds (2 sweeps, ≤ 1.5 TAP solves per
+  candidate) but finds 0.0–0.4 %; from the same mid-episode incumbent a 300 s GA round finds −6.8 %
+  (markov cv50) / −1.2 % (gamma cv50): CE proposals (one deterministic path) are the weak link.
+  New `agents/ga/belief_dp.py` (renovate-only per-asset DP under the belief, exact; default
+  `cd_proposals='belief'`), `coord.py` greedy mode (`'gcd'`, `cd_order`), `GAConfig.cd_proposals /
+  cd_method / cd_order`, `reopt_method` accepts 'gcd'; fingerprint ignores cd_* without the polish so
+  descent arms share the GA arms' t=0 snapshots. `configs/gen_synthesis_batch2.py` → syn2 (80 runs:
+  CD{1,2,5,E}, GCD{1,2,5,E}; GA{1,2,5,E} reused from syn1). Tests: 95 GA/DP/synthesis pass.
+- [ ] **D25 (2026-10-18): `belief` → `analytical`** (`agents/ga/analytical.py`, `analytical_dp.py`,
+  `ANALYTICAL_DESIGN.md`; `mode='belief'` still accepted). No certainty-equivalent path in analytical
+  mode any more: constructive seeds and descent proposals use `AnalyticalProposer`; `cd_proposals` /
+  `cd_quantiles` removed. New `GAConfig.stall_seconds` (plan unchanged for t seconds → round ends;
+  GA and descent alike; `stall_generations` retired). `configs/gen_synthesis_batch2.py` now emits
+  the full syn2: S + GA/CD/GCD × {1,2,5,E} = 130 runs + `syn2_init.json` (10 shared 24 h solves,
+  one task). Analytical head-to-head at t=60 (markov cv50): CD −2.42 %, GCD −2.48 %, CE −0.35 %,
+  GA round 300 s −6.77 %.
+- [ ] **syn2 packed (2026-10-18, `syn2_sync.tar.gz`).** F2 pricing gate in `PatternCostCache` (`pricer`
+  median surrogate, online out-of-sample MAPE over 200 solves, `pricer_ready`), `seed.asset_penalty_lut`
+  lookup `'gated'` (default for seeds and descent). Seeds check: analytical seed with exact pricing =
+  6.29 B exact on gamma cv30 (≈ the converged GA plan); the earlier 22.7 B seeds came from a gate that
+  opened on 20 predictions. syn2 = 130 runs + `syn2_init.json` (16 solves: 10 shared + 6 replicates).
+  **Repacked after the gate audit** (same day): the gate opened at ~700 solves inside seed 1 and, with
+  no further exact solves from the DPs, never closed (seeds 22.7 B, GCD smoke realized 21.9 B).
+  `PatternCostCache.price` now solves every `surrogate_audit_every`-th (10) priced pattern exactly
+  (keeps the MAPE live) and every pattern denser than the pricer's training support. Emulation on
+  gamma cv30: seeds priced by a pricer trained on one full exact seed cost 6.25/6.44 B vs 6.29 B
+  all-exact. GCD smoke: GCDE/GCD1 run clean from the shared snapshot.
+- [ ] **syn3 on BARCELONA (2026-10-20, D27 + amendment) — PACKED `syn3_sync.tar.gz`, supersedes the Anaheim build below.**
+  bcn20 ladder `instances/synthesis/instance_syn_bcn20_*` (`gen_synthesis_instances.py --base-pattern 'instance_bcn{n}.json'
+  --prefix bcn`; degradation identical to ana20; audit `results/_instance_audit_syn_bcn/`: no FAIL, C3 hub WARN 5.78).
+  Laptop smokes (bcn20 gamma cv30): 1 h GA t=0 -> 2.003 B after 2 generations (seeding ~1 h); PI-DP 300 s -> 1.542 B in
+  22 min (1 BCD sweep; deadline checked per asset); PI-MA 300 s -> 1.154 B in 64 min (seeding); a 462 s re-opt round =
+  ONE generation in 960 s. Hence (2026-10-21, matching the RL setup's 120 h) 60 h t=0 + 60 h re-opt, PI 117 h/episode,
+  walltimes 63 h / 120 h (PI), stall 60 min, tau 50; snapshots results/syn3_init/<inst>_{ga,ma,cd}_init60h.pkl.
+  SO floor -10.1 M/epoch (SO lb 1 333 833 vs UE 1 364 702 veh-min). Registries: syn3_init (3 x 14 solves: GA t=0 + rep,
+  MA t=0 + rep, CD t=0), syn3 (20: PI-DP, PI-MA), syn3_dep (93: S, GA1, GAE, CD1, CDE, MA1, MAE, SMA, SCD, CD1fromMA x3).
+  Dispatch: INIT=$(sbatch --parsable --time=63:00:00 --job-name=rl_syn3_init --array=0-2 hpc/submit_ga_init.sh
+  hpc/registries/syn3_init.json); sbatch --time=120:00:00 --job-name=rl_syn3 --array=0-19 hpc/submit_array.sh
+  hpc/registries/syn3.json; sbatch --dependency=afterok:${INIT} --time=63:00:00 --job-name=rl_syn3_dep --array=0-92
+  hpc/submit_array.sh hpc/registries/syn3_dep.json
+- [ ] **syn3 built (2026-10-20, Option A + MA vs GA vs CD; `configs/gen_synthesis_batch3.py`, D26).** Registries
+  `syn3_init` (2 tasks, 26 solves: MA t=0 x10, CD t=0 x10, MA replicates 6), `syn3` (30: MA1, MAE from the syn2
+  GA snapshots via `memetic_scope='reopt'`; PI-MA clairvoyant, 6 h/episode, logs LB0), `syn3_dep` (23: SMA, SCD
+  frozen 50 eps; CD1 from the MA snapshot on 3 instances). New code: `memetic_scope`, `init_method='cd'`,
+  `ga_lb0/ga_lb_cache` metrics, `experiments/so_bound.py` (certified travel floor: SO lb 1 395 011 vs UE baseline
+  1 420 931 veh-min -> -8.48 M per epoch, identical for all ten instances). MA calibration (gamma cv30, warm 1 h
+  snapshot 6.218 B, one 462 s re-opt round at t=1): plain GA 6.2457 B (4.9 gen/s); MA tau 25 6.1927 B, descents
+  94 % of the round; MA tau 100 6.1879 B, 85 % (one first-descent of 187-296 s dominates; median 5-7 s); the 3
+  descents per phase returned identical gains (targets converge to the same plan). Frozen: tau 100, top 3,
+  depth 10. Full suite 403 passed, 4 skipped. Laptop smokes: all config types load and run (MA1 loads the GA
+  snapshot, no phase at t=0; PI-MA logs LB0 1.46 B vs clairvoyant 5.18 B at 300 s); 900 s t=0 solves: MA 6.373 B
+  (100 gens + 1 phase), CD-only 6.233 B (6 sweeps, 44 columns) vs 1 h GA 6.218 B. PACKED `syn3_sync.tar.gz`
+  (0.89 MB, 1976 files, incl. results/syn3_so). Needs results/syn2_init/*.pkl on Snellius (MA1/MAE load them).
+  Dispatch: INIT=$(sbatch --parsable --time=27:00:00 --job-name=rl_syn3_init --array=0-1 hpc/submit_ga_init.sh
+  hpc/registries/syn3_init.json); sbatch --time=29:00:00 --job-name=rl_syn3 --array=0-29 hpc/submit_array.sh
+  hpc/registries/syn3.json; sbatch --dependency=afterok:${INIT} --time=29:00:00 --job-name=rl_syn3_dep
+  --array=0-22 hpc/submit_array.sh hpc/registries/syn3_dep.json
+- [ ] **Memetic GA (2026-10-20).** `memetic=True`: CD phase every `memetic_every` (5) generations on the
+  `memetic_top` (3) best distinct not-yet-descended plans, depth `cd_sweeps`, Lamarckian, per-round
+  proposal memo in `coordinate_descent` (memetic rounds only). Metrics `ga_memetic_*`. 108 GA/DP/synthesis
+  tests pass. Default off; a memetic arm needs its own shared t=0 solve (fingerprint). Not in a registry.
+  Smokes (gamma cv30, 10-min t=0 snapshot, one round at t=1): (1) 300 s wall-clock — uninformative: 3-13
+  generations, the memetic arm never reached its first phase yet differed from plain by 48 M (= noise);
+  (2) 20 generations — plain 6.559 B in 378 s; memetic (tau 5, top 3, depth 1) still running after 40 min,
+  stopped: with a COLD cache and the pricing gate closed every descent prices 20 LUTs by exact TAP solves
+  (up to ~560 per asset). syn2's CD rounds took 2-25 s only because the 24 h t=0 cache was warm.
+  DECIDED (Robbert 2026-10-20): phases run only when the pricing gate is open (`ga_memetic_gated`).
+  Instrumented run with the gate rule (10 generations, tau 5, top 3, depth 1, cold snapshot): gate opened
+  at gen 5; phase 1 = 3 descents, 177-220 s each (~355 audit + ~500 candidate-evaluation exact solves per
+  descent), best 6.649 -> 6.422 B; phase 2 at gen 10 = 3 descents, 54-60 s each, best -> 6.279 B. Plain GA
+  after 20 generations: 6.559 B in 378 s. Memetic after 10: 6.279 B (-280 M, -4.3 %) in 1686 s (part of it
+  sharing the CPU with another run). Not an equal-time comparison; the memo did not hit across distinct
+  plans (each descended plan has its own contexts), as expected. Next check: equal wall-clock, warm cache.
+- [ ] **DP mutation (2026-10-19).** `mut_dp=True` adds `operators.DPColumnMutation` (one asset's column ->
+  its DP best response, gated pricing, GA acceptance) to the mutation pool; bandit gets a 6th arm; metrics
+  `ga_mut_dp_*` (incl. `declined`) and `ga_mut_p_<op>` (bandit draw probabilities, first time logged).
+  Guards: `mut_dp_max_solves=25` (decline when the gate is closed and the LUT needs more exact solves),
+  `mut_dp_max_per_gen`. Smoke 2026-10-19 (gamma cv30, 600 s init, 300 s round at t=1, gate closed):
+  unguarded 22 calls = 264 s / 1349 solves, round overran to 493 s, 3 generations either way. Default off; syn2
+  snapshots load only with it off (fingerprint). Not yet in any registry.
+- [x] **syn2 done (2026-10-19, `rl_syn2.tar.gz` -> `results/syn2/`, `results/syn2_init/`).** 130/130 runs.
+  CD/GCD = GA at CV >= 0.2, better at CV <= 0.1, at 1/10-1/50 of the re-opt compute; descent converges in
+  96-100 % of rounds; GA1/GA2 share-bound (462/924 s share <= 600 s stall). Gate open 94-100 % of descent
+  episodes at MAPE 4-8 %. Analysis: paper folder `analysis/syn2_results.md` + `analysis/scripts/`.
 - **HT** — heuristic tuning: Optuna valuedensity on the instance. Budget **4 h**, stopping early after **1 h without a new best parameter set** (user, 2026-08-31).
 - **PT** — PPO warmstart: BC/imitation of the HT-tuned heuristic. Stop when the
   **training loss** has not improved for **1 h** (NEW criterion — current curriculum
@@ -597,7 +799,7 @@ Isolation axes: **curriculum** (1 vs 2 vs 3) and **decision structure** — all-
 **Decided 2026-08-31 (user):** R{5,20,240} run sequential (matches exp2b seqroll) plus
 ONE local-search twin at h=20 (`R20ls`) → 4 R-cells per instance × seed.
 
-**Instance suite (NEW, replaces the Exp-2 mixed family for the main table):**
+**Instance suite (Anaheim; superseded by the Barcelona family, decision #21, and not reported, #22):**
 Anaheim-only, **N ∈ {20, 40, 80, 150} × degradation ∈ {gamma-Wiener ("normal"), markov}**
 = 8 instances. Generation changes vs Exp-2:
 - **Asset selection (decided 2026-08-31, user — replaces the Exp-2 synergy/corridor/
@@ -1229,8 +1431,8 @@ split travel / maintenance / risk 0.56-0.60 / 0.39-0.44 / 0.00-0.01 (gamma), 0.5
 construction, so cutting construction to 0.37 lifts every q by 2.7x; the hub signature (worst / median
 closure 7x) is unchanged. Proposal (not applied): express C3's hub check as worst / median closure.
 
-**exp5 — PPO ablation ladder with symlog on the Barcelona markov instances (2026-10-20/21, READY TO
-DISPATCH).** Robbert: markov twins only for now. `configs/gen_exp5.py` -> 90 ladder configs
+**exp5 — PPO ablation ladder with symlog on the Barcelona markov instances (2026-10-20/21, DISPATCHED
+2026-10-21 on 'algb').** Robbert: markov twins only for now. `configs/gen_exp5.py` -> 90 ladder configs
 (`hpc/registries/exp5_ladder.json`: T, HT_PT_T, HT_PT_TS_T, TS_T, CV_T, CVTS_T = the exp4_arteries arms,
 protocol v2, + `training.reward_transform = 'symlog'`, x bcn20_mk / bcn40_mk / bcn80_mk x seeds 42-46;
 110 h in 120 h; validation selection; ~173k SBU) and 6 floor configs (`hpc/registries/exp5_clairvoyant.json`:
@@ -1239,13 +1441,14 @@ GA 0-2, DP/BCD 3-5, 27 h per episode, ~12k SBU). The ladder registry is SEED-MAJ
 PT) and the curriculum plateau signals read the symlog reward. Smoke (bcn20_mk, real TAP, 4-minute budgets,
 2 workers): all six arms train, run the in-job post-hoc pass and write `selected.json`; GA and DP floors
 write their online traces. Timing notes from the smoke: the HT_PT arms evaluate the tuned heuristic on the
-exact env (n_eval_episodes) before PT starts — ~2.5 min per episode on Barcelona, minutes on 16 workers;
+exact env (n_eval_episodes = 50) before PT starts — ~2.5 min per episode on Barcelona with FW, evaluated
+SEQUENTIALLY (not on the 16 workers; Algorithm B cuts this);
 the floors add ~8-10 min of exact evaluation per episode on top of the search budget (4 waves x (27 h +
 10 min) fits 120 h). Dispatch:
 `WALLTIME=120:00:00 bash hpc/submit.sh hpc/registries/exp5_clairvoyant.json 0-5`,
 `WALLTIME=120:00:00 bash hpc/submit.sh hpc/registries/exp5_ladder.json 0-35` (pilot), then `36-89`.
 Process: `python experiments/process_results.py --namespace exp5 --baseline T --policy selected`
-(+ `--namespace exp5_clairvoyant`). Bundle `exp5-bcn-symlog_sync.tar.gz`.
+(+ `--namespace exp5_clairvoyant`). Bundle `exp5-bcn-symlog_sync.tar.gz` (superseded by `exp5+syn3-algb_sync.tar.gz`, below).
 
 **Algorithm B TAP backend (2026-10-21, `env/tap_algb.py`, `make_tap(..., backend='algb')`).** Why: on Barcelona the
 Frank-Wolfe FastTAP costs 0.5-0.9 s per env step, the throughput risk of the Barcelona family. Two causes measured:
@@ -1283,6 +1486,39 @@ no memo cache, so a repeated closure state is re-solved from the warm start (wit
 exp5 and syn3 ship as ONE bundle (`hpc/make_sync.py --untracked --extra results/syn3_so`: tracked code at the
 branch head + the synthesis paper's uncommitted / untracked files + the SO floors syn3 reads).
 
+**exp5 status (2026-10-22).** Dispatched 2026-10-21 on 'algb' (commit 16fffb5 + the uncommitted set in the
+`exp5+syn3-algb_sync.tar.gz` manifest). Paper consequences live in RL Paper `PAPER_PLAN.md` decisions #22-#25:
+Barcelona is the paper's main case, Anaheim and Sioux Falls are not reported, T&M at EJOR.
+
+**exp5-heuristics (2026-10-21, READY, not dispatched; RL Paper decision #23).** The paper's baseline is the
+per-instance best tuned heuristic next to the perfect-information floor. `configs/gen_exp5_heuristics.py` ->
+24 configs (`hpc/registries/exp5_heuristics.json`): 8 heuristics (reactive, paced, reactiveperasset, leadtime,
+netconcurrency, holding, valuedensity, worstfirst; default search spaces in `experiments/configs.py`) x
+bcn20/40/80_mk, network and TAP as exp5 ('algb'). Optuna TPE + Wilcoxon pruner on 30 CRN tuning episodes at
+gap 1e-2, 24 h budget, 4 h early stop, 1 worker; then in-job 10 VALIDATION episodes (eval_seed + 1000, new
+`training.validation_eval_episodes` -> `OptunaHeuristicTrainer.evaluate_validation`, `<run>/validation/`) and
+50 TEST episodes (eval_seed 42 = the exp5 CRN episodes), both strict. Selection:
+`python experiments/select_best_heuristic.py --namespace exp5_heuristics` -> `best_heuristic.json` +
+`heuristics_summary.csv` (chosen on validation, reported on test). Smoke: bcn20 ~8 s / bcn80 ~15 s per tuning
+episode, ~20 s per strict evaluation episode. Dispatch (DELTA bundle `exp5-heuristics_sync.tar.gz`):
+`WALLTIME=36:00:00 bash hpc/submit.sh hpc/registries/exp5_heuristics.json 0-23` (~10k SBU).
+
+**PT stop-rule fix (2026-10-22, RL Paper decision #24).** `ppo_trainer.py` read the PT plateau signal as
+`stats['bc_loss']`, but `update_bc` returns `l_bc`: the signal was always None and PT always ended exactly
+`phase_loss_plateau_seconds` (1 h) after it started, in every HT_PT run so far. Fixed (reads `l_bc`; test in
+`tests/test_exp3_suite.py` now uses the real key and checks the best loss is read). DELTA bundle
+`exp5-ptfix_sync.tar.gz`. Rerun later: the exp5 seed-42/43 HT_PT_T / HT_PT_TS_T runs (registry
+`hpc/registries/exp5_pt_rerun.json` = exp5_ladder indices 1, 2, 7, 8, 13, 14, 19, 20, 25, 26, 31, 32; move the
+old run dirs to `results/exp5_pt1h/` first) plus any seed-44-46 PT-arm task that started before the bundle was
+extracted.
+
+**exp6 (planned, RL Paper decision #25).** If exp5 shows a winning arm, exp6 reruns it with stochastic renovation
+durations (exp5 has sigma_h = 0 in every bcn instance, i.e. deterministic durations). Form open: Wiener drift +
+volatility (`mdp.py` drift branch with sigma_h > 0) or the markov twin's geometric `markov_renovation_step`.
+
+**Exit (2026-10-22):** 3 bcn_mk instances x 6 arms x 5 seeds (validation-selected, pilot PT arms rerun) + the
+rollout arm + exp6, against the best heuristic and the PI floor, from `process_results.py --policy selected`.
+
 **Instance acceptance audit (2026-10-12).** `experiments/instance_audit.py` turns every problem that
 cost a batch into a check with a threshold: C1 zone cuts (single and pair), C2 parameters /
 concurrency / risk-rule presence, C3 hub criterion and first-order travel share, C4 risk rule
@@ -1291,7 +1527,7 @@ spikes, do-nothing penalty and tail risk, C6 clairvoyant-vs-reactive gap, C7 TAP
 `gen_exp3_instances.py` refuses instances failing C1/C2; run `--all-exp3 --episodes 2
 --clairvoyant` on every new family before dispatch (rules: `.claude/rules/experiments-and-instances.md`).
 
-**Exit:** every cell of the 8-instance × ladder table has 5-seed mean ± CI from the
+**Exit (Anaheim era, superseded — see the 2026-10-22 exit above):** every cell of the 8-instance × ladder table has 5-seed mean ± CI from the
 standardized processor; PPO-narrative §5 built from it.
 
 ---
@@ -1519,5 +1755,6 @@ deployment** (classifier argmax) vs rollout's per-step search.
 - ~~Exp 1 instance & config selection TBD~~ — superseded: Exp 1 = multi-seed confirmation
   **on sf20** with the round-5 champion set; see [W1](#roadmap--codingcompute-workstreams-2026-08-07-).
 - ~~Exp 2 case study undefined~~ — superseded by the instance ladder (Anaheim → Amsterdam),
-  gated on the paper-side G1 decision; see W4.
+  gated on the paper-side G1 decision; see W4. **2026-10-22: superseded again — Barcelona main, Amsterdam a
+  possible capstone (RL Paper #22).**
 - This status table is hand-maintained. Auto-fill script → W0.

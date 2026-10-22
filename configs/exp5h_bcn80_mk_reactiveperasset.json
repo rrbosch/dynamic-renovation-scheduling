@@ -1,0 +1,25 @@
+{
+  "network": "barcelona",
+  "tap_backend": "algb",
+  "seed": 42,
+  "instance": "instances/instance_bcn80_mk.json",
+  "training": {
+    "time_budget": 86400,
+    "early_stopping_seconds": 14400,
+    "n_workers": 1,
+    "eval_seed": 42,
+    "tap_rel_gap": 0.01,
+    "tap_cache_size": 50000,
+    "final_eval_episodes": 50,
+    "validation_eval_episodes": 10,
+    "validation_seed_offset": 1000
+  },
+  "agent": {
+    "agent_type": "optuna_heuristic",
+    "extra": {
+      "heuristic_type": "reactiveperasset",
+      "n_tuning_episodes": 30
+    }
+  },
+  "run_name": "exp5_heuristics/bcn80_mk_reactiveperasset"
+}
