@@ -85,6 +85,35 @@ class _PopArtStats:
         return float(np.sqrt(self.var)) + 1e-8
 
 
+class _RunningMeanStdVec:
+    """Column-wise Welford mean/variance for (rows, K) return matrices (DECOMP
+    arm: one column per asset head + the travel head). The std is floored so a
+    head whose returns barely vary (an asset the policy never touches) does not
+    blow its standardized target up."""
+
+    def __init__(self, k: int, std_floor: float = 1e-2) -> None:
+        self.mean = np.zeros(k)
+        self.var = np.ones(k)
+        self.count: float = 1e-4
+        self.std_floor = float(std_floor)
+
+    def update(self, x: np.ndarray) -> None:
+        x = np.asarray(x, dtype=np.float64)
+        if x.size == 0:
+            return
+        b_mean, b_var, b_count = x.mean(axis=0), x.var(axis=0), x.shape[0]
+        delta = b_mean - self.mean
+        tot = self.count + b_count
+        self.mean = self.mean + delta * b_count / tot
+        m2 = self.var * self.count + b_var * b_count + delta * delta * self.count * b_count / tot
+        self.var = m2 / tot
+        self.count = tot
+
+    @property
+    def std(self) -> np.ndarray:
+        return np.maximum(np.sqrt(self.var), self.std_floor)
+
+
 def symlog(x: float) -> float:
     """sign(x) * ln(1 + |x|) (exp4-collapse SYMLOG arm: the per-step training
     reward becomes -symlog(cost / cost_scale); evaluation stays in euros)."""
@@ -125,6 +154,13 @@ class RolloutBuffer:
         # archive entry this episode restarted from (None = started at t = 0).
         self.state_objs: list = []
         self.restart_entry: int | None = None
+        # DECOMP arm (critic_mode='asset'): per-step (N+1,) component rewards
+        # (own maintenance + risk per asset, then the network travel), and the
+        # per-asset advantages (T, N) / per-head returns (T, N+1) that
+        # PPOAgent.finish_rollout computes. Empty / None on every other arm.
+        self.comp_rewards: list[np.ndarray] = []
+        self._adv_mat: np.ndarray | None = None
+        self._ret_mat: np.ndarray | None = None
 
     def append(
         self,
@@ -217,6 +253,10 @@ class RolloutBuffer:
             merged.state_objs += list(getattr(b, 'state_objs', []))
         merged._advantages = np.concatenate([b._advantages for b in buffers])
         merged._returns = np.concatenate([b._returns for b in buffers])
+        if all(getattr(b, '_adv_mat', None) is not None for b in buffers):
+            merged.comp_rewards = [r for b in buffers for r in b.comp_rewards]
+            merged._adv_mat = np.concatenate([b._adv_mat for b in buffers])
+            merged._ret_mat = np.concatenate([b._ret_mat for b in buffers])
         return merged
 
 
@@ -256,13 +296,28 @@ class PPOAgent(Agent):
         ar_order: 'np.ndarray | list[int] | None' = None,
         anchor_kl_target: float = 0.02,
         anchor_beta: float = 0.5,
+        critic_mode: str = 'joint',
+        actor_asset_id: str = 'index',
+        actor_hidden_dims: list[int] | None = None,
     ):
-        if actor_arch not in ('flat', 'per_asset', 'ar'):
-            raise ValueError(f"actor_arch must be 'flat', 'per_asset' or 'ar', got {actor_arch!r}")
+        if critic_mode not in ('joint', 'asset'):
+            raise ValueError(f"critic_mode must be 'joint' or 'asset', got {critic_mode!r}")
+        if critic_mode == 'asset' and actor_arch == 'ar':
+            raise ValueError("critic_mode='asset' needs a factorised actor ('flat' or 'per_asset')")
+        if actor_arch not in ('flat', 'per_asset', 'ar', 'per_asset_coord'):
+            raise ValueError(f"actor_arch must be 'flat', 'per_asset', 'ar' or 'per_asset_coord', "
+                             f"got {actor_arch!r}")
+        if actor_arch == 'per_asset_coord' and critic_mode != 'asset':
+            raise ValueError("actor_arch='per_asset_coord' is implemented for critic_mode='asset' only")
+        if actor_asset_id != 'index' and actor_arch != 'per_asset':
+            raise ValueError("actor_asset_id applies to actor_arch='per_asset' only")
         if value_norm not in ('welford', 'popart'):
             raise ValueError(f"value_norm must be 'welford' or 'popart', got {value_norm!r}")
         if hidden_dims is None:
             hidden_dims = [256, 256]
+        # T_WIDE control (2026-11-03): actor-only width; None = hidden_dims (the
+        # critic always uses hidden_dims)
+        actor_hidden = list(actor_hidden_dims) if actor_hidden_dims else hidden_dims
         self._env = env
         self.n_assets = n_assets
         self.n_actions = n_actions
@@ -300,6 +355,7 @@ class PPOAgent(Agent):
         self.anchor_refreshes = 0
 
         self.actor_arch = actor_arch
+        self.actor_asset_id = actor_asset_id
         if actor_arch == 'ar':
             # Autoregressive per-asset actor (AR arm): assets decided one by
             # one in a fixed order; each decision sees the committed prefix.
@@ -308,7 +364,7 @@ class PPOAgent(Agent):
                 input_dim=input_dim,
                 n_assets=n_assets,
                 n_actions=n_actions,
-                hidden_dims=hidden_dims,
+                hidden_dims=actor_hidden,
                 lr=actor_lr,
                 order=ar_order,
             )
@@ -316,19 +372,45 @@ class PPOAgent(Agent):
             # Shared per-asset MLP (the _asset_features/NNPolicy architecture);
             # same forward/_model/_optimizer surface as PolicyNetwork.
             from agents.fn.policy import PerAssetPolicyNetwork
+            static = None
+            if actor_asset_id == 'static':
+                # identity features of the 'static' encoding (2026-11-03): the
+                # DECOMP critic's four + the single-closure travel cost, each / mean
+                cfg_ = env.config
+                cc = (np.zeros(n_assets) if cfg_.single_closure_cost is None
+                      else np.asarray(cfg_.single_closure_cost, dtype=np.float64))
+                static = np.stack([cfg_.c_ren, cfg_.asset_lengths_m,
+                                   1.0 / np.broadcast_to(np.asarray(cfg_.mu_h, dtype=np.float64),
+                                                         (n_assets,)),
+                                   cfg_.risk_rate(), cc], axis=1).astype(np.float64)
+                mu = static.mean(axis=0)
+                static = static / np.where(mu > 0, mu, 1.0)
             self.actor = PerAssetPolicyNetwork(
                 input_dim=input_dim,
                 n_assets=n_assets,
                 n_actions=n_actions,
-                hidden_dims=hidden_dims,
+                hidden_dims=actor_hidden,
                 lr=actor_lr,
+                asset_id=actor_asset_id,
+                asset_static=static,
+            )
+        elif actor_arch == 'per_asset_coord':
+            # PADC_CO arm: per-asset proposal + keep/defer coordination gate
+            from agents.fn.policy import PerAssetCoordPolicyNetwork
+            self.actor = PerAssetCoordPolicyNetwork(
+                input_dim=input_dim,
+                n_assets=n_assets,
+                n_actions=n_actions,
+                hidden_dims=actor_hidden,
+                lr=actor_lr,
+                closure_cost=env.config.single_closure_cost,
             )
         else:
             self.actor = PolicyNetwork(
                 input_dim=input_dim,
                 n_assets=n_assets,
                 n_actions=n_actions,
-                hidden_dims=hidden_dims,
+                hidden_dims=actor_hidden,
                 lr=actor_lr,
             )
         self.critic = ValueNetwork(input_dim=input_dim, hidden_dims=hidden_dims)
@@ -360,6 +442,42 @@ class PPOAgent(Agent):
         feat_scale[4 * n_assets:5 * n_assets] = 1.0 / T  # n_fail block
         self._feat_scale = feat_scale
 
+        # --- exp5 bcn80 diagnostics (2026-10-27) ---------------------------
+        # RISKX arm: training-only risk shaping. set_risk_shaping(R) adds R_i
+        # (EUR) to the TRAINING cost for every epoch asset i is failed and not
+        # under renovation, so leaving a failed asset alone for one epoch costs
+        # at least what renovating it would. Evaluation, selection and every
+        # logged cost stay in true euros. None = training_reward == shape_reward.
+        cfg = self._env.config
+        self.risk_shaping: np.ndarray | None = None
+        self._d_fail = float(cfg.d_fail)
+        # DECOMP arm (critic_mode='asset'): maintenance and risk are separable
+        # per asset, travel is not. Per-asset critic V_i(local state of i, t,
+        # static features of i, embedding of i) on the asset's own maintenance
+        # + risk, the full-state critic re-used as the travel head; per-head
+        # GAE; asset i's PPO ratio is weighed by A_i = A_i^own + A^travel.
+        # Rewards are linear (-component / comp_cost_scale): a log transform of
+        # the total cost does not decompose.
+        self.critic_mode = critic_mode
+        self.asset_critic = None
+        if critic_mode == 'asset':
+            import torch.nn as nn
+            self.comp_cost_scale = float(np.mean(cfg.c_ren))
+            static = np.stack([cfg.c_ren, cfg.asset_lengths_m, 1.0 / np.asarray(cfg.mu_h),
+                               cfg.risk_rate()], axis=1).astype(np.float64)
+            self._asset_static = torch.tensor(static / static.mean(axis=0), dtype=torch.float32)
+            self._asset_emb_dim = 8
+            self.asset_critic = nn.ModuleDict({
+                'emb': nn.Embedding(n_assets, self._asset_emb_dim),
+                'mlp': nn.Sequential(
+                    nn.Linear(5 + 1 + static.shape[1] + self._asset_emb_dim, hidden_dims[0]),
+                    nn.ReLU(),
+                    nn.Linear(hidden_dims[0], hidden_dims[-1]), nn.ReLU(),
+                    nn.Linear(hidden_dims[-1], 1)),
+            }).float()
+            self._asset_critic_opt = torch.optim.Adam(self.asset_critic.parameters(), lr=critic_lr)
+            self._comp_rms = _RunningMeanStdVec(n_assets + 1)
+
     # ------------------------------------------------------------------
     # State → tensor
     # ------------------------------------------------------------------
@@ -382,10 +500,14 @@ class PPOAgent(Agent):
         return self.critic.forward(x) * self._ret_rms.std + self._ret_rms.mean
 
     def predict_value(self, state: State) -> float:
-        """Raw-unit value estimate for a single state (used for GAE bootstrap)."""
+        """Raw-unit value estimate for a single state (used for GAE bootstrap).
+        DECOMP arm: the sum of the asset heads and the travel head."""
         import torch
         with torch.no_grad():
-            return float(self._value_raw(self._state_to_tensor(state)).item())
+            x = self._state_to_tensor(state)
+            if self.critic_mode == 'asset':
+                return float(self._heads_raw(x).sum().item())
+            return float(self._value_raw(x).item())
 
     # ------------------------------------------------------------------
     # exp4-collapse helpers: pair mask, reward transform, actor-agnostic logits
@@ -525,6 +647,103 @@ class PPOAgent(Agent):
             return -symlog(cost / self.reward_cost_scale)
         return -cost
 
+    # ------------------------------------------------------------------
+    # exp5 bcn80 diagnostics: risk shaping (RISKX) and the per-asset critic (DECOMP)
+    # ------------------------------------------------------------------
+
+    def set_risk_shaping(self, per_asset_eur: 'np.ndarray | None') -> None:
+        """R_i (EUR) added to the training cost per epoch asset i is failed and not
+        under renovation; None switches the shaping off."""
+        if per_asset_eur is None:
+            self.risk_shaping = None
+            return
+        r = np.asarray(per_asset_eur, dtype=np.float64)
+        if r.shape != (self.n_assets,) or (r < 0).any():
+            raise ValueError(f"risk shaping needs {self.n_assets} non-negative values, got {r.shape}")
+        self.risk_shaping = r
+
+    def _shaping_cost(self, state: State) -> np.ndarray:
+        """(N,) training-only shaping cost of the pre-decision state (zeros if off)."""
+        if self.risk_shaping is None:
+            return np.zeros(self.n_assets)
+        failed = (np.asarray(state.d) >= self._d_fail) & (np.asarray(state.h) == 0)
+        return self.risk_shaping * failed
+
+    def training_reward(self, state: State, action: np.ndarray, cost: float) -> float:
+        """Scalar training reward of one collected step. Default (no shaping,
+        joint critic): shape_reward(cost), i.e. today's reward exactly. RISKX:
+        the shaping cost is added before the transform. DECOMP: the linear sum
+        of the component rewards (the update uses the components themselves)."""
+        if self.risk_shaping is not None:
+            cost = cost + float(self._shaping_cost(state).sum())
+        if self.critic_mode == 'asset':
+            return -cost / self.comp_cost_scale
+        return self.shape_reward(cost)
+
+    def cost_components(self, state: State, action: np.ndarray, cost: float) -> np.ndarray:
+        """(N+1,) component rewards of one step for the DECOMP critic: asset i's own
+        maintenance (action cost) + risk (+ shaping) and, last, the network travel
+        = the rest of the step cost. Same formulas as InfraEnv._compute_cost on
+        the pre-decision state; the components sum to -cost / comp_cost_scale."""
+        cfg = self._env.config
+        a = np.asarray(action)
+        maint = (np.asarray(cfg.c_ren) * (a == self._env.ACTION_RENOVATE)
+                 + np.asarray(cfg.c_rep) * (a == self._env.ACTION_REPAIR))
+        failed = (np.asarray(state.d) >= cfg.d_fail) & (np.asarray(state.h) == 0)
+        risk = cfg.risk_rate() * np.asarray(state.n_fail) * cfg.asset_lengths_m * cfg.dt * failed
+        own = maint + risk
+        travel = float(cost) - float(own.sum())
+        own = own + self._shaping_cost(state)
+        return -np.append(own, travel) / self.comp_cost_scale
+
+    def _heads_norm(self, x: 'torch.Tensor') -> 'torch.Tensor':
+        """(B, N+1) standardized head values: N asset heads, then travel."""
+        import torch
+        B, N = x.shape[0], self.n_assets
+        local = x[:, :5 * N].reshape(B, 5, N).transpose(1, 2)            # (B, N, 5)
+        if self.finite_horizon:
+            t = x[:, 5 * N:5 * N + 1].unsqueeze(1).expand(B, N, 1)
+        else:
+            t = torch.zeros(B, N, 1)
+        static = self._asset_static.unsqueeze(0).expand(B, N, -1)
+        emb = self.asset_critic['emb'].weight.unsqueeze(0).expand(B, N, -1)
+        v_assets = self.asset_critic['mlp'](torch.cat([local, t, static, emb], dim=-1)).squeeze(-1)
+        return torch.cat([v_assets, self.critic.forward(x).unsqueeze(-1)], dim=-1)
+
+    def _heads_raw(self, x: 'torch.Tensor') -> 'torch.Tensor':
+        """(B, N+1) head values in reward units (component rewards)."""
+        import torch
+        mean = torch.as_tensor(self._comp_rms.mean, dtype=torch.float32)
+        std = torch.as_tensor(self._comp_rms.std, dtype=torch.float32)
+        return self._heads_norm(x) * std + mean
+
+    def finish_rollout(self, buf: RolloutBuffer, gamma: float) -> None:
+        """End of a collected episode: GAE. Default = buf.compute_gae(0.0, ...),
+        today's path. DECOMP: per-head values of the episode's states (the critic
+        is the collection-time critic), per-head GAE, A_i = A_i^own + A^travel;
+        buf.values / _advantages / _returns hold the joint sums for diagnostics."""
+        if self.critic_mode != 'asset':
+            buf.compute_gae(0.0, gamma, self.gae_lambda)
+            return
+        import torch
+        R = np.stack(buf.comp_rewards).astype(np.float64)                  # (T, N+1)
+        with torch.no_grad():
+            V = self._heads_raw(torch.tensor(np.stack(buf.states).astype(np.float32))).numpy()
+        V = V.astype(np.float64)
+        T = R.shape[0]
+        adv = np.zeros_like(R)
+        gae = np.zeros(R.shape[1])
+        for t in reversed(range(T)):
+            v_next = V[t + 1] if t < T - 1 else 0.0
+            gae = R[t] + gamma * v_next - V[t] + gamma * self.gae_lambda * gae
+            adv[t] = gae
+        ret = adv + V
+        buf._adv_mat = (adv[:, :-1] + adv[:, -1:]).astype(np.float32)        # (T, N)
+        buf._ret_mat = ret.astype(np.float32)                                # (T, N+1)
+        buf.values = list(V.sum(axis=1))
+        buf._advantages = adv.sum(axis=1).astype(np.float32)
+        buf._returns = ret.sum(axis=1).astype(np.float32)
+
     def _update_return_stats(self, returns: np.ndarray) -> None:
         """Update the return statistics once per rollout. PopArt: rescale the
         critic head so raw-unit predictions are unchanged by the shift
@@ -558,6 +777,9 @@ class PPOAgent(Agent):
                     x, self.action_mask(state), lambda d: d.probs.argmax(dim=-1),
                     partner=self.pair_partner if self.pair_mask else None)
                 return action.numpy()
+            if self.actor_arch == 'per_asset_coord':
+                _code, executed, _lp = self.actor.act(x, self.action_mask(state), greedy=True)
+                return executed
             logits = self.actor.forward(x)[0]          # (N, 4)
             if self.pair_mask and self.pair_members.size:
                 action, _m = self._resolve_pairs(logits, self.action_mask(state),
@@ -587,6 +809,15 @@ class PPOAgent(Agent):
                     lambda d: d.sample(),
                     partner=self.pair_partner if self.pair_mask else None)
                 return action.numpy(), float(log_prob), value, mask
+            if self.actor_arch == 'per_asset_coord':
+                # returns the stored CODE (proposal + 4 * keep); the collector
+                # runs executed_action(code) in the env
+                if mask is not None:
+                    raise NotImplementedError("caller-supplied masks are not supported by "
+                                              "actor_arch='per_asset_coord'")
+                mask = self.action_mask(state)
+                code, _executed, log_prob = self.actor.act(x, mask, greedy=False)
+                return code, log_prob, self._value_raw(x).item(), mask
             logits = self.actor.forward(x)[0]           # (N, 4)
             value = self._value_raw(x).item()           # scalar, raw euro units
             if mask is not None:
@@ -609,12 +840,30 @@ class PPOAgent(Agent):
             log_prob = dist.log_prob(action).sum()      # scalar
         return action.numpy(), log_prob.item(), value, mask
 
+    def executed_action(self, action: np.ndarray) -> np.ndarray:
+        """The env action of an act_with_info() action: the action itself, except
+        for the coordination actor, whose stored action is a code."""
+        if self.actor_arch == 'per_asset_coord':
+            return self.actor.executed(action)
+        return action
+
+    def _asset_log_probs(self, S: 'torch.Tensor', A: 'torch.Tensor',
+                         M: 'torch.Tensor') -> tuple:
+        """Per-asset (log-prob, entropy), both (B, N), of stored actions."""
+        from torch.distributions import Categorical
+        if self.actor_arch == 'per_asset_coord':
+            return self.actor.asset_log_probs(S, A, M)
+        dist = Categorical(logits=self._logits_for(S, A).masked_fill(~M, -1e9))
+        return dist.log_prob(A), dist.entropy()
+
     # ------------------------------------------------------------------
     # PPO update
     # ------------------------------------------------------------------
 
     def update_ppo(self, rollout: RolloutBuffer) -> dict:
         """Run ppo_epochs mini-batch passes and return mean loss stats."""
+        if self.critic_mode == 'asset':
+            return self._update_ppo_asset(rollout)
         import torch
         import torch.nn as nn
         import torch.nn.functional as F
@@ -697,6 +946,79 @@ class PPOAgent(Agent):
             out['anchor_beta'] = self.anchor_beta
         return out
 
+    def _update_ppo_asset(self, rollout: RolloutBuffer) -> dict:
+        """DECOMP update: per-asset clipped surrogate with per-asset advantages
+        A_i = A_i^own + A^travel (summed over assets), per-head standardized value
+        regression (N asset heads + travel). The per-asset old log-probs are
+        recomputed from the collection policy, which has not changed since the
+        rollout was collected. Advantages are normalized over the entries whose
+        asset had a choice (more than one feasible action)."""
+        import torch
+        import torch.nn as nn
+        import torch.nn.functional as F
+        from torch.distributions import Categorical
+        if self.anchor_state is not None:
+            raise NotImplementedError("the ANCHOR penalty is not combined with critic_mode='asset'")
+        if rollout._adv_mat is None:
+            raise ValueError("critic_mode='asset' needs finish_rollout() per episode first")
+
+        self._comp_rms.update(rollout._ret_mat)
+        ret_mean = torch.as_tensor(self._comp_rms.mean, dtype=torch.float32)
+        ret_std = torch.as_tensor(self._comp_rms.std, dtype=torch.float32)
+        _vals = np.asarray(rollout.values, dtype=np.float64)
+        _rets = np.asarray(rollout._returns, dtype=np.float64)
+        critic_ev = float(1.0 - np.var(_rets - _vals) / (np.var(_rets) + 1e-12))
+
+        S = torch.tensor(np.stack(rollout.states).astype(np.float32))
+        A = torch.tensor(np.stack(rollout.actions), dtype=torch.long)
+        M = torch.tensor(np.stack(rollout.masks))
+        free = M.sum(dim=-1) > 1                                          # (T, N)
+        adv = torch.tensor(rollout._adv_mat)
+        sel = adv[free] if bool(free.any()) else adv.flatten()
+        adv = (adv - sel.mean()) / (sel.std() + 1e-8)
+        ret_target = (torch.tensor(rollout._ret_mat) - ret_mean) / ret_std
+        with torch.no_grad():
+            old_lp, _ = self._asset_log_probs(S, A, M)
+
+        tot = {'l_clip': 0.0, 'l_value': 0.0, 'entropy': 0.0}
+        n_updates = 0
+        T = S.shape[0]
+        for _ in range(self.ppo_epochs):
+            perm = np.random.permutation(T)
+            for lo in range(0, T, self.mini_batch_size):
+                b = torch.as_tensor(perm[lo:lo + self.mini_batch_size])
+                lp, ent = self._asset_log_probs(S[b], A[b], M[b])         # (B, N)
+                entropy = ent.sum(dim=-1).mean()
+                ratio = (lp - old_lp[b]).exp()
+                a_b = adv[b]
+                l_clip = torch.min(
+                    ratio * a_b,
+                    ratio.clamp(1.0 - self.clip_eps, 1.0 + self.clip_eps) * a_b,
+                ).sum(dim=-1).mean()
+                l_value = F.mse_loss(self._heads_norm(S[b]), ret_target[b])
+                loss = -l_clip + self.value_coef * l_value - self.entropy_coef * entropy
+
+                self.actor._optimizer.zero_grad()
+                self._critic_opt.zero_grad()
+                self._asset_critic_opt.zero_grad()
+                loss.backward()
+                nn.utils.clip_grad_norm_(self.actor._model.parameters(), 0.5)
+                nn.utils.clip_grad_norm_(self.critic._model.parameters(), 0.5)
+                nn.utils.clip_grad_norm_(self.asset_critic.parameters(), 0.5)
+                self.actor._optimizer.step()
+                self._critic_opt.step()
+                self._asset_critic_opt.step()
+
+                tot['l_clip'] += l_clip.item()
+                tot['l_value'] += l_value.item()
+                tot['entropy'] += entropy.item()
+                n_updates += 1
+
+        denom = max(n_updates, 1)
+        out = {k: v / denom for k, v in tot.items()}
+        out['critic_ev'] = critic_ev
+        return out
+
     def update_bc(self, rollout: RolloutBuffer) -> dict:
         """Phase-0 warm start: **behavioral cloning** actor + normal critic regression.
 
@@ -706,6 +1028,8 @@ class PPOAgent(Agent):
         heuristic's returns under the curriculum env's cost). A small entropy bonus keeps the
         cloned policy from collapsing to fully deterministic (which would starve Phase-1
         exploration). Warms **both** heads. No ratios / advantages are used."""
+        if self.critic_mode == 'asset':
+            raise NotImplementedError("PT (update_bc) is not implemented for critic_mode='asset'")
         import torch
         import torch.nn as nn
         import torch.nn.functional as F
@@ -871,6 +1195,11 @@ class PPOAgent(Agent):
             norm['actor_arch'] = 'ar'
             norm['ar_order'] = [int(k) for k in self.actor.order]
         torch.save(norm, os.path.join(path, 'ppo_norm.pt'))
+        if self.critic_mode == 'asset':
+            torch.save({'state_dict': self.asset_critic.state_dict(),
+                        'comp_mean': self._comp_rms.mean, 'comp_var': self._comp_rms.var,
+                        'comp_count': self._comp_rms.count},
+                       os.path.join(path, 'ppo_asset_critic.pt'))
 
     def load(self, path: str) -> None:
         """Restore actor/critic weights + return-normalization stats from save().
@@ -902,3 +1231,10 @@ class PPOAgent(Agent):
                 self._ret_rms.count = float(d.get('ret_count', 1e-4)) or 1e-4
             if self.actor_arch == 'ar' and d.get('ar_order') is not None:
                 self.actor.set_order(np.asarray(d['ar_order'], dtype=int))
+        ac_p = os.path.join(path, 'ppo_asset_critic.pt')
+        if self.critic_mode == 'asset' and os.path.exists(ac_p):
+            d = torch.load(ac_p, weights_only=False)
+            self.asset_critic.load_state_dict(d['state_dict'])
+            self._comp_rms.mean = np.asarray(d['comp_mean'])
+            self._comp_rms.var = np.asarray(d['comp_var'])
+            self._comp_rms.count = float(d['comp_count'])

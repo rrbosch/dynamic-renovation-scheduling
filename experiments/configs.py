@@ -203,6 +203,10 @@ def build_experiment(config: ExperimentConfig):
         d_init=d_init,
         allow_repair=bool(inst.get('allow_repair', True)),
         allow_restrict=bool(inst.get('allow_restrict', True)),
+        single_closure_cost=(
+            _arr(inst['risk_rule']['single_closure_cost_per_epoch'], n_assets)
+            if (inst.get('risk_rule') or {}).get('single_closure_cost_per_epoch') is not None
+            else None),
     )
 
     # 4. TAP
@@ -581,6 +585,8 @@ def build_experiment(config: ExperimentConfig):
                                if tc_dict.get('train_tap_rel_gap') else None),
             phase_probes=bool(tc_dict.get('phase_probes', False)),
             snapshot_interval_seconds=float(tc_dict.get('snapshot_interval_seconds', 0.0)),
+            snapshot_dense_interval_seconds=float(tc_dict.get('snapshot_dense_interval_seconds', 0.0)),
+            snapshot_dense_until_seconds=float(tc_dict.get('snapshot_dense_until_seconds', 0.0)),
             defer_eval=bool(tc_dict.get('defer_eval', False)),
             curriculum_ts_warmup_episodes=int(tc_dict.get('curriculum_ts_warmup_episodes', 16)),
             harvest_labels_phase2=bool(tc_dict.get('harvest_labels_phase2', False)),
@@ -620,6 +626,28 @@ def build_experiment(config: ExperimentConfig):
             agent.set_reward_transform(ppo_config.reward_transform, _scale)
             print(f"[reward] {ppo_config.reward_transform} transform of the training cost, "
                   f"cost_scale={_scale:,.0f} EUR")
+        # exp5 bcn80 RISKX arm (2026-10-27): training-only risk shaping. Every epoch an
+        # asset is failed and not under renovation adds its renovation cost incl.
+        # single-closure travel over the renovation (the #15 risk rule's R_i, stored in
+        # the instance) to the TRAINING cost, so leaving it alone is never cheaper,
+        # not even myopically. Evaluation and selection stay in true euros.
+        _risk_shaping = tc_dict.get('risk_shaping')
+        if _risk_shaping:
+            if _risk_shaping != 'renovation_incl_closure':
+                raise ValueError(f"training.risk_shaping must be 'renovation_incl_closure', "
+                                 f"got {_risk_shaping!r}")
+            _R = (inst.get('risk_rule') or {}).get('renovation_cost_incl_closure')
+            if _R is None:
+                raise ValueError("risk_shaping needs risk_rule.renovation_cost_incl_closure "
+                                 "in the instance (decision #15 rule)")
+            # RISKX10 (2026-11-03): risk_shaping_scale multiplies R_i (default 1)
+            _scale_R = float(tc_dict.get('risk_shaping_scale', 1.0))
+            if _scale_R <= 0:
+                raise ValueError(f"training.risk_shaping_scale must be > 0, got {_scale_R}")
+            _R = [r * _scale_R for r in _R]
+            agent.set_risk_shaping(np.asarray(_R, dtype=float))
+            print(f"[reward] risk shaping: +{_scale_R:g} x R_i per failed epoch (training only), "
+                  f"{min(_R) / 1e6:.1f}-{max(_R) / 1e6:.1f} M EUR")
         if getattr(agent, 'ar_order_info', None) is not None:
             with open(os.path.join(run_dir, 'ar_order.json'), 'w') as _f:
                 json.dump(agent.ar_order_info, _f, indent=1)
@@ -889,7 +917,8 @@ def _asset_flow_proxy(env: InfraEnv) -> np.ndarray:
 # by the builder, not by configs).
 _PPO_KWARGS = {'n_actions', 'actor_lr', 'critic_lr', 'clip_eps', 'entropy_coef',
                'value_coef', 'gae_lambda', 'ppo_epochs', 'mini_batch_size',
-               'pair_mask', 'value_norm', 'popart_beta', 'anchor_kl_target', 'anchor_beta'}
+               'pair_mask', 'value_norm', 'popart_beta', 'anchor_kl_target', 'anchor_beta',
+               'critic_mode'}
 
 
 def _ar_asset_order(env: InfraEnv) -> tuple[np.ndarray, dict]:
@@ -1193,6 +1222,8 @@ def _build_agent(agent_config: AgentConfig, env: InfraEnv, seed: int, n_workers:
             hidden_dims=extra.get('hidden_dims', [256, 256]),
             finite_horizon=finite_horizon,
             actor_arch=actor_arch,
+            actor_asset_id=extra.get('actor_asset_id', 'index'),   # per-asset identity (2026-11-03)
+            actor_hidden_dims=extra.get('actor_hidden_dims'),         # actor-only width (T_WIDE)
             **ppo_kwargs,
         )
         if ar_info is not None:

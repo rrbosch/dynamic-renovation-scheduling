@@ -1,0 +1,248 @@
+[
+ {
+  "config": "configs/exp5p_bcn20_mk_PADC_T_s42.json",
+  "run_name": null,
+  "seed": null,
+  "block": "PADC_T"
+ },
+ {
+  "config": "configs/exp5p_bcn20_mk_PERASSET_T_s42.json",
+  "run_name": null,
+  "seed": null,
+  "block": "PERASSET_T"
+ },
+ {
+  "config": "configs/exp5p_bcn20_mk_DECOMP_T_s42.json",
+  "run_name": null,
+  "seed": null,
+  "block": "DECOMP_T"
+ },
+ {
+  "config": "configs/exp5p_bcn40_mk_PADC_T_s42.json",
+  "run_name": null,
+  "seed": null,
+  "block": "PADC_T"
+ },
+ {
+  "config": "configs/exp5p_bcn40_mk_PERASSET_T_s42.json",
+  "run_name": null,
+  "seed": null,
+  "block": "PERASSET_T"
+ },
+ {
+  "config": "configs/exp5p_bcn40_mk_DECOMP_T_s42.json",
+  "run_name": null,
+  "seed": null,
+  "block": "DECOMP_T"
+ },
+ {
+  "config": "configs/exp5p_bcn80_mk_PADC_T_s42.json",
+  "run_name": null,
+  "seed": null,
+  "block": "PADC_T"
+ },
+ {
+  "config": "configs/exp5p_bcn80_mk_PERASSET_T_s42.json",
+  "run_name": null,
+  "seed": null,
+  "block": "PERASSET_T"
+ },
+ {
+  "config": "configs/exp5p_bcn20_mk_PADC_T_s43.json",
+  "run_name": null,
+  "seed": null,
+  "block": "PADC_T"
+ },
+ {
+  "config": "configs/exp5p_bcn20_mk_PERASSET_T_s43.json",
+  "run_name": null,
+  "seed": null,
+  "block": "PERASSET_T"
+ },
+ {
+  "config": "configs/exp5p_bcn20_mk_DECOMP_T_s43.json",
+  "run_name": null,
+  "seed": null,
+  "block": "DECOMP_T"
+ },
+ {
+  "config": "configs/exp5p_bcn40_mk_PADC_T_s43.json",
+  "run_name": null,
+  "seed": null,
+  "block": "PADC_T"
+ },
+ {
+  "config": "configs/exp5p_bcn40_mk_PERASSET_T_s43.json",
+  "run_name": null,
+  "seed": null,
+  "block": "PERASSET_T"
+ },
+ {
+  "config": "configs/exp5p_bcn40_mk_DECOMP_T_s43.json",
+  "run_name": null,
+  "seed": null,
+  "block": "DECOMP_T"
+ },
+ {
+  "config": "configs/exp5p_bcn80_mk_PADC_T_s43.json",
+  "run_name": null,
+  "seed": null,
+  "block": "PADC_T"
+ },
+ {
+  "config": "configs/exp5p_bcn80_mk_PERASSET_T_s43.json",
+  "run_name": null,
+  "seed": null,
+  "block": "PERASSET_T"
+ },
+ {
+  "config": "configs/exp5p_bcn40_mk_PADC_OH_T_s42.json",
+  "run_name": null,
+  "seed": null,
+  "block": "PADC_OH_T"
+ },
+ {
+  "config": "configs/exp5p_bcn40_mk_PADC_SE_T_s42.json",
+  "run_name": null,
+  "seed": null,
+  "block": "PADC_SE_T"
+ },
+ {
+  "config": "configs/exp5p_bcn40_mk_PADC_CO_T_s42.json",
+  "run_name": null,
+  "seed": null,
+  "block": "PADC_CO_T"
+ },
+ {
+  "config": "configs/exp5p_bcn40_mk_PADC_TS_T_s42.json",
+  "run_name": null,
+  "seed": null,
+  "block": "PADC_TS_T"
+ },
+ {
+  "config": "configs/exp5p_bcn80_mk_PADC_OH_T_s42.json",
+  "run_name": null,
+  "seed": null,
+  "block": "PADC_OH_T"
+ },
+ {
+  "config": "configs/exp5p_bcn80_mk_PADC_SE_T_s42.json",
+  "run_name": null,
+  "seed": null,
+  "block": "PADC_SE_T"
+ },
+ {
+  "config": "configs/exp5p_bcn80_mk_PADC_CO_T_s42.json",
+  "run_name": null,
+  "seed": null,
+  "block": "PADC_CO_T"
+ },
+ {
+  "config": "configs/exp5p_bcn80_mk_PADC_TS_T_s42.json",
+  "run_name": null,
+  "seed": null,
+  "block": "PADC_TS_T"
+ },
+ {
+  "config": "configs/exp5p_bcn40_mk_PADC_OH_T_s43.json",
+  "run_name": null,
+  "seed": null,
+  "block": "PADC_OH_T"
+ },
+ {
+  "config": "configs/exp5p_bcn40_mk_PADC_SE_T_s43.json",
+  "run_name": null,
+  "seed": null,
+  "block": "PADC_SE_T"
+ },
+ {
+  "config": "configs/exp5p_bcn40_mk_PADC_CO_T_s43.json",
+  "run_name": null,
+  "seed": null,
+  "block": "PADC_CO_T"
+ },
+ {
+  "config": "configs/exp5p_bcn40_mk_PADC_TS_T_s43.json",
+  "run_name": null,
+  "seed": null,
+  "block": "PADC_TS_T"
+ },
+ {
+  "config": "configs/exp5p_bcn80_mk_PADC_OH_T_s43.json",
+  "run_name": null,
+  "seed": null,
+  "block": "PADC_OH_T"
+ },
+ {
+  "config": "configs/exp5p_bcn80_mk_PADC_SE_T_s43.json",
+  "run_name": null,
+  "seed": null,
+  "block": "PADC_SE_T"
+ },
+ {
+  "config": "configs/exp5p_bcn80_mk_PADC_CO_T_s43.json",
+  "run_name": null,
+  "seed": null,
+  "block": "PADC_CO_T"
+ },
+ {
+  "config": "configs/exp5p_bcn80_mk_PADC_TS_T_s43.json",
+  "run_name": null,
+  "seed": null,
+  "block": "PADC_TS_T"
+ },
+ {
+  "config": "configs/exp5p_bcn80_mk_RISKX10_T_s42.json",
+  "run_name": null,
+  "seed": null,
+  "block": "RISKX10_T"
+ },
+ {
+  "config": "configs/exp5p_bcn40_mk_PERASSET_RAW_T_s42.json",
+  "run_name": null,
+  "seed": null,
+  "block": "PERASSET_RAW_T"
+ },
+ {
+  "config": "configs/exp5p_bcn40_mk_T_WIDE_s42.json",
+  "run_name": null,
+  "seed": null,
+  "block": "T_WIDE"
+ },
+ {
+  "config": "configs/exp5p_bcn80_mk_PERASSET_RAW_T_s42.json",
+  "run_name": null,
+  "seed": null,
+  "block": "PERASSET_RAW_T"
+ },
+ {
+  "config": "configs/exp5p_bcn80_mk_T_WIDE_s42.json",
+  "run_name": null,
+  "seed": null,
+  "block": "T_WIDE"
+ },
+ {
+  "config": "configs/exp5p_bcn40_mk_PERASSET_RAW_T_s43.json",
+  "run_name": null,
+  "seed": null,
+  "block": "PERASSET_RAW_T"
+ },
+ {
+  "config": "configs/exp5p_bcn40_mk_T_WIDE_s43.json",
+  "run_name": null,
+  "seed": null,
+  "block": "T_WIDE"
+ },
+ {
+  "config": "configs/exp5p_bcn80_mk_PERASSET_RAW_T_s43.json",
+  "run_name": null,
+  "seed": null,
+  "block": "PERASSET_RAW_T"
+ },
+ {
+  "config": "configs/exp5p_bcn80_mk_T_WIDE_s43.json",
+  "run_name": null,
+  "seed": null,
+  "block": "T_WIDE"
+ }
+]

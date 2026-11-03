@@ -60,19 +60,23 @@ def _collect_ppo_rollout(agent: PPOAgent, env: InfraEnv, phase: str,
             action, log_prob, value, mask = agent.act_with_info(state)
         if keep_states:
             buf.state_objs.append(state.copy())
-        buf.pair_hits += int(pair_hit((state.h > 0) | (action == 2), agent.pair_partner))
-        next_state, cost, done = env.step(state, action)
+        # = action, except the coordination actor's stored code (PADC_CO)
+        env_action = agent.executed_action(action)
+        buf.pair_hits += int(pair_hit((state.h > 0) | (env_action == 2), agent.pair_partner))
+        next_state, cost, done = env.step(state, env_action)
         buf.append(
             state_feat=agent._state_to_tensor(state).squeeze(0).numpy(),
             action=action,
             mask=mask,
-            reward=agent.shape_reward(cost),          # -cost unless SYMLOG arm
+            reward=agent.training_reward(state, env_action, cost),   # -cost unless SYMLOG / RISKX / DECOMP
             log_prob=log_prob,
             value=value,
         )
+        if agent.critic_mode == 'asset':
+            buf.comp_rewards.append(agent.cost_components(state, env_action, cost))
         state = next_state
 
-    buf.compute_gae(0.0, env.config.gamma, agent.gae_lambda)
+    agent.finish_rollout(buf, env.config.gamma)       # = compute_gae(0.0, ...) unless DECOMP
     return buf
 
 
@@ -128,6 +132,14 @@ def _run_ppo_episode(args):
     delta = (travel_surrogate.collect_worker_delta()
              if travel_surrogate is not None else None)
     return buf, delta
+
+
+def snapshot_interval(cfg, elapsed: float) -> float:
+    """Snapshot cadence (s) at `elapsed` training seconds: the dense cadence
+    before snapshot_dense_until_seconds when it is set, else the normal one."""
+    if cfg.snapshot_dense_interval_seconds > 0 and elapsed < cfg.snapshot_dense_until_seconds:
+        return cfg.snapshot_dense_interval_seconds
+    return cfg.snapshot_interval_seconds
 
 
 @dataclass(frozen=True)
@@ -231,6 +243,11 @@ class PPOConfig:
     # posthoc_eval) then scores all snapshots + the final agent and computes
     # the phase-exit probes from those evaluations.
     snapshot_interval_seconds: float = 0.0
+    # 2026-11-03 (exp5-perasset): a denser cadence for the first
+    # snapshot_dense_until_seconds of training (the per-asset actor peaked at
+    # its first 2 h snapshot on bcn80). 0 = off = the single cadence above.
+    snapshot_dense_interval_seconds: float = 0.0
+    snapshot_dense_until_seconds: float = 0.0
     defer_eval: bool = False
     # 2026-09-28 (exp3b-ladder-v2 post-mortem; EXPERIMENTS.md W8):
     # - curriculum_ts_warmup_episodes: a Phase-1 (TS) arm WITHOUT a PT stage
@@ -588,8 +605,8 @@ class PPOTrainer:
 
         def _maybe_snapshot(ep, tag=None):
             elapsed = already_elapsed + (time.monotonic() - t_start)
-            due = (cfg.snapshot_interval_seconds > 0 and
-                   elapsed - _last_snap[0] >= cfg.snapshot_interval_seconds)
+            interval = snapshot_interval(cfg, elapsed)
+            due = (interval > 0 and elapsed - _last_snap[0] >= interval)
             if tag is not None or due:
                 self._save_snapshot(ep, elapsed, tag)
                 _last_snap[0] = elapsed
@@ -1165,13 +1182,15 @@ class PPOTrainer:
                 state_feat=agent._state_to_tensor(state).squeeze(0).numpy(),
                 action=action,
                 mask=mask,
-                reward=agent.shape_reward(cost),
+                reward=agent.training_reward(state, action, cost),
                 log_prob=log_prob,
                 value=value,
             )
+            if agent.critic_mode == 'asset':
+                buf.comp_rewards.append(agent.cost_components(state, action, cost))
             state = next_state
 
-        buf.compute_gae(0.0, env.config.gamma, agent.gae_lambda)
+        agent.finish_rollout(buf, env.config.gamma)
         return buf
 
     def _evaluate_heuristic(self, env: InfraEnv, n_episodes: int) -> float:

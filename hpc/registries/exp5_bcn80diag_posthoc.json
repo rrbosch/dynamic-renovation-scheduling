@@ -1,0 +1,26 @@
+[
+ {
+  "config": "configs/exp5d_bcn80_mk_RISKX_T_s43.json",
+  "run_name": null,
+  "seed": null,
+  "posthoc_only": true,
+  "skip_existing": true,
+  "block": "posthoc:RISKX_T"
+ },
+ {
+  "config": "configs/exp5d_bcn80_mk_RAW_T_s43.json",
+  "run_name": null,
+  "seed": null,
+  "posthoc_only": true,
+  "skip_existing": true,
+  "block": "posthoc:RAW_T"
+ },
+ {
+  "config": "configs/exp5d_bcn80_mk_SYMN_T_s43.json",
+  "run_name": null,
+  "seed": null,
+  "posthoc_only": true,
+  "skip_existing": true,
+  "block": "posthoc:SYMN_T"
+ }
+]

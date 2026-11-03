@@ -720,6 +720,140 @@ as the method-comparison backdrop). W5 (SDP bound) and W7 (GA) stay parked.
   (keeps the MAPE live) and every pattern denser than the pricer's training support. Emulation on
   gamma cv30: seeds priced by a pricer trained on one full exact seed cost 6.25/6.44 B vs 6.29 B
   all-exact. GCD smoke: GCDE/GCD1 run clean from the shared snapshot.
+- [ ] **syn5 — renovation-duration axis (2026-10-27, D29 + D30), DISPATCHED 2026-10-27.**
+  - Shipped in the combined bundle `syn4ir+syn5+exp5-bcn80diag_sync.tar.gz` (full working tree,
+    `make_sync.py --untracked`). It ships the synthesis `env/mdp.py` and `experiments/configs.py`
+    (`markov_renovation` / `renovation_noise`, defaults unchanged), which the RL session's
+    exp5-bcn80diag delta bundle had left out; `tests/test_exp5_bcn80diag.py` 15/15 pass on this tree.
+  - Snellius jobs: rl_exp5_bcn80diag 28620539 (RL, 0-9), rl_syn4ir_final 28620553 (0-9), rl_syn5_init
+    (id in `$INIT`, between 28620553 and 28620607; 0-1), rl_syn5 PI-DP 28620607 (0-9), rl_syn5_ir
+    28620627 (10-19), rl_syn5_dep 28620629 (0-59, afterok init: resubmit if an init task fails).
+  - First check: IR wall time per episode against the 24 h budget (project-noise smoke never finished).
+  - What it is: random renovation durations as a second uncertainty axis. Wiener progress for both
+    families (`markov_renovation='wiener'`): h = 1 at the start, h ← h − μ dt + σ √dt ε, done at h ≤ 0
+    (inverse-Gaussian durations). Mean-preserving ladder, duration CV {0.10, 0.20, 0.40}
+    (= {0.5, 1, 2} × the 20 % road overrun anchor), calibrated per asset in discrete time
+    (`env/renovation.py`). 30 new instances `instance_syn_bcn20_{fam}_cv{XX}_dur{10,20,40}.json`
+    (`configs/gen_synthesis_duration_ladder.py`); CV 0 reuses syn3 + syn4ir.
+  - Project-indexed progress noise (D30, new `EnvConfig.renovation_noise`, default `'calendar'` = the
+    RL paper, bit-identical). `'project'` keys the progress stream by (asset, project k), so a
+    project's duration does not depend on when it starts. Under calendar noise the clairvoyant timed
+    its starts into short-duration windows: dur40 PI 1.078 B vs dur0 1.182 B (episode 0, markov
+    cv30). Non-anticipative arms have the same cost law under both indexings. All syn5 instances set
+    `'project'`. `env.set_state` refuses project noise.
+  - Clairvoyant / IR mirror (`agents/clairvoyant.py`): replay and per-asset stepper follow the
+    project cursor; `perasset_dp` under project noise is indexed by the project count k (one batched
+    backward sweep over t for all cycles with E_k ≤ t; exact on markov). `Penalty.ren_series`
+    (`agents/ga/info_relax.py`) prices each progress step at all start epochs at once. Per-asset DP
+    on dur40: 0.3–0.8 s plain, 0.8–1.0 s with the IR penalty (calendar 0.3–0.7 s; the unbatched
+    first version was 3–6× slower).
+  - Tests: `tests/test_duration_axis.py`, `tests/test_project_noise.py` (8: default calendar,
+    start-independent durations, replay == env, DP exact and unbeaten by 200 random plans, penalised
+    PI). Regression 82 + 100 pass with the default.
+  - Smoke: NOT completed under project noise (the end-to-end PI-DP/IR runs were stopped; the batched
+    DP reproduces the unbatched values to 1e-15). Calendar-noise smoke on dur40 episode 0: CD1 ran
+    clean (before CD1 was dropped), PI-DP 2.1 h, IR 1.7 h on the laptop.
+  - Generator `configs/gen_synthesis_batch5.py --pi-levels 40` (scoped 2026-10-27, Robbert: Snellius
+    share goes to the RL runs first):
+    - syn5_init = 30 GA t=0 solves (all three levels) in 2 tasks; S and MA1 start from these plans.
+    - syn5_dep = 60 runs: S + MA1 on all 30 instances. CD1 dropped (MA1 beats it on syn3).
+    - syn5 = 20 runs: PI-DP + IR (travel, λ 1) on dur40 only. Their configs differ from
+      `syn3_*_PI-DP` and `syn4ir_final_*` only in instance and run name, so dur40 vs dur0 changes the
+      duration CV alone (same 16 CRN episodes, eval seed 42, budgets).
+  - Dispatch (82 tasks):
+    `INIT=$(sbatch --parsable --time=63:00:00 --job-name=rl_syn5_init --array=0-1 hpc/submit_ga_init.sh hpc/registries/syn5_init.json)`;
+    `sbatch --time=120:00:00 --job-name=rl_syn5 --array=0-9 hpc/submit_array.sh hpc/registries/syn5.json` (PI-DP);
+    `sbatch --time=30:00:00 --job-name=rl_syn5_ir --array=10-19 hpc/submit_array.sh hpc/registries/syn5.json` (IR);
+    `sbatch --dependency=afterok:${INIT} --time=63:00:00 --job-name=rl_syn5_dep --array=0-59 hpc/submit_array.sh hpc/registries/syn5_dep.json`.
+- [ ] **syn6 — tuned OLFC objective: planning discount rho (2026-10-30). Tune stage regenerated Gamma-only (D32,
+  30 runs) and DISPATCHED 2026-11-03 (job 28860391, in `syn7+syn6_sync.tar.gz`, see syn7 below); stage final
+  after it is back.**
+  - What: `GAConfig.plan_discount` = rho in (0, 1]; a round plans with gamma * rho per epoch (every evaluator,
+    seed and descent proposal sees it via a temporary env config swap in `GAPlannerAgent._optimize`, restored on
+    exit like the search TAP gap); realized costs keep the true gamma. `plan_discount_scope='reopt'` (default):
+    re-opt rounds only, so the arm shares the syn3 GA t=0 snapshot (the knob leaves the snapshot fingerprint).
+    Metric `ga_plan_discount`; `ga_best_fitness` of an affected round is the rho-discounted planned cost.
+  - Why: the OLFC's open-loop tail prices the far future as if the plan were never revised (hedging bias);
+    rho is a cost function approximation of the OLFC objective (Powell 2019), tuned by simulating the OLFC.
+  - Carrier CD1 (Robbert). Stage tune: rho in {1.0, 0.99, 0.98, 0.96, 0.93, 0.90} x 10 bcn20 instances, 8
+    episodes of eval seed 1042 (60 runs, `hpc/registries/syn6_tune.json`). Stage final: per instance the rho with
+    the lowest mean realized tuning cost (`configs/syn6_rho_choice.json`) as CDT1 on the 16 eval-seed-42 episodes,
+    paired with syn3 CD1: `python configs/gen_synthesis_batch6.py --stage final` once results/syn6_tune/ is back.
+  - Dispatch (needs results/syn3_init/*.pkl on Snellius): `sbatch --time=63:00:00 --job-name=rl_syn6_tune
+    --array=0-59 hpc/submit_array.sh hpc/registries/syn6_tune.json`. Not smoked on bcn20 (no local snapshot
+    pickles); tests `tests/test_ga.py -k plan_discount` (4).
+- [ ] **syn7 + syn6 tune + syn5 resume + IR re-runs — Gamma only (D32), DISPATCHED 2026-11-03
+  (`syn7+syn6_sync.tar.gz`, DELTA bundle; replaces the earlier `syn7_sync.tar.gz`, which was not dispatched).
+  Jobs: syn7_init (id in $INIT), syn7_dep 28860319, syn7 28860323, syn7_ir 28860326, syn7_tl 28860356,
+  syn6_tune 28860391, syn5_resume 28860395.**
+  - **Multi-start IR inner solve (shared `agents/clairvoyant.py`, approved by Robbert 2026-11-03).** In the
+    penalised branch of `solve_clairvoyant` only: after the old single BCD run (its value logged as
+    `ir_inner_single`), the plain PI plan (unpenalised BCD from the best unpenalised start = what PI-DP returns)
+    and every other start (do-nothing, DP, penalised DP, warm) get their own penalised BCD; the minimum is
+    `ir_inner`. Also logged: `ir_best_start`, `ir_start_objs` ("name:value;..."). Why: on markov cv05 known
+    plans beat the single-start inner value on 14/16 episodes (LB_IR above MA1); for Gamma the known-plan check
+    had no power on cv50. penalties=None is bit-identical (checked against the shipped 10-27 module, 6
+    episodes); the single-start value equals the old ir_inner. ~4-5 BCD runs per episode instead of 1:
+    `time_budget_s` 100 h, walltime 120 h. Test `test_multistart_inner_never_worse_than_single_start_or_pi_plan`.
+  - **IR re-runs:** dur0 (syn4ir_final) and dur40 (syn5) Gamma IR cells re-run with the new solver as
+    `syn7/<inst>[_dur40]_IR-travel-l100`, next to the new dur80/dur160 IR cells (syn7.json ids 10-29).
+  - **syn6 tune (folded in):** `gen_synthesis_batch6.py --stage tune` now Gamma only (`--families`), 30 runs
+    (5 instances x 6 rho, eval seed 1042, 8 episodes), from the syn3 GA t=0 snapshots on Snellius.
+  - Robbert 2026-11-02: Markov out of the picture (may come back); more extreme duration noise; a trafficless
+    bound per instance; GA stall = "over an hour AND >= 2 generations"; finish the incomplete syn5 runs.
+  - **Delta bundle** (`hpc/make_sync.py syn7+syn6 --only --extra ...`, new opt-in flag): 193 files, synthesis only
+    (agents/clairvoyant.py, agents/ga/{agent,config,info_relax,init_snapshot}.py, the syn7 (102) / syn6_tune (30)
+    / syn5-MA1 (30) configs, 10 instances, registries, generators, resume driver, tests; 196 tests pass). The RL session's uncommitted edits in this checkout (env/mdp.py, agents/ppo.py,
+    training/ppo_trainer.py, experiments/configs.py) are NOT shipped. Shipped GA files import nothing new.
+  - **Stall rule:** `GAConfig.stall_min_generations` (default 0 = time alone, bit-identical; old snapshots load):
+    the time stall fires only once that many consecutive generations also failed to improve. syn7 sets 2.
+  - **dur80 / dur160** (duration CV 0.80 / 1.60): `gen_synthesis_duration_ladder.py --levels 80 160`. The
+    calibration pmf horizon is now max(60, 12 D, 60 D cv^2): at CV 1.6 the old horizon truncated the tail
+    (fit landed on mean 6.0 / CV 2.2 for D = 5). dur10-dur40 regenerate bit-identically (checked). Fit errors
+    ~1e-14; MC mean within 0.9 %. Durations at CV 1.6 (D = 10): median 5, p90 24, p99 80 epochs, P(1 epoch)
+    0.13; no project stream of eval seed 42 (16 eps x 20 assets x 200 projects) exceeds the 512-step bank.
+  - **Trafficless arm CD1-TL**: syn3 CD1 with `tap_backend='null'`, CD t=0 in-episode (`init_method='cd'`,
+    exact lookups). Travel 0 in planner and realized cost; assets decouple, so CD1-TL is the OLFC of the
+    separable problem (>= its optimum). The lower side, sum_i V_i^TL(s0) from the per-asset closed-loop DP
+    (`info_relax.expected_perasset_dp`, new `rep='left'` = lower bound), is computed locally
+    (paper repo `analysis/scripts/trafficless_bound.py`): gamma cv50 0.570 B (mid) / 0.565 (left, 512 cells),
+    flat across duration CV.
+  - **syn5 resume:** `Trainer.evaluate(resume=True)` reruns ids c..n-1 after c completed episodes; the
+    incomplete syn5 MA1 runs have holes (e.g. cv10 dur40 has 9 of {1..15}), so the normal resume would duplicate
+    and skip. `hpc/resume_missing_eval.py` + `hpc/submit_resume.sh` run exactly the missing ids and append
+    (metrics written under the existing header). `tests/test_resume_missing_eval.py` (serial + 3 workers):
+    holes refilled bit-identically, no duplicates, idempotent. Registries `syn5_resume.json` (8 Gamma runs,
+    35 episodes) and `syn5_resume_markov.json` (9 runs, 40 episodes; not dispatched, D32).
+  - Batch (`configs/gen_synthesis_batch7.py`): syn7_init 14 GA t=0 solves in one task (dur80 + dur160 x 5,
+    + re-solves of the 4 syn5 Gamma cells that stalled at the seeds: cv50 dur10/20/40, cv30 dur20);
+    syn7_dep 28 (S + MA1); syn7 30 (PI-DP on dur80/dur160, IR on dur0/40/80/160); syn7_tl 30 (CD1-TL on
+    dur0 ... dur160); syn6_tune 30.
+  - Dispatch (from ~/Code_v2 after `tar -xzf syn7+syn6_sync.tar.gz -C ~/Code_v2/`):
+    `INIT=$(sbatch --parsable --time=63:00:00 --job-name=rl_syn7_init --array=0 hpc/submit_ga_init.sh hpc/registries/syn7_init.json)`;
+    `sbatch --dependency=afterok:${INIT} --time=110:00:00 --job-name=rl_syn7_dep --array=0-27 hpc/submit_array.sh hpc/registries/syn7_dep.json`;
+    `sbatch --time=120:00:00 --job-name=rl_syn7 --array=0-9 hpc/submit_array.sh hpc/registries/syn7.json` (PI-DP);
+    `sbatch --time=120:00:00 --job-name=rl_syn7_ir --array=10-29 hpc/submit_array.sh hpc/registries/syn7.json` (IR);
+    `sbatch --time=63:00:00 --job-name=rl_syn6_tune --array=0-29 hpc/submit_array.sh hpc/registries/syn6_tune.json`;
+    `sbatch --time=24:00:00 --job-name=rl_syn7_tl --array=0-29 hpc/submit_array.sh hpc/registries/syn7_tl.json`;
+    `sbatch --time=90:00:00 --job-name=rl_syn5_resume --array=0-7 hpc/submit_resume.sh hpc/registries/syn5_resume.json`.
+- [ ] **syn4ir — information-relaxation bound (2026-10-25), DISPATCHED 2026-10-27 (job 28620553, in the
+  combined `syn4ir+syn5+exp5-bcn80diag` bundle; see syn5 above).**
+  - What it is: the penalised perfect-information problem (Brown, Smith & Sun 2010). PI-DP is given the
+    separable value-function penalty from `agents/ga/info_relax.py`.
+  - Shared code (approved by Robbert, bit-identical default): `penalty=` in `perasset_dp`,
+    `asset_plan_cost`, `_bcd` and `solve_clairvoyant`. `ClairvoyantAgent` gets `ir_penalty`/`ir_lambda`,
+    registered in `_CLAIRVOYANT_EXTRA_KEYS`.
+  - Tests: `tests/test_info_relax.py` (11). Zero-mean penalty against `gamma_step`/`markov_degrade_step`;
+    with an exact V̂ the penalised value equals V* on every path; λ = 0 is bit-identical.
+  - Laptop pilot (episode 16, BCD converged): gamma cv50 PI 1.024 → travel λ 1 1.224 B; markov cv30
+    1.159 → 1.203 B.
+  - Generator `configs/gen_synthesis_batch4.py`; final run = travel, λ 1, 10 runs × 16 episodes, eval seed 42.
+    Metric `ir_inner` per episode.
+  - Dispatch: `sbatch --time=30:00:00 --job-name=rl_syn4ir_final --array=0-9 hpc/submit_array.sh
+    hpc/registries/syn4ir_final.json`.
+  - Side note (not changed): `_lower_bounds` passes `np.outer(tau, gpow)` (already discounted) as
+    `travel_penalty`, which `perasset_dp` discounts again. LB-cache is therefore double-discounted: still
+    a valid but looser bound.
 - [ ] **syn3 on BARCELONA (2026-10-20, D27 + amendment) — PACKED `syn3_sync.tar.gz`, supersedes the Anaheim build below.**
   bcn20 ladder `instances/synthesis/instance_syn_bcn20_*` (`gen_synthesis_instances.py --base-pattern 'instance_bcn{n}.json'
   --prefix bcn`; degradation identical to ana20; audit `results/_instance_audit_syn_bcn/`: no FAIL, C3 hub WARN 5.78).
@@ -1511,6 +1645,44 @@ episode, ~20 s per strict evaluation episode. Dispatch (DELTA bundle `exp5-heuri
 `hpc/registries/exp5_pt_rerun.json` = exp5_ladder indices 1, 2, 7, 8, 13, 14, 19, 20, 25, 26, 31, 32; move the
 old run dirs to `results/exp5_pt1h/` first) plus any seed-44-46 PT-arm task that started before the bundle was
 extracted.
+
+**exp5-bcn80diag (RL Paper decision #26), landed 2026-11-02** (`results/rl_exp5bcn80diag.tar.gz` ->
+`results/exp5_bcn80diag/`, `process_results.py --namespace exp5_bcn80diag --baseline T --baseline-from exp5
+--policy selected`; RL Paper note `notes/exp5-bcn80diag-results-2026-11-02.md`). 7/10 complete. Selected test means
+vs pilot T 42.7 B: DECOMP_T 4.77 B, PERASSET_T 2.57 B (risk 6-9 %); RAW_T 51.0, SYMN_T 19.0, RISKX_T 36.3 B (one seed
+final-agent fallback). Per-asset structure fixes bcn80, reward-scale changes do not. Open on Snellius:
+RAW_T/SYMN_T s43 still running (dispatched later), and each run dir holds two interleaved snapshot series (two
+writers): dedupe before the post-hoc pass. RISKX_T s43 needs an eval-only selection pass (stopped at 49/54).
+
+**exp5-perasset (RL Paper decision #27, 2026-11-03, READY, not dispatched).** `configs/gen_exp5_perasset.py` -> 16
+configs (`hpc/registries/exp5_perasset.json`, namespace exp5_perasset): PADC_T (per_asset actor + critic_mode
+'asset', linear reward), PERASSET_T, DECOMP_T x bcn20/40/80_mk x seeds 42-43, minus DECOMP_T at bcn80 (in
+exp5_bcn80diag). New trainer keys `snapshot_dense_interval_seconds` / `snapshot_dense_until_seconds`
+(`training/ppo_trainer.snapshot_interval`, default off): here 30 min until 12 h, then 3 h (~56 snapshots, the
+post-hoc pass fits the 10 h reserve as before). Tests `tests/test_exp5_perasset.py` (6); smoke on real bcn20_mk
+with post-hoc selection OK. DELTA bundle `exp5-perasset_sync.tar.gz` (21 files; ppo_trainer.py / configs.py
+checked identical to the 2026-10-27 full-tree bundle before the change). Dispatch:
+`WALLTIME=120:00:00 bash hpc/submit.sh hpc/registries/exp5_perasset.json 0-15` (~31k SBU). Process:
+`python experiments/process_results.py --namespace exp5_perasset --baseline T --baseline-from exp5 --policy selected`.
+
+**exp5-perasset block 2 (RL Paper decision #28, 2026-11-03, READY, not dispatched).** Appended to
+`hpc/registries/exp5_perasset.json` as indices 16-32 (block 1 = 0-15 unchanged): PADC_OH_T (per-asset actor
+identity = one-hot index, `agent.extra.actor_asset_id='onehot'`), PADC_SE_T (`'static'`: c_ren, length, 1/mu_h,
+risk rate, single-closure travel cost (`EnvConfig.single_closure_cost`, from the instance risk_rule) + learned
+8-dim embedding), PADC_CO_T (`actor_arch='per_asset_coord'`: proposal + keep/defer gate per capacity-reducing
+proposal; stored action = code a0 + 4*keep, env runs `agent.executed_action(code)`; asset critic only),
+PADC_TS_T (exp5 TS_T base + PADC) x bcn40/80_mk x seeds 42-43, plus RISKX10_T (bcn80_mk s42,
+`training.risk_shaping_scale=10`). Tests `tests/test_exp5_perasset2.py` (12). Floors landed the same day:
+`results/exp5_clairvoyant/summary.csv` (DP/BCD 1.244 / 1.422 / 1.740 B discounted; the floors'
+eval_episodes.csv is undiscounted). Dispatch: `... exp5_perasset.json 16-32` (~33k SBU) after extracting the
+rebuilt `exp5-perasset_sync.tar.gz` (42 files; replaces the 00:35 build, blocks 1+2). 104 PPO regression tests
+pass; 10-min smokes of PADC_TS/CO/SE on real bcn20_mk run end to end.
+
+**exp5-perasset block 3 (RL Paper decision #29, 2026-11-03, READY).** Indices 33-40 of
+`hpc/registries/exp5_perasset.json`: PERASSET_RAW_T (per-asset actor, joint critic, linear reward: isolates the
+critic in PADC_T vs PERASSET_RAW_T) and T_WIDE (flat actor 256x256, `agent.extra.actor_hidden_dims`, critic
+64x64: capacity control) x bcn40/80_mk x seeds 42-43, 8 runs, ~15k SBU. Bundle `exp5-perasset+controls_sync.tar.gz`
+(50 files = blocks 1-3, supersedes the `exp5-perasset_sync.tar.gz` builds). Dispatch: `... exp5_perasset.json 33-40`.
 
 **exp6 (planned, RL Paper decision #25).** If exp5 shows a winning arm, exp6 reruns it with stochastic renovation
 durations (exp5 has sigma_h = 0 in every bcn instance, i.e. deterministic durations). Form open: Wiener drift +

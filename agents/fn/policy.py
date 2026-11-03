@@ -93,7 +93,16 @@ class PerAssetPolicyNetwork:
     learned on one asset transfers to all), and the global state enters only
     through the pooled context features — an inductive bias, not full joint
     observability.
+
+    Asset identity (`asset_id`, 2026-11-03): 'index' (default) = the scalar i/N
+    in the 9 features, as before; 'onehot' appends a one-hot of i (one-hot into
+    the first layer = a free per-asset bias of the first hidden layer); 'static'
+    appends the asset's static features `asset_static` (N, K) and a learned
+    8-dim embedding of i (the DECOMP critic's identity encoding). The 'index'
+    path keeps its nn.Sequential `_model` (old checkpoints load unchanged).
     """
+
+    EMB_DIM = 8
 
     def __init__(
         self,
@@ -102,10 +111,16 @@ class PerAssetPolicyNetwork:
         n_actions: int = 4,
         hidden_dims: list[int] | None = None,
         lr: float = 1e-3,
+        asset_id: str = 'index',
+        asset_static: 'np.ndarray | None' = None,
     ):
         import torch
         import torch.nn as nn
 
+        if asset_id not in ('index', 'onehot', 'static'):
+            raise ValueError(f"asset_id must be 'index', 'onehot' or 'static', got {asset_id!r}")
+        if asset_id == 'static' and asset_static is None:
+            raise ValueError("asset_id='static' needs asset_static (N, K)")
         if hidden_dims is None:
             hidden_dims = [256, 256]
         self.input_dim = input_dim
@@ -113,27 +128,187 @@ class PerAssetPolicyNetwork:
         self.n_actions = n_actions
         self.hidden_dims = hidden_dims
         self.lr = lr
+        self.asset_id = asset_id
         # (5N + 1) input ⇒ trailing normalized-t column; 5N ⇒ stationary.
         self.finite_horizon = input_dim == 5 * n_assets + 1
 
+        self._static = None
+        n_extra = 0
+        if asset_id == 'onehot':
+            n_extra = n_assets
+        elif asset_id == 'static':
+            self._static = torch.as_tensor(np.asarray(asset_static), dtype=torch.float32)
+            if self._static.shape[0] != n_assets:
+                raise ValueError(f"asset_static must have {n_assets} rows, got {tuple(self._static.shape)}")
+            n_extra = self._static.shape[1] + self.EMB_DIM
+        self.obs_dim = 9 + n_extra                 # per-asset observation size
+
         layers = []
-        in_dim = 9                                 # per-asset observation size
+        in_dim = self.obs_dim
         for h in hidden_dims:
             layers += [nn.Linear(in_dim, h), nn.ReLU()]
             in_dim = h
         layers.append(nn.Linear(in_dim, n_actions))
-        self._model = nn.Sequential(*layers).float()
+        mlp = nn.Sequential(*layers).float()
+        if asset_id == 'static':
+            self._model = nn.ModuleDict({'mlp': mlp,
+                                         'emb': nn.Embedding(n_assets, self.EMB_DIM)}).float()
+            self._mlp = self._model['mlp']
+        else:
+            self._model = mlp
+            self._mlp = mlp
         self._optimizer = torch.optim.Adam(self._model.parameters(), lr=lr)
 
         # Static per-asset index feature (normalized), shaped for broadcast.
         self._idx = torch.arange(n_assets, dtype=torch.float32).unsqueeze(0) / n_assets
 
+    def obs(self, x: 'torch.Tensor') -> 'torch.Tensor':
+        """(B, 5N[+1]) flat state → (B, N, obs_dim) per-asset observations."""
+        import torch
+        B, N = x.shape[0], self.n_assets
+        feats = _per_asset_feats(x, N, self.finite_horizon, self._idx)   # (B, N, 9)
+        if self.asset_id == 'onehot':
+            eye = torch.eye(N, dtype=feats.dtype).unsqueeze(0).expand(B, N, N)
+            feats = torch.cat([feats, eye], dim=-1)
+        elif self.asset_id == 'static':
+            static = self._static.unsqueeze(0).expand(B, N, -1)
+            emb = self._model['emb'].weight.unsqueeze(0).expand(B, N, -1)
+            feats = torch.cat([feats, static, emb], dim=-1)
+        return feats
+
     def forward(self, x: 'torch.Tensor') -> 'torch.Tensor':
         """x: (batch, 5N[+1]) flat state features → (batch, N, 4) logits."""
         B = x.shape[0]
         N = self.n_assets
-        feats = _per_asset_feats(x, N, self.finite_horizon, self._idx)   # (B, N, 9)
-        return self._model(feats.reshape(B * N, 9)).view(B, N, self.n_actions)
+        feats = self.obs(x)
+        return self._mlp(feats.reshape(B * N, self.obs_dim)).view(B, N, self.n_actions)
+
+
+class PerAssetCoordPolicyNetwork:
+    """Per-asset actor with an explicit coordination step (PADC_CO arm, 2026-11-03).
+
+    Stage 1 (proposal): the shared per-asset actor (PerAssetPolicyNetwork,
+    'index' identity, as PADC) draws a proposal a0_i in {none, repair,
+    renovate, restrict} per asset.
+    Stage 2 (coordination): for every asset whose proposal reduces capacity
+    (renovate or restrict) and for which 'none' is feasible, a second shared
+    MLP decides keep / defer. Defer executes 'none' this epoch. The gate of
+    asset i sees its 9 per-asset features, the one-hot of a0_i, its
+    single-closure travel cost (normalized; zeros if the instance lacks it),
+    a learned 8-dim embedding e_i, and the sums of the embeddings of the OTHER
+    assets that are closed this epoch (ongoing renovations + proposed
+    renovations) and of the other proposed restrictions, plus the two counts
+    / N. Through e_i and the embedding sums the gate can learn pairwise
+    conflicts ("do not close i while j is closed"), which the factorised
+    proposal cannot represent.
+
+    The stored action is the code a0 + 4 * keep (keep = 1 for an asset without
+    a gate), so the PPO update can re-score both stages teacher-forced on the
+    stored proposals; `executed(code)` gives the action the env runs. The
+    per-asset log-probability is log pi1(a0_i) + gated_i * log pi2(keep_i).
+    The keep logit starts at +KEEP_BIAS (p_keep ~ 0.9), so the untrained gate
+    lets most proposals through.
+    """
+
+    EMB_DIM = 8
+    KEEP_BIAS = 2.2
+    RENOVATE, RESTRICT = 2, 3
+
+    def __init__(self, input_dim: int, n_assets: int, n_actions: int = 4,
+                 hidden_dims: list[int] | None = None, lr: float = 1e-3,
+                 closure_cost: 'np.ndarray | None' = None):
+        import torch
+        import torch.nn as nn
+        if n_actions != 4:
+            raise ValueError("the coordination actor assumes the 4-action set")
+        if hidden_dims is None:
+            hidden_dims = [256, 256]
+        self.input_dim = input_dim
+        self.n_assets = n_assets
+        self.n_actions = n_actions
+        self.hidden_dims = hidden_dims
+        self.lr = lr
+        self.finite_horizon = input_dim == 5 * n_assets + 1
+        self.proposer = PerAssetPolicyNetwork(input_dim, n_assets, n_actions, hidden_dims, lr)
+        cc = (np.zeros(n_assets) if closure_cost is None
+              else np.asarray(closure_cost, dtype=np.float64))
+        cc = cc / cc.mean() if cc.mean() > 0 else cc
+        self._closure = torch.as_tensor(cc, dtype=torch.float32)          # (N,)
+        self.gate_dim = 9 + n_actions + 1 + 3 * self.EMB_DIM + 2
+        layers, in_dim = [], self.gate_dim
+        for h in hidden_dims:
+            layers += [nn.Linear(in_dim, h), nn.ReLU()]
+            in_dim = h
+        layers.append(nn.Linear(in_dim, 2))                               # (defer, keep)
+        coord = nn.Sequential(*layers)
+        with torch.no_grad():
+            coord[-1].bias.copy_(torch.tensor([0.0, self.KEEP_BIAS]))
+        self._model = nn.ModuleDict({'prop': self.proposer._model, 'coord': coord,
+                                     'emb': nn.Embedding(n_assets, self.EMB_DIM)}).float()
+        self._optimizer = torch.optim.Adam(self._model.parameters(), lr=lr)
+
+    def forward(self, x: 'torch.Tensor') -> 'torch.Tensor':
+        """(B, N, 4) PROPOSAL logits (what probes and diagnostics read)."""
+        return self.proposer.forward(x)
+
+    def gated(self, a0: 'torch.Tensor', mask: 'torch.Tensor') -> 'torch.Tensor':
+        """(B, N) bool: the proposal reduces capacity and 'none' is feasible."""
+        return ((a0 == self.RENOVATE) | (a0 == self.RESTRICT)) & mask[..., 0]
+
+    def gate_logits(self, x: 'torch.Tensor', a0: 'torch.Tensor') -> 'torch.Tensor':
+        """(B, N, 2) defer/keep logits given the proposals a0 (B, N)."""
+        import torch
+        import torch.nn.functional as F
+        B, N = x.shape[0], self.n_assets
+        feats = _per_asset_feats(x, N, self.finite_horizon, self.proposer._idx)  # (B, N, 9)
+        h = x[:, N:2 * N]
+        closed = ((h > 0) | (a0 == self.RENOVATE)).float()                # (B, N)
+        restr = (a0 == self.RESTRICT).float()
+        E = self._model['emb'].weight                                     # (N, k)
+        m_closed = closed @ E                                             # (B, k)
+        m_restr = restr @ E
+        e = E.unsqueeze(0).expand(B, N, -1)
+        m_c = m_closed.unsqueeze(1) - closed.unsqueeze(-1) * e            # others only
+        m_r = m_restr.unsqueeze(1) - restr.unsqueeze(-1) * e
+        counts = torch.stack([closed.sum(1), restr.sum(1)], dim=-1) / N   # (B, 2)
+        inp = torch.cat([feats, F.one_hot(a0, self.n_actions).float(),
+                         self._closure.view(1, N, 1).expand(B, N, 1), e, m_c, m_r,
+                         counts.unsqueeze(1).expand(B, N, 2)], dim=-1)
+        return self._model['coord'](inp.reshape(B * N, self.gate_dim)).view(B, N, 2)
+
+    @staticmethod
+    def executed(code: np.ndarray) -> np.ndarray:
+        """Stored code a0 + 4 * keep -> the action the env runs."""
+        code = np.asarray(code)
+        return np.where(code >= 4, code - 4, 0)
+
+    def act(self, x: 'torch.Tensor', mask: np.ndarray, greedy: bool) -> tuple:
+        """One state (x: (1, input_dim)). Returns (code (N,), executed (N,),
+        summed log-prob) — argmax at both stages when greedy."""
+        import torch
+        from torch.distributions import Categorical
+        m = torch.as_tensor(mask).unsqueeze(0)
+        d1 = Categorical(logits=self.proposer.forward(x).masked_fill(~m, -1e9))
+        a0 = d1.probs.argmax(dim=-1) if greedy else d1.sample()           # (1, N)
+        d2 = Categorical(logits=self.gate_logits(x, a0))
+        g = self.gated(a0, m)
+        keep = d2.probs.argmax(dim=-1) if greedy else d2.sample()
+        keep = torch.where(g, keep, torch.ones_like(keep))
+        lp = d1.log_prob(a0) + g.float() * d2.log_prob(keep)
+        code = (a0 + 4 * keep)[0].numpy()
+        return code, self.executed(code), float(lp.sum())
+
+    def asset_log_probs(self, x: 'torch.Tensor', code: 'torch.Tensor',
+                        mask: 'torch.Tensor') -> tuple:
+        """Teacher-forced per-asset (log-prob, entropy), both (B, N), of the
+        stored codes: stage 1 + (gated assets) stage 2."""
+        from torch.distributions import Categorical
+        a0, keep = code % 4, code // 4
+        d1 = Categorical(logits=self.proposer.forward(x).masked_fill(~mask, -1e9))
+        d2 = Categorical(logits=self.gate_logits(x, a0))
+        g = self.gated(a0, mask).float()
+        return (d1.log_prob(a0) + g * d2.log_prob(keep),
+                d1.entropy() + g * d2.entropy())
 
 
 def _per_asset_feats(x: 'torch.Tensor', n_assets: int, finite_horizon: bool,

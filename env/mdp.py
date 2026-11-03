@@ -98,6 +98,11 @@ class EnvConfig:
     d_init: Optional[np.ndarray] = None
     allow_repair:   bool = True   # if False, repair action is always infeasible
     allow_restrict: bool = True   # if False, load-restriction action is always infeasible
+    # Agent-side information only (never read by the dynamics or the costs): the
+    # exact travel cost per epoch when asset i alone is closed, from the instance's
+    # risk_rule.single_closure_cost_per_epoch (#15). The per-asset PPO actor's
+    # 'static' identity encoding reads it (2026-11-03); None on older instances.
+    single_closure_cost: Optional[np.ndarray] = None
 
     class Config:
         # Allow numpy arrays in frozen dataclass
