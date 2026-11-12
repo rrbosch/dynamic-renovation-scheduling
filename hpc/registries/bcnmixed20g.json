@@ -1,0 +1,110 @@
+[
+ {
+  "config": "configs/bcnmg_bcnmixed20g_clairvoyant.json",
+  "run_name": null,
+  "seed": null,
+  "block": "floor"
+ },
+ {
+  "config": "configs/bcnmg_bcnmixed20g_safereactive.json",
+  "run_name": null,
+  "seed": null,
+  "block": "safe_reactive"
+ },
+ {
+  "config": "configs/bcnmg_bcnmixed20g_reactive.json",
+  "run_name": null,
+  "seed": null,
+  "block": "heuristic"
+ },
+ {
+  "config": "configs/bcnmg_bcnmixed20g_paced.json",
+  "run_name": null,
+  "seed": null,
+  "block": "heuristic"
+ },
+ {
+  "config": "configs/bcnmg_bcnmixed20g_reactiveperasset.json",
+  "run_name": null,
+  "seed": null,
+  "block": "heuristic"
+ },
+ {
+  "config": "configs/bcnmg_bcnmixed20g_leadtime.json",
+  "run_name": null,
+  "seed": null,
+  "block": "heuristic"
+ },
+ {
+  "config": "configs/bcnmg_bcnmixed20g_netconcurrency.json",
+  "run_name": null,
+  "seed": null,
+  "block": "heuristic"
+ },
+ {
+  "config": "configs/bcnmg_bcnmixed20g_holding.json",
+  "run_name": null,
+  "seed": null,
+  "block": "heuristic"
+ },
+ {
+  "config": "configs/bcnmg_bcnmixed20g_valuedensity.json",
+  "run_name": null,
+  "seed": null,
+  "block": "heuristic"
+ },
+ {
+  "config": "configs/bcnmg_bcnmixed20g_worstfirst.json",
+  "run_name": null,
+  "seed": null,
+  "block": "heuristic"
+ },
+ {
+  "config": "configs/bcnmg_bcnmixed20g_T_s42.json",
+  "run_name": null,
+  "seed": null,
+  "block": "T"
+ },
+ {
+  "config": "configs/bcnmg_bcnmixed20g_PADC_T_s42.json",
+  "run_name": null,
+  "seed": null,
+  "block": "PADC_T"
+ },
+ {
+  "config": "configs/bcnmg_bcnmixed20g_PADC_CO_T_s42.json",
+  "run_name": null,
+  "seed": null,
+  "block": "PADC_CO_T"
+ },
+ {
+  "config": "configs/bcnmg_bcnmixed20g_PADC_TS_T_s42.json",
+  "run_name": null,
+  "seed": null,
+  "block": "PADC_TS_T"
+ },
+ {
+  "config": "configs/bcnmg_bcnmixed20g_T_s43.json",
+  "run_name": null,
+  "seed": null,
+  "block": "T"
+ },
+ {
+  "config": "configs/bcnmg_bcnmixed20g_PADC_T_s43.json",
+  "run_name": null,
+  "seed": null,
+  "block": "PADC_T"
+ },
+ {
+  "config": "configs/bcnmg_bcnmixed20g_PADC_CO_T_s43.json",
+  "run_name": null,
+  "seed": null,
+  "block": "PADC_CO_T"
+ },
+ {
+  "config": "configs/bcnmg_bcnmixed20g_PADC_TS_T_s43.json",
+  "run_name": null,
+  "seed": null,
+  "block": "PADC_TS_T"
+ }
+]

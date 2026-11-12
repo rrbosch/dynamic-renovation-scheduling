@@ -1684,6 +1684,37 @@ critic in PADC_T vs PERASSET_RAW_T) and T_WIDE (flat actor 256x256, `agent.extra
 64x64: capacity control) x bcn40/80_mk x seeds 42-43, 8 runs, ~15k SBU. Bundle `exp5-perasset+controls_sync.tar.gz`
 (50 files = blocks 1-3, supersedes the `exp5-perasset_sync.tar.gz` builds). Dispatch: `... exp5_perasset.json 33-40`.
 
+**Sioux Falls TNTP + Barcelona Gamma batches (RL Paper #30-#33, 2026-11-11/12; `sfg` and `bcnmixed20g` DISPATCHED
+2026-11-12 by Robbert).** Notes: `RL Paper/notes/sf-tntp-instances-2026-11-11.md` (§8 = safeguard + `sfg`) and
+`RL Paper/notes/bcn-gamma-safereactive-2026-11-12.md` (§2 floors, §3 `bcnmixed20g`). Code, all UNCOMMITTED on
+`exp0-sf20-infra` at cf0b486 (the shared `experiments/configs.py` also carries the synthesis session's hunks):
+- `env/network.py`: real TNTP Sioux Falls loader, key `sioux_falls_tntp`, with `env/data/SiouxFalls_{net,trips,node}.tntp`
+  (the old `sioux_falls` loader is synthetic data).
+- `agents/heuristics.py`: `ZoneCutGuard` drops a renovation start whose closure together with the closed set (h > 0)
+  splits the zone set; one epoch's starts are admitted most-degraded first; repairs and restrictions pass. Every
+  `HeuristicAgent` subclass's `act` is wrapped via `__init_subclass__`; switched on by instance key
+  `heuristic_safeguard: "zone_cut"` (copied onto the network). `experiments/configs.py`: `_build_agent` wraps
+  `_build_agent_unguarded`, so tuning, validation/test, the PPO imitation teacher, HT factories and floor warm starts
+  all carry the guard; PPO and the DP floor are not guarded.
+- `agents/ppo.py` + `training/ppo_trainer.py`: every PPO run ends with `<run>/resume/{agent/ (incl. ppo_optim.pt),
+  resume_state.json}`. The continuation switch that loads it is NOT built: build and test it before extending any
+  44 h run.
+- Tests: `tests/test_zone_guard.py` (8), `tests/test_ppo_resume_point.py` (3). Ran 2026-11-12 11:13-15:39 (after the
+  last code edit, 11:12): `PYTHONPATH=. python -P -m pytest -q tests/test_exp5_perasset.py tests/test_exp5_perasset2.py
+  tests/test_exp5_bcn80diag.py tests/test_anchor.py tests/test_exp3b_fixes.py tests/test_goexplore.py
+  tests/test_split_snapshot_series.py tests/test_zone_guard.py tests/test_ppo_resume_point.py` -> 74 passed. The full
+  suite was not run.
+
+Run log (seeds 42-43 = classification, not ranking; "laptop" = Windows, `C:\Program Files\Python313\python.exe -P`):
+
+| date | id | type | code version | command / config | inputs | seed(s) | environment | outputs | status | verified | note |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| 11-12 | `sfg` | experiment | cf0b486-dirty, `sfg_sync.tar.gz` | `configs/gen_sfg.py` -> `hpc/registries/sfg.json` (72: 0-1 floors, 2-3 SafeReactive, 4-19 heuristics, 20-35 core PPO, 36-71 rest) | `instances/instance_sf20g.json` (c354), `instance_sf38g.json` (c36) | 42, 43 | Snellius, `hpc/submit.sh`, 48 h (36 h heuristics) | `results/sfg/`, `results/sfg_untuned/` | running (job ids: `squeue -u $USER`) | smoke: every config builds guarded, 90 s train per PPO arm | PPO 44 h budget, not exp5's 110 h |
+| 11-12 | `bcnmixed20g` | experiment | cf0b486-dirty, `bcnmixed20g_sync.tar.gz` (17:32) | `configs/gen_bcnmixed20g.py --cand 49 --screen <screen_bgm20.json.gz>` -> `hpc/registries/bcnmixed20g.json` (18: 0 floor, 1 SafeReactive, 2-9 heuristics, 10-17 T / PADC_T / PADC_CO_T / PADC_TS_T) | `instances/instance_bcnmixed20g.json` (`...-bcnmixed20g-c49`) | 42, 43 | Snellius, 48 h (36 h heuristics) | `results/bcnmixed20g/`, `results/bcnmixed20g_untuned/` | running | smoke: 17 non-floor configs build guarded | floor: 50 DP episodes in 48 h untested |
+| 11-11/12 | `bgm20` screen | simulation | cf0b486-dirty | scratch `bg_screen.py` (archived `RL Paper/notes/bcn_gamma_2026-11-12/scripts/`) | BcnMixed20 Gamma, d_init iid U[0, 1), 500 candidates x 10 `bg_screen` episodes | d_init rng 0 | laptop | `.../bcn_gamma_2026-11-12/data/screen_bgm20.json.gz` | finished | yes (max exact/additive 1.40, candidate 434) | SafeReactive only |
+| 11-12 | `bgm20` floors | analysis | cf0b486-dirty | scratch `bg_eval.py`: ClairvoyantAgent(use_dp=True) vs SafeReactive | candidates 1, 434, 49, 86 | phase `evaluation`, seed 42, test episodes 0-2 | laptop, 9 floors in parallel, 6.7-6.9 h per episode | `.../bcn_gamma_2026-11-12/champions/` | finished | yes | 1.35 / 1.75 / 1.94 / 1.95x; 3 episodes each |
+| 11-11 | `bcnmixed` | experiment | cf0b486-dirty, `bcnmixed_sync.tar.gz` | `configs/gen_bcnmixed.py` -> `hpc/registries/bcnmixed.json` (51) | `instances/instance_bcnmixed{20,40,80}_mk.json` | 42, 43 | Snellius | `results/bcnmixed/` | built; dispatch not confirmed | smoke | Markov twins |
+
 **exp6 (planned, RL Paper decision #25).** If exp5 shows a winning arm, exp6 reruns it with stochastic renovation
 durations (exp5 has sigma_h = 0 in every bcn instance, i.e. deterministic durations). Form open: Wiener drift +
 volatility (`mdp.py` drift branch with sigma_h > 0) or the markov twin's geometric `markov_renovation_step`.

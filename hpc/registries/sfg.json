@@ -1,0 +1,434 @@
+[
+ {
+  "config": "configs/sfg_sf20g_clairvoyant.json",
+  "run_name": null,
+  "seed": null,
+  "block": "floor"
+ },
+ {
+  "config": "configs/sfg_sf38g_clairvoyant.json",
+  "run_name": null,
+  "seed": null,
+  "block": "floor"
+ },
+ {
+  "config": "configs/sfg_sf20g_safereactive.json",
+  "run_name": null,
+  "seed": null,
+  "block": "safe_reactive"
+ },
+ {
+  "config": "configs/sfg_sf38g_safereactive.json",
+  "run_name": null,
+  "seed": null,
+  "block": "safe_reactive"
+ },
+ {
+  "config": "configs/sfg_sf20g_reactive.json",
+  "run_name": null,
+  "seed": null,
+  "block": "heuristic"
+ },
+ {
+  "config": "configs/sfg_sf20g_paced.json",
+  "run_name": null,
+  "seed": null,
+  "block": "heuristic"
+ },
+ {
+  "config": "configs/sfg_sf20g_reactiveperasset.json",
+  "run_name": null,
+  "seed": null,
+  "block": "heuristic"
+ },
+ {
+  "config": "configs/sfg_sf20g_leadtime.json",
+  "run_name": null,
+  "seed": null,
+  "block": "heuristic"
+ },
+ {
+  "config": "configs/sfg_sf20g_netconcurrency.json",
+  "run_name": null,
+  "seed": null,
+  "block": "heuristic"
+ },
+ {
+  "config": "configs/sfg_sf20g_holding.json",
+  "run_name": null,
+  "seed": null,
+  "block": "heuristic"
+ },
+ {
+  "config": "configs/sfg_sf20g_valuedensity.json",
+  "run_name": null,
+  "seed": null,
+  "block": "heuristic"
+ },
+ {
+  "config": "configs/sfg_sf20g_worstfirst.json",
+  "run_name": null,
+  "seed": null,
+  "block": "heuristic"
+ },
+ {
+  "config": "configs/sfg_sf38g_reactive.json",
+  "run_name": null,
+  "seed": null,
+  "block": "heuristic"
+ },
+ {
+  "config": "configs/sfg_sf38g_paced.json",
+  "run_name": null,
+  "seed": null,
+  "block": "heuristic"
+ },
+ {
+  "config": "configs/sfg_sf38g_reactiveperasset.json",
+  "run_name": null,
+  "seed": null,
+  "block": "heuristic"
+ },
+ {
+  "config": "configs/sfg_sf38g_leadtime.json",
+  "run_name": null,
+  "seed": null,
+  "block": "heuristic"
+ },
+ {
+  "config": "configs/sfg_sf38g_netconcurrency.json",
+  "run_name": null,
+  "seed": null,
+  "block": "heuristic"
+ },
+ {
+  "config": "configs/sfg_sf38g_holding.json",
+  "run_name": null,
+  "seed": null,
+  "block": "heuristic"
+ },
+ {
+  "config": "configs/sfg_sf38g_valuedensity.json",
+  "run_name": null,
+  "seed": null,
+  "block": "heuristic"
+ },
+ {
+  "config": "configs/sfg_sf38g_worstfirst.json",
+  "run_name": null,
+  "seed": null,
+  "block": "heuristic"
+ },
+ {
+  "config": "configs/sfg_sf20g_T_s42.json",
+  "run_name": null,
+  "seed": null,
+  "block": "T"
+ },
+ {
+  "config": "configs/sfg_sf20g_PADC_T_s42.json",
+  "run_name": null,
+  "seed": null,
+  "block": "PADC_T"
+ },
+ {
+  "config": "configs/sfg_sf20g_PADC_CO_T_s42.json",
+  "run_name": null,
+  "seed": null,
+  "block": "PADC_CO_T"
+ },
+ {
+  "config": "configs/sfg_sf20g_PADC_TS_T_s42.json",
+  "run_name": null,
+  "seed": null,
+  "block": "PADC_TS_T"
+ },
+ {
+  "config": "configs/sfg_sf38g_T_s42.json",
+  "run_name": null,
+  "seed": null,
+  "block": "T"
+ },
+ {
+  "config": "configs/sfg_sf38g_PADC_T_s42.json",
+  "run_name": null,
+  "seed": null,
+  "block": "PADC_T"
+ },
+ {
+  "config": "configs/sfg_sf38g_PADC_CO_T_s42.json",
+  "run_name": null,
+  "seed": null,
+  "block": "PADC_CO_T"
+ },
+ {
+  "config": "configs/sfg_sf38g_PADC_TS_T_s42.json",
+  "run_name": null,
+  "seed": null,
+  "block": "PADC_TS_T"
+ },
+ {
+  "config": "configs/sfg_sf20g_T_s43.json",
+  "run_name": null,
+  "seed": null,
+  "block": "T"
+ },
+ {
+  "config": "configs/sfg_sf20g_PADC_T_s43.json",
+  "run_name": null,
+  "seed": null,
+  "block": "PADC_T"
+ },
+ {
+  "config": "configs/sfg_sf20g_PADC_CO_T_s43.json",
+  "run_name": null,
+  "seed": null,
+  "block": "PADC_CO_T"
+ },
+ {
+  "config": "configs/sfg_sf20g_PADC_TS_T_s43.json",
+  "run_name": null,
+  "seed": null,
+  "block": "PADC_TS_T"
+ },
+ {
+  "config": "configs/sfg_sf38g_T_s43.json",
+  "run_name": null,
+  "seed": null,
+  "block": "T"
+ },
+ {
+  "config": "configs/sfg_sf38g_PADC_T_s43.json",
+  "run_name": null,
+  "seed": null,
+  "block": "PADC_T"
+ },
+ {
+  "config": "configs/sfg_sf38g_PADC_CO_T_s43.json",
+  "run_name": null,
+  "seed": null,
+  "block": "PADC_CO_T"
+ },
+ {
+  "config": "configs/sfg_sf38g_PADC_TS_T_s43.json",
+  "run_name": null,
+  "seed": null,
+  "block": "PADC_TS_T"
+ },
+ {
+  "config": "configs/sfg_sf20g_HT_PT_T_s42.json",
+  "run_name": null,
+  "seed": null,
+  "block": "HT_PT_T"
+ },
+ {
+  "config": "configs/sfg_sf20g_HT_PT_TS_T_s42.json",
+  "run_name": null,
+  "seed": null,
+  "block": "HT_PT_TS_T"
+ },
+ {
+  "config": "configs/sfg_sf20g_TS_T_s42.json",
+  "run_name": null,
+  "seed": null,
+  "block": "TS_T"
+ },
+ {
+  "config": "configs/sfg_sf20g_CV_T_s42.json",
+  "run_name": null,
+  "seed": null,
+  "block": "CV_T"
+ },
+ {
+  "config": "configs/sfg_sf20g_CVTS_T_s42.json",
+  "run_name": null,
+  "seed": null,
+  "block": "CVTS_T"
+ },
+ {
+  "config": "configs/sfg_sf20g_PERASSET_T_s42.json",
+  "run_name": null,
+  "seed": null,
+  "block": "PERASSET_T"
+ },
+ {
+  "config": "configs/sfg_sf20g_DECOMP_T_s42.json",
+  "run_name": null,
+  "seed": null,
+  "block": "DECOMP_T"
+ },
+ {
+  "config": "configs/sfg_sf20g_PADC_OH_T_s42.json",
+  "run_name": null,
+  "seed": null,
+  "block": "PADC_OH_T"
+ },
+ {
+  "config": "configs/sfg_sf20g_PADC_SE_T_s42.json",
+  "run_name": null,
+  "seed": null,
+  "block": "PADC_SE_T"
+ },
+ {
+  "config": "configs/sfg_sf38g_HT_PT_T_s42.json",
+  "run_name": null,
+  "seed": null,
+  "block": "HT_PT_T"
+ },
+ {
+  "config": "configs/sfg_sf38g_HT_PT_TS_T_s42.json",
+  "run_name": null,
+  "seed": null,
+  "block": "HT_PT_TS_T"
+ },
+ {
+  "config": "configs/sfg_sf38g_TS_T_s42.json",
+  "run_name": null,
+  "seed": null,
+  "block": "TS_T"
+ },
+ {
+  "config": "configs/sfg_sf38g_CV_T_s42.json",
+  "run_name": null,
+  "seed": null,
+  "block": "CV_T"
+ },
+ {
+  "config": "configs/sfg_sf38g_CVTS_T_s42.json",
+  "run_name": null,
+  "seed": null,
+  "block": "CVTS_T"
+ },
+ {
+  "config": "configs/sfg_sf38g_PERASSET_T_s42.json",
+  "run_name": null,
+  "seed": null,
+  "block": "PERASSET_T"
+ },
+ {
+  "config": "configs/sfg_sf38g_DECOMP_T_s42.json",
+  "run_name": null,
+  "seed": null,
+  "block": "DECOMP_T"
+ },
+ {
+  "config": "configs/sfg_sf38g_PADC_OH_T_s42.json",
+  "run_name": null,
+  "seed": null,
+  "block": "PADC_OH_T"
+ },
+ {
+  "config": "configs/sfg_sf38g_PADC_SE_T_s42.json",
+  "run_name": null,
+  "seed": null,
+  "block": "PADC_SE_T"
+ },
+ {
+  "config": "configs/sfg_sf20g_HT_PT_T_s43.json",
+  "run_name": null,
+  "seed": null,
+  "block": "HT_PT_T"
+ },
+ {
+  "config": "configs/sfg_sf20g_HT_PT_TS_T_s43.json",
+  "run_name": null,
+  "seed": null,
+  "block": "HT_PT_TS_T"
+ },
+ {
+  "config": "configs/sfg_sf20g_TS_T_s43.json",
+  "run_name": null,
+  "seed": null,
+  "block": "TS_T"
+ },
+ {
+  "config": "configs/sfg_sf20g_CV_T_s43.json",
+  "run_name": null,
+  "seed": null,
+  "block": "CV_T"
+ },
+ {
+  "config": "configs/sfg_sf20g_CVTS_T_s43.json",
+  "run_name": null,
+  "seed": null,
+  "block": "CVTS_T"
+ },
+ {
+  "config": "configs/sfg_sf20g_PERASSET_T_s43.json",
+  "run_name": null,
+  "seed": null,
+  "block": "PERASSET_T"
+ },
+ {
+  "config": "configs/sfg_sf20g_DECOMP_T_s43.json",
+  "run_name": null,
+  "seed": null,
+  "block": "DECOMP_T"
+ },
+ {
+  "config": "configs/sfg_sf20g_PADC_OH_T_s43.json",
+  "run_name": null,
+  "seed": null,
+  "block": "PADC_OH_T"
+ },
+ {
+  "config": "configs/sfg_sf20g_PADC_SE_T_s43.json",
+  "run_name": null,
+  "seed": null,
+  "block": "PADC_SE_T"
+ },
+ {
+  "config": "configs/sfg_sf38g_HT_PT_T_s43.json",
+  "run_name": null,
+  "seed": null,
+  "block": "HT_PT_T"
+ },
+ {
+  "config": "configs/sfg_sf38g_HT_PT_TS_T_s43.json",
+  "run_name": null,
+  "seed": null,
+  "block": "HT_PT_TS_T"
+ },
+ {
+  "config": "configs/sfg_sf38g_TS_T_s43.json",
+  "run_name": null,
+  "seed": null,
+  "block": "TS_T"
+ },
+ {
+  "config": "configs/sfg_sf38g_CV_T_s43.json",
+  "run_name": null,
+  "seed": null,
+  "block": "CV_T"
+ },
+ {
+  "config": "configs/sfg_sf38g_CVTS_T_s43.json",
+  "run_name": null,
+  "seed": null,
+  "block": "CVTS_T"
+ },
+ {
+  "config": "configs/sfg_sf38g_PERASSET_T_s43.json",
+  "run_name": null,
+  "seed": null,
+  "block": "PERASSET_T"
+ },
+ {
+  "config": "configs/sfg_sf38g_DECOMP_T_s43.json",
+  "run_name": null,
+  "seed": null,
+  "block": "DECOMP_T"
+ },
+ {
+  "config": "configs/sfg_sf38g_PADC_OH_T_s43.json",
+  "run_name": null,
+  "seed": null,
+  "block": "PADC_OH_T"
+ },
+ {
+  "config": "configs/sfg_sf38g_PADC_SE_T_s43.json",
+  "run_name": null,
+  "seed": null,
+  "block": "PADC_SE_T"
+ }
+]

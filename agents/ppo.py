@@ -1200,6 +1200,32 @@ class PPOAgent(Agent):
                         'comp_mean': self._comp_rms.mean, 'comp_var': self._comp_rms.var,
                         'comp_count': self._comp_rms.count},
                        os.path.join(path, 'ppo_asset_critic.pt'))
+        # Optimizer moments (2026-11-12): a continuation run resumes training without an
+        # Adam restart. load() ignores this file; load_optimizers() reads it.
+        torch.save(self._optimizer_states(), os.path.join(path, 'ppo_optim.pt'))
+
+    def _optimizer_states(self) -> dict:
+        opt = getattr(self.actor, '_optimizer', None)
+        return {'actor': opt.state_dict() if opt is not None else None,
+                'critic': self._critic_opt.state_dict(),
+                'asset_critic': (self._asset_critic_opt.state_dict()
+                                 if self.critic_mode == 'asset' else None)}
+
+    def load_optimizers(self, path: str) -> bool:
+        """Restore the Adam states written by save() (ppo_optim.pt). Returns False when
+        the file is absent (agents saved before 2026-11-12), leaving fresh optimizers."""
+        import os
+        import torch
+        p = os.path.join(path, 'ppo_optim.pt')
+        if not os.path.exists(p):
+            return False
+        d = torch.load(p, weights_only=False)
+        if d.get('actor') is not None and getattr(self.actor, '_optimizer', None) is not None:
+            self.actor._optimizer.load_state_dict(d['actor'])
+        self._critic_opt.load_state_dict(d['critic'])
+        if self.critic_mode == 'asset' and d.get('asset_critic') is not None:
+            self._asset_critic_opt.load_state_dict(d['asset_critic'])
+        return True
 
     def load(self, path: str) -> None:
         """Restore actor/critic weights + return-normalization stats from save().

@@ -1,6 +1,7 @@
 """Heuristic agents: Reactive and Paced."""
 from __future__ import annotations
 
+import functools
 import json
 import os
 
@@ -9,13 +10,142 @@ import numpy as np
 from agents.base import Agent
 from env.mdp import State, EnvConfig, InfraEnv
 
+# Instance key that switches the zone-cut safeguard on for every heuristic built for the
+# instance (experiments/configs.build_experiment copies it onto the network object).
+SAFEGUARD_KEY = 'heuristic_safeguard'
+SAFEGUARD_MODES = ('none', 'zone_cut')
+
+
+class ZoneCutGuard:
+    """Renovation-start safeguard for rule-based heuristics (Robbert, 2026-11-11).
+
+    A heuristic that starts renovations without looking at the network can close a set of
+    roads that cuts a zone off; the TAP then squeezes the cut-off demand through
+    eta_ren-capacity links and the BPR term explodes (gridlock). The guard drops a
+    renovation START when the assets already under renovation (``state.h > 0``) plus this
+    one, removed from the graph, split the zone set (``env.zone_pairs.n_zone_components``
+    above the intact network's count; on networks without a zone/thru split, e.g. Sioux
+    Falls, every node is a zone). The asset keeps its state and is retried next epoch: a
+    failed asset waits and pays risk. Several starts in one epoch are admitted most-degraded
+    first (ties: lower asset index). Repairs and restrictions are not closures and pass
+    unchanged.
+
+    One guard per network: its split cache (frozenset of closed assets -> bool) is shared
+    by every agent built for the network. ``deferrals`` counts dropped starts since
+    construction (diagnostic only; never reset by the harness).
+    """
+
+    _CACHE_MAX = 200_000
+
+    def __init__(self, network):
+        from env.zone_pairs import n_zone_components, _asset_edge_sets
+        self.network = network
+        self._n_comp = n_zone_components
+        self._edges = _asset_edge_sets(network)          # -1 padding already dropped
+        self._base = n_zone_components(network, [])
+        self._cache: dict = {}
+        self.deferrals = 0
+
+    def splits(self, closed) -> bool:
+        """True if renovating every asset in ``closed`` at once splits the zone set."""
+        key = frozenset(int(i) for i in closed)
+        if not key:
+            return False
+        hit = self._cache.get(key)
+        if hit is None:
+            removed = sorted(set().union(*(self._edges[i] for i in key)))
+            hit = bool(self._n_comp(self.network, removed) > self._base)
+            if len(self._cache) >= self._CACHE_MAX:
+                self._cache.clear()
+            self._cache[key] = hit
+        return hit
+
+    def filter(self, action, state: State) -> np.ndarray:
+        """``action`` with every zone-splitting renovation start replaced by do-nothing."""
+        a = np.asarray(action)
+        h = np.asarray(state.h)
+        starts = np.flatnonzero((a == InfraEnv.ACTION_RENOVATE) & (h <= 0))
+        if len(starts) == 0:
+            return action
+        closed = set(np.flatnonzero(h > 0).tolist())
+        d = np.asarray(state.d)
+        drop = []
+        for i in sorted(starts.tolist(), key=lambda j: (-float(d[j]), j)):
+            if self.splits(closed | {i}):
+                drop.append(i)
+            else:
+                closed.add(i)
+        if not drop:
+            return action
+        a = a.copy()
+        a[drop] = InfraEnv.ACTION_NONE
+        self.deferrals += len(drop)
+        return a
+
+    def __getstate__(self):                               # workers rebuild the cache
+        s = self.__dict__.copy()
+        s['_cache'] = {}
+        s.pop('_n_comp', None)
+        return s
+
+    def __setstate__(self, s):
+        from env.zone_pairs import n_zone_components
+        self.__dict__.update(s)
+        self._n_comp = n_zone_components
+
+
+def zone_guard_for(network) -> ZoneCutGuard | None:
+    """The network's shared guard if its instance asks for one (``heuristic_safeguard =
+    'zone_cut'``, set by build_experiment), else None."""
+    mode = getattr(network, SAFEGUARD_KEY, 'none') or 'none'
+    if mode not in SAFEGUARD_MODES:
+        raise ValueError(f"{SAFEGUARD_KEY} must be one of {SAFEGUARD_MODES}, got {mode!r}")
+    if mode == 'none':
+        return None
+    g = getattr(network, '_zone_guard', None)
+    if g is None:
+        g = ZoneCutGuard(network)
+        network._zone_guard = g
+    return g
+
+
+def attach_zone_guard(agent, network):
+    """Give ``agent`` the network's guard when it is a rule-based heuristic and the
+    instance asks for the safeguard; any other agent is returned unchanged."""
+    g = zone_guard_for(network)
+    if g is not None and isinstance(agent, HeuristicAgent):
+        agent.zone_guard = g
+    return agent
+
 
 class HeuristicAgent(Agent):
     """
     Intermediate base for parameter-based heuristic agents.
     Overrides Agent.save/load with a JSON params file.
     Subclasses implement _heuristic_params() and optionally _apply_params().
+
+    Zone-cut safeguard: when ``self.zone_guard`` is a ``ZoneCutGuard`` (attach_zone_guard),
+    every subclass's ``act`` output passes through ``zone_guard.filter`` -- the subclass
+    ``act`` methods are wrapped once at class creation (``__init_subclass__``), so no
+    heuristic can bypass it. Default None = the unguarded policy, bit-identical to before.
     """
+
+    zone_guard: ZoneCutGuard | None = None
+
+    def __init_subclass__(cls, **kwargs):
+        super().__init_subclass__(**kwargs)
+        raw = cls.__dict__.get('act')
+        if raw is None or getattr(raw, '_zone_guarded', False):
+            return
+
+        @functools.wraps(raw)
+        def act(self, state, _raw=raw):
+            a = _raw(self, state)
+            g = self.zone_guard
+            return a if g is None else g.filter(a, state)
+
+        act._zone_guarded = True
+        cls.act = act
 
     def _heuristic_params(self) -> dict:
         """Return JSON-serializable constructor parameters."""

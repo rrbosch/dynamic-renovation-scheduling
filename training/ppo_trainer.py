@@ -991,6 +991,36 @@ class PPOTrainer:
                     _json.dump(self._phase_events, _f, indent=2)
             except Exception as _e:          # timing must never fail a run
                 print(f"[phase-timing] not written: {_e}")
+            self._save_resume_point(global_ep, already_elapsed + (time.monotonic() - t_start),
+                                    _alpha_final=(_t_ladder.alpha() if _t_ladder is not None
+                                                  else _t_truth))
+
+    # ------------------------------------------------------------------
+    # Resume point (2026-11-12): what a later continuation of this run needs
+    # ------------------------------------------------------------------
+
+    def _save_resume_point(self, global_ep: int, elapsed: float, _alpha_final: float) -> None:
+        """Write <run>/resume/{agent/, resume_state.json} at the end of Phase 2: the final
+        agent (weights, normalisation stats AND optimizer moments) plus the counters a
+        continuation needs -- episodes trained (the next training episode index), elapsed
+        training seconds, the budget, the det-blend value Phase 2 ended on. Written by
+        the trainer itself, so a later post-hoc pass that reloads snapshots cannot change
+        it. Never fails a run."""
+        try:
+            import json as _json
+            base = os.path.join(str(self.logger.run_dir), 'resume')
+            self.agent.save(os.path.join(base, 'agent'))
+            state = {'global_ep': int(global_ep), 'elapsed_seconds': round(float(elapsed), 1),
+                     'time_budget': float(self.config.time_budget or 0.0),
+                     'phase': 'T', 'det_blend_final': float(_alpha_final),
+                     'true_det_blend': float(self.true_det_blend),
+                     'written': time.strftime('%Y-%m-%dT%H:%M:%S')}
+            with open(os.path.join(base, 'resume_state.json'), 'w') as _f:
+                _json.dump(state, _f, indent=2)
+            print(f"[resume] resume point saved: {global_ep} episodes, {elapsed / 3600:.1f} h "
+                  f"-> {base}")
+        except Exception as _e:
+            print(f"[resume] resume point not written: {_e}")
 
     # ------------------------------------------------------------------
     # TS warm-up (2026-09-28): fitted surrogate before Phase 1, always

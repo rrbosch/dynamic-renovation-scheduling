@@ -379,8 +379,58 @@ def load_barcelona(n_assets: int = 20, asset_links=None) -> NetworkData:
     )
 
 
+def load_sioux_falls_tntp(n_assets: int = 20, asset_links=None) -> NetworkData:
+    """Sioux Falls from the TNTP files (env/data/SiouxFalls_*.tntp, bstabler/TransportationNetworks,
+    downloaded 2026-11-11).
+
+    24 nodes (all zones, first thru node 1), 76 directed edges = 38 bidirectional links, TNTP capacities
+    (4,824-25,900 veh/h) and free-flow times, BPR b = 0.15 and power 4 on every link, TNTP OD (360,600 trips).
+    NOT the hardcoded `load_sioux_falls` (network key 'sioux_falls'), which approximates the data: road 6-8
+    twice, road 10-16 missing, three capacity values and a random uniform(50, 500) OD matrix. That loader stays
+    as it is so the historical sf15/sf20/sf38 results remain reproducible. Asset semantics as load_anaheim.
+    """
+    from pathlib import Path
+    data = Path(__file__).resolve().parent / 'data'
+    edge_list, free_flow_tt, nominal_capacities, n_nodes, n_zones, first_thru = \
+        _parse_tntp_net(data / 'SiouxFalls_net.tntp')
+    od_matrix = _parse_tntp_trips(data / 'SiouxFalls_trips.tntp', n_zones)
+    link_edges = _pair_bidirectional_links(edge_list)
+    n_links = len(link_edges)
+    if asset_links is None:
+        if not (1 <= n_assets <= n_links):
+            raise ValueError(
+                f"n_assets must be between 1 and {n_links} (bidirectional links), got {n_assets}")
+        asset_links = list(range(n_assets))
+    asset_edges, asset_indices = _asset_edges_from_links(link_edges, asset_links)
+    return NetworkData(
+        n_edges=len(edge_list),
+        n_nodes=n_nodes,
+        n_assets=len(asset_edges),
+        edge_list=edge_list,
+        od_matrix=od_matrix,
+        free_flow_tt=free_flow_tt,
+        nominal_capacities=nominal_capacities,
+        asset_indices=asset_indices,
+        asset_edges=asset_edges,
+        link_edges=link_edges,
+        first_thru_node=first_thru,
+    )
+
+
+def sioux_falls_node_xy() -> np.ndarray:
+    """(24, 2) node coordinates (lon, lat) from env/data/SiouxFalls_node.tntp, 0-indexed rows."""
+    from pathlib import Path
+    xy = {}
+    with open(Path(__file__).resolve().parent / 'data' / 'SiouxFalls_node.tntp') as f:
+        for line in f:
+            parts = line.replace(';', ' ').split()
+            if len(parts) >= 3 and parts[0].isdigit():
+                xy[int(parts[0]) - 1] = (float(parts[1]), float(parts[2]))
+    return np.array([xy[i] for i in range(len(xy))])
+
+
 NETWORK_LOADERS = {'sioux_falls': load_sioux_falls, 'anaheim': load_anaheim,
-                   'barcelona': load_barcelona}
+                   'barcelona': load_barcelona, 'sioux_falls_tntp': load_sioux_falls_tntp}
 
 
 def load_network(name: str, n_assets: int = 20, asset_links=None) -> NetworkData:

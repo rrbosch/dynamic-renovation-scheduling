@@ -1,0 +1,31 @@
+{
+  "network": "sioux_falls_tntp",
+  "tap_backend": "algb",
+  "seed": 42,
+  "instance": "instances/instance_sf38g.json",
+  "training": {
+    "time_budget": 60,
+    "early_stopping_seconds": 60,
+    "n_workers": 1,
+    "eval_seed": 42,
+    "tap_cache_size": 50000,
+    "final_eval_episodes": 50,
+    "validation_eval_episodes": 10,
+    "validation_seed_offset": 1000
+  },
+  "agent": {
+    "agent_type": "optuna_heuristic",
+    "extra": {
+      "heuristic_type": "reactive",
+      "n_tuning_episodes": 1,
+      "param_space": {
+        "threshold": {
+          "type": "float",
+          "low": 1.0,
+          "high": 1.0
+        }
+      }
+    }
+  },
+  "run_name": "sfg_untuned/sf38g_safereactive"
+}

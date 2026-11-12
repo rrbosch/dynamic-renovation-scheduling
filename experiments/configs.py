@@ -141,7 +141,7 @@ def build_experiment(config: ExperimentConfig):
     if config.network == 'sioux_falls':
         network = load_sioux_falls(
             n_assets=inst['n_assets'], asset_links=inst.get('asset_links'))
-    elif config.network in ('anaheim', 'barcelona'):
+    elif config.network in ('anaheim', 'barcelona', 'sioux_falls_tntp'):
         from env.network import load_network
         network = load_network(
             config.network, n_assets=inst['n_assets'], asset_links=inst.get('asset_links'))
@@ -151,6 +151,16 @@ def build_experiment(config: ExperimentConfig):
         raise ValueError(f"Unknown network: {config.network!r}")
 
     n_assets = network.n_assets
+    # Zone-cut safeguard for rule-based heuristics (2026-11-11): instance-level, so every
+    # heuristic built for this instance -- Optuna tuning, test / validation passes, PPO
+    # imitation targets, warm starts -- carries it (agents.heuristics.zone_guard_for).
+    from agents.heuristics import SAFEGUARD_KEY, SAFEGUARD_MODES
+    _safeguard = str(inst.get(SAFEGUARD_KEY, 'none') or 'none')
+    if _safeguard not in SAFEGUARD_MODES:
+        raise ValueError(f"instance {SAFEGUARD_KEY} must be one of {SAFEGUARD_MODES}, got {_safeguard!r}")
+    setattr(network, SAFEGUARD_KEY, _safeguard)
+    if _safeguard != 'none':
+        print(f"[heuristics] safeguard '{_safeguard}': no renovation start may cut a zone off")
 
     if inst.get('network') and inst['network'] != config.network:
         warnings.warn(
@@ -542,6 +552,14 @@ def build_experiment(config: ExperimentConfig):
         else:
             raise ValueError(f"Unknown heuristic_type: {heuristic_type!r}")
 
+        from agents.heuristics import attach_zone_guard, zone_guard_for
+        if zone_guard_for(env.network) is not None:          # safeguarded trials AND final agent
+            attach_zone_guard(agent, env.network)
+            _unguarded_factory = agent_factory
+
+            def agent_factory(params, _f=_unguarded_factory, _net=env.network):
+                return attach_zone_guard(_f(params), _net)
+
         trainer = OptunaHeuristicTrainer(
             env=env, agent=agent, logger=logger,
             base_seed=config.seed,
@@ -711,6 +729,8 @@ def build_experiment(config: ExperimentConfig):
                     repair_threshold=0.9,
                     restrict_threshold=0.7,
                 )
+                from agents.heuristics import attach_zone_guard
+                attach_zone_guard(heuristic_agent, network)
 
         # W8 stage HT: in-job Optuna tune of the BC-target heuristic
         # (training.curriculum_heuristic_tune = {'agent_type', 'seconds',
@@ -1002,6 +1022,16 @@ def _mixture_policy_factory(p: dict, env: InfraEnv, seed: int):
 
 
 def _build_agent(agent_config: AgentConfig, env: InfraEnv, seed: int, n_workers: int = 1) -> Agent:
+    """Build the agent of ``agent_config``; a rule-based heuristic gets the zone-cut
+    safeguard when the instance asks for it (``heuristic_safeguard``, 2026-11-11). Nested
+    builds (mixtures, rollout bases, warm starts) come back through here, so they carry it too."""
+    from agents.heuristics import attach_zone_guard
+    return attach_zone_guard(_build_agent_unguarded(agent_config, env, seed, n_workers=n_workers),
+                             env.network)
+
+
+def _build_agent_unguarded(agent_config: AgentConfig, env: InfraEnv, seed: int,
+                           n_workers: int = 1) -> Agent:
     at = agent_config.agent_type
     extra = agent_config.extra
 
