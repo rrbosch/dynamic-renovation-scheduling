@@ -198,6 +198,11 @@ class PPOConfig:
     phase_loss_plateau_seconds: float = 0.0
     # Phase 2
     curriculum_reset_critic: bool = False
+    # Continuation (2026-12-08, decision #35: 48 h runs, extensions up to 5 days): the run dir of a
+    # finished run whose <run>/resume/ (agent incl. optimizer moments + resume_state.json) this run
+    # continues. Phase 2 resumes at the saved episode index and elapsed time; HT / Phase 0 / Phase 1
+    # are skipped; time_budget is the TOTAL budget (e.g. 5 days). None = a fresh run.
+    continue_from: str | None = None
     # W8 CV curriculum: semi-deterministic dynamics rung ladder in Phase 2.
     # det_blend_rungs = r > 1 activates rung blends b + (1-b)*(1 - i/(r-1)),
     # b = the instance's TRUE det_blend (composition rule, 2026-09-20; b = 0 ->
@@ -583,6 +588,10 @@ class PPOTrainer:
         t_start = time.monotonic()
         use_budget = bool(cfg.time_budget)
         global_ep = 0   # global episode counter for logger
+        _cont = self._load_continuation() if cfg.continue_from else None
+        if _cont is not None:
+            global_ep = int(_cont['global_ep'])
+            already_elapsed = float(_cont['elapsed_seconds'])
 
         # Per-stage timing record (W8 budget accounting) -> <run>/phase_timing.json:
         # one entry per HT/PT/TS/T stage (+ det-blend rungs) with elapsed
@@ -636,7 +645,7 @@ class PPOTrainer:
                                                      if e > s0 else None),
                                        **kw0, **kw})
 
-        if self.ht_tune is not None:
+        if self.ht_tune is not None and _cont is None:
             self._run_ht_tune(t_start, already_elapsed)
 
         def _budget_exceeded():
@@ -654,7 +663,7 @@ class PPOTrainer:
         # ── Phase 0: heuristic behavioral cloning ───────────────────────────
         phase0_baseline_cost = None
         if cfg.curriculum_phase0_episodes > 0 and self.heuristic_agent is not None \
-                and self.curriculum_env is not None:
+                and self.curriculum_env is not None and _cont is None:
             # Phase-0 collection env: real (exact-TAP) env when configured — its
             # exact solves seed the surrogate label store (report §3.3).
             phase0_env = self.env if cfg.curriculum_phase0_on_real_env else self.curriculum_env
@@ -737,8 +746,9 @@ class PPOTrainer:
             print("[det-blend] det_blend_phase='TS' but no Phase 1 runs — "
                   "ladder falls back to Phase 2 (T).")
             _ladder_phase = 'T'
-        if cfg.curriculum_phase1_max_episodes < 0:
-            print("[Curriculum] Phase 1 skipped (curriculum_phase1_max_episodes < 0).")
+        if cfg.curriculum_phase1_max_episodes < 0 or _cont is not None:
+            print("[Curriculum] Phase 1 skipped ("
+                  + ("continuation" if _cont is not None else "curriculum_phase1_max_episodes < 0") + ").")
         elif self.curriculum_env is not None:
             self._ts_warmup(global_ep, _ph_start, _ph_end, _budget_exceeded)
             print("[Curriculum] Phase 1: PPO acting on simplified env")
@@ -998,6 +1008,47 @@ class PPOTrainer:
     # ------------------------------------------------------------------
     # Resume point (2026-11-12): what a later continuation of this run needs
     # ------------------------------------------------------------------
+
+    def _load_continuation(self) -> dict:
+        """Load <continue_from>/resume/ (weights, normalisation stats, Adam moments) into the agent and
+        return resume_state.json. When the continuation writes into the SAME run dir (the normal case,
+        so post-hoc selection sees every snapshot of the run), the first run's evaluation outputs are
+        moved to <run>/pre_extension_<h>h/ first, never overwritten."""
+        import json as _json
+        import shutil as _sh
+        from pathlib import Path as _P
+        cfg = self.config
+        src = _P(cfg.continue_from)
+        if not src.is_absolute():
+            src = _P(__file__).resolve().parent.parent / src
+        rp = src / 'resume'
+        if not (rp / 'resume_state.json').exists() or not (rp / 'agent').is_dir():
+            raise FileNotFoundError(f'continue_from: no resume point under {rp}')
+        state = _json.loads((rp / 'resume_state.json').read_text())
+        if state.get('phase') != 'T':
+            raise ValueError(f"continue_from: resume point phase {state.get('phase')!r}, expected 'T'")
+        if int(cfg.det_blend_rungs) > 1 or self.travel_surrogate is not None:
+            raise ValueError('continue_from: not supported for det-blend ladders or surrogate arms')
+        if cfg.time_budget and float(cfg.time_budget) <= float(state['elapsed_seconds']):
+            raise ValueError(f"continue_from: time_budget {cfg.time_budget:.0f} s <= the "
+                             f"{state['elapsed_seconds']:.0f} s already trained")
+        run_dir = _P(str(self.logger.run_dir)).resolve()
+        if run_dir == src.resolve():
+            tag = run_dir / f"pre_extension_{float(state['elapsed_seconds']) / 3600:.0f}h"
+            tag.mkdir(exist_ok=True)
+            for name in ('posthoc_eval', 'posthoc_eval_selected', 'posthoc_eval_val', 'selected.json',
+                         'critic_probe.json', 'eval_episodes.csv'):
+                p = run_dir / name
+                if p.exists() and not (tag / name).exists():
+                    _sh.move(str(p), str(tag / name))
+            _sh.copytree(str(rp), str(tag / 'resume'), dirs_exist_ok=True)
+        self.agent.load(str(rp / 'agent'))
+        if hasattr(self.agent, 'load_optimizers') and not self.agent.load_optimizers(str(rp / 'agent')):
+            print('[continue] WARNING: no optimizer state in the resume point; fresh Adam moments')
+        print(f"[continue] from {rp}: episode {state['global_ep']}, "
+              f"{float(state['elapsed_seconds']) / 3600:.1f} h trained, total budget "
+              f"{float(cfg.time_budget or 0) / 3600:.1f} h")
+        return state
 
     def _save_resume_point(self, global_ep: int, elapsed: float, _alpha_final: float) -> None:
         """Write <run>/resume/{agent/, resume_state.json} at the end of Phase 2: the final
