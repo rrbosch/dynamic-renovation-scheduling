@@ -262,8 +262,11 @@ def _secondary_metrics(inst, arm, seed_dirs: dict, critic_csv: dict) -> dict:
                 crow = json.loads(cj.read_text())
             except Exception:
                 crow = None
-        if crow is None:
-            crow = critic_csv.get((inst, arm, seed))
+        # a namespace critic_probe.csv recomputed with the fixed probe (has
+        # critic_units, 2026-12-08) wins over an in-job JSON from the old probe
+        _cc = critic_csv.get((inst, arm, seed))
+        if crow is None or (_cc and _cc.get('critic_units') and not crow.get('critic_units')):
+            crow = _cc
         if crow:
             for src, dst in (('bias_pct', 'critic_bias_pct'), ('mae_pct', 'critic_mae_pct'),
                              ('pearson', 'critic_corr'), ('actor_entropy', 'actor_entropy'),
@@ -488,6 +491,10 @@ def _build_shell(run_dir: Path, null_tap: bool):
     if null_tap:
         raw['tap_backend'] = 'null'
     raw.setdefault('training', {})['posthoc_eval'] = False
+    # build_experiment writes <results>/<run_name>/config.json: build the shell under a
+    # scratch name so a probe never overwrites the run's own config (2026-11-15: the
+    # null_tap shell had rewritten tap_backend in the probed run dirs)
+    raw['run_name'] = f"_probe_shell/{run_dir.parent.name}_{run_dir.name}"
     return build_experiment(ExperimentConfig.from_json(json.dumps(raw)))
 
 
@@ -694,32 +701,61 @@ def agent_probe(agent, env, episodes, heuristic=None, gamma=None) -> dict:
     return m
 
 
+def _critic_step_reward(agent, st, a, cost: float) -> float:
+    """One step's reward in the units the critic is trained on: the sum of the
+    component rewards for the per-asset critic (critic_mode 'asset': -cost /
+    comp_cost_scale, PADC_TSYM's symlog travel included), else the agent's training
+    reward (-symlog(cost / cost_scale) under the symlog transform, -cost otherwise;
+    risk shaping included). Agents without these hooks: -cost (euros)."""
+    if getattr(agent, 'critic_mode', None) == 'asset' and hasattr(agent, 'cost_components'):
+        return float(np.sum(agent.cost_components(st, a, cost)))
+    if hasattr(agent, 'training_reward'):
+        return float(agent.training_reward(st, a, cost))
+    return -float(cost)
+
+
 def probe_critic_one(agent, gamma: float, frames) -> dict:
-    """Per-run core: expected future cost (-V(s_t), raw euros) vs realized
-    discounted future cost over every eval-episode state. `agent` must expose
-    predict_value (PPO); `frames` from _eval_episode_frames."""
+    """Per-run core: expected future cost -V(s_t) vs the realized discounted future
+    cost over every eval-episode state, both in the CRITIC'S OWN units (the reward it
+    is trained on). Until 2026-12-08 the realized side was in raw euros while V is in
+    training-reward units (symlog or cost / comp_cost_scale), so bias read -100 % and
+    MAE 100 % for every run; only the (scale-free) correlation was meaningful.
+    `critic_units` records the units: 'eur', 'eur/comp_cost_scale' or
+    'symlog_reward'. `agent` must expose predict_value (PPO); `frames` from
+    _eval_episode_frames (each frame needs the action column 'a')."""
     from env.mdp import State
     exp_all, real_all, t_all = [], [], []
     T = None
     for fr in frames:
         c = fr['cost']
         T = len(c)
+        states = [State(d=fr['d'][j], h=fr['h'][j], ell=fr['ell'][j],
+                        r=fr['r'][j], n_fail=fr['n_fail'][j], t=int(fr['t'][j]))
+                  for j in range(T)]
+        acts = fr.get('a')
+        rew = np.array([(_critic_step_reward(agent, states[j],
+                                             acts[j].astype(int) if acts is not None else None,
+                                             c[j]) if acts is not None else -float(c[j]))
+                        for j in range(T)])
         real = np.zeros(T)
         acc = 0.0
         for j in range(T - 1, -1, -1):
-            acc = c[j] + gamma * acc
+            acc = -rew[j] + gamma * acc          # realized future cost in critic units
             real[j] = acc
         for j in range(T):
-            st = State(d=fr['d'][j], h=fr['h'][j], ell=fr['ell'][j],
-                       r=fr['r'][j], n_fail=fr['n_fail'][j],
-                       t=int(fr['t'][j]))
-            exp_all.append(-agent.predict_value(st))
+            exp_all.append(-agent.predict_value(states[j]))
             real_all.append(real[j])
             t_all.append(int(fr['t'][j]))
     e = np.array(exp_all); r_ = np.array(real_all); t_ = np.array(t_all)
     mr = max(float(r_.mean()), 1e-9)
     half = (T or 2) // 2
-    out = {'n_states': len(e),
+    if getattr(agent, 'critic_mode', None) == 'asset':
+        units = 'eur/comp_cost_scale'
+    elif getattr(agent, 'reward_transform', 'none') == 'symlog':
+        units = 'symlog_reward'
+    else:
+        units = 'eur'
+    out = {'n_states': len(e), 'critic_units': units,
            'bias_pct': float(100.0 * (e - r_).mean() / mr),
            'mae_pct': float(100.0 * np.abs(e - r_).mean() / mr),
            'pearson': (float(np.corrcoef(e, r_)[0, 1]) if len(e) > 2 else ''),
@@ -800,7 +836,7 @@ def probe_surrogate(namespace: str, max_solves: int = 1000,
     return rows
 
 
-def probe_critic(namespace: str, out: str | None = None):
+def probe_critic(namespace: str, out: str | None = None, recompute: bool = False):
     """Critic calibration on the eval episodes: expected future cost
     (-V(s_t), raw euro units) vs realized discounted future cost, per state
     of every eval episode. Reports bias (signed, % of mean realized), MAE%,
@@ -816,7 +852,7 @@ def probe_critic(namespace: str, out: str | None = None):
             continue
         instance, arm, seed = _parse_run(run_dir)
         injob = run_dir / 'critic_probe.json'
-        if injob.exists():                      # computed on-node by run.py
+        if injob.exists() and not recompute:    # computed on-node by run.py
             m = json.loads(injob.read_text())
             rows.append({'instance': instance, 'arm': arm, 'seed': seed,
                          **{k: m.get(k, '') for k in
@@ -826,11 +862,18 @@ def probe_critic(namespace: str, out: str | None = None):
             print(f'  {run_dir.name}: in-job probe -> {m}')
             continue
         cfg = json.loads((run_dir / 'config.json').read_text())
-        key = (cfg['instance'], cfg['agent'].get('extra') is not None)
+        # one shell per (instance, agent spec): arms differ in actor/critic architecture
+        key = (cfg['instance'], json.dumps(cfg['agent'], sort_keys=True))
         if key not in shells:
             shells[key] = _build_shell(run_dir, null_tap=True)
         env, agent, trainer = shells[key]
-        agent.load(str(run_dir / 'agent'))
+        agent_dir = run_dir / 'agent'
+        if _POLICY == 'selected' and (run_dir / 'selected.json').exists():
+            # the frames are the selected snapshot's trace: probe that snapshot's critic
+            _sel = json.loads((run_dir / 'selected.json').read_text())
+            if _sel.get('tag') != 'final_val' and _sel.get('agent_path'):
+                agent_dir = _ROOT / _sel['agent_path']
+        agent.load(str(agent_dir))
         m = probe_critic_one(agent, env.config.gamma, frames)
         rows.append({'instance': instance, 'arm': arm, 'seed': seed, **m,
                      'source': 'local'})
@@ -867,6 +910,9 @@ def main():
     ap.add_argument('--probe-critic', action='store_true',
                     help='critic calibration (expected vs realized future '
                          'cost) per PPO run (writes critic_probe.csv)')
+    ap.add_argument('--probe-critic-recompute', action='store_true',
+                    help='with --probe-critic: ignore in-job critic_probe.json (written by the '
+                         'pre-2026-12-08 probe, euros vs reward units) and recompute locally')
     ap.add_argument('--baseline-from', default=None,
                     help='second namespace whose runs of the --baseline arm serve as '
                          'the control for cells this namespace lacks (exp4-collapse: '
@@ -877,7 +923,10 @@ def main():
     if a.probe_surrogate:
         probe_surrogate(a.namespace, max_solves=a.probe_solves)
     if a.probe_critic:
-        probe_critic(a.namespace)
+        probe_critic(a.namespace, recompute=a.probe_critic_recompute)
+        if a.probe_critic_recompute:        # re-emit the summary with the fixed probe values
+            process(a.namespace, baseline=a.baseline, out=a.out, cvar_alpha=a.cvar_alpha,
+                    policy=a.policy, baseline_from=a.baseline_from)
 
 
 if __name__ == '__main__':

@@ -190,6 +190,10 @@ def build_experiment(config: ExperimentConfig):
         markov_n_states=int(inst.get('markov_n_states', 10)),
         markov_hazard=str(inst.get('markov_hazard', 'uniform')),
         markov_hazard_ratio=float(inst.get('markov_hazard_ratio', 1.0)),
+        # Markov renovation progress when sigma_h > 0: 'geometric' (default) | 'wiener'.
+        markov_renovation=str(inst.get('markov_renovation', 'geometric')),
+        # Renovation progress noise: 'calendar' (default) | 'project' (D30).
+        renovation_noise=str(inst.get('renovation_noise', 'calendar')),
         # TRUE-dynamics blend of the instance (synthesis paper, 2026-09-20):
         # increment = det_blend*E[increment] + (1-det_blend)*sampled. 0 (default)
         # = fully stochastic. The PPO curriculum ladder overrides it TRANSIENTLY
@@ -907,7 +911,7 @@ _HOLDING_EXTRA_KEYS = {'threshold', 'max_concurrent', 'defer_window',
 _VALUEDENSITY_EXTRA_KEYS = {'max_concurrent', 'risk_weight', 'degrad_weight', 'threshold'}
 _WORSTFIRST_EXTRA_KEYS = {'max_concurrent', 'threshold', 'use_length'}
 _CLAIRVOYANT_EXTRA_KEYS = {'use_dp', 'warm_start', 'max_sweeps', 'time_budget_s',
-                          'n_grid', 'nf_max'}
+                          'n_grid', 'nf_max', 'ir_penalty', 'ir_lambda'}
 _EXIT_EXTRA_KEYS = {'ppo', 'n_iterations', 'n_label_episodes', 'rollout_horizon',
                     'n_rollouts', 'rollout_selection', 'p_threshold', 'min_rollouts',
                     'max_rollouts', 'rollout_batch', 'action_threshold',
@@ -938,7 +942,9 @@ def _asset_flow_proxy(env: InfraEnv) -> np.ndarray:
 _PPO_KWARGS = {'n_actions', 'actor_lr', 'critic_lr', 'clip_eps', 'entropy_coef',
                'value_coef', 'gae_lambda', 'ppo_epochs', 'mini_batch_size',
                'pair_mask', 'value_norm', 'popart_beta', 'anchor_kl_target', 'anchor_beta',
-               'critic_mode'}
+               'critic_mode',
+               # PADC fixes (2026-11-15): zone-cut guard on the PPO sampler, travel-head transform
+               'zone_guard', 'travel_transform', 'travel_symlog_scale'}
 
 
 def _ar_asset_order(env: InfraEnv) -> tuple[np.ndarray, dict]:
@@ -1341,6 +1347,9 @@ def _build_agent_unguarded(agent_config: AgentConfig, env: InfraEnv, seed: int,
             n_grid=int(extra.get('n_grid', 128)),
             nf_max=int(extra.get('nf_max', 24)),
             seed=seed,
+            # information-relaxation bound (synthesis paper): 'netfree' | 'travel'
+            ir_penalty=extra.get('ir_penalty', None),
+            ir_lambda=float(extra.get('ir_lambda', 1.0)),
         )
 
     if at == 'donothing':

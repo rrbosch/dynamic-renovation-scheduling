@@ -70,7 +70,9 @@ def main():
     rows = []
     for d in runs:
         cfg = json.loads((d / 'config.json').read_text())
-        heur = (cfg['agent'].get('extra') or {}).get('heuristic_type', '?')
+        heur = (cfg['agent'].get('extra') or {}).get('heuristic_type')
+        if heur is None:        # PPO / floor runs sharing the namespace (sfg, bcnmixed*)
+            continue
         inst = Path(cfg['instance']).stem.removeprefix('instance_')
         g = _gamma(d)
         val, test = _disc_costs(d / 'validation' / 'eval_episodes.csv', g), _disc_costs(d / 'eval_episodes.csv', g)
