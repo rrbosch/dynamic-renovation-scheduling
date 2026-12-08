@@ -32,4 +32,11 @@ echo "Submitting: job-name=$name  registry=$reg  array=$array"
 #   WALLTIME=120:00:00 bash hpc/submit.sh hpc/registries/exp3b.json 0-239
 walltime="${WALLTIME:-58:00:00}"
 echo "Walltime: $walltime"
-sbatch --time="$walltime" --job-name="$name" --array="$array" hpc/submit_array.sh "$reg"
+# CPUs per task: submit_array.sh carries 16; override with CPUS (e.g. the R5 wraps run one 50-worker wave:
+#   CPUS=50 WALLTIME=120:00:00 bash hpc/submit.sh hpc/registries/r5_exp2_bcn20.json 0-10)
+cpus_arg=()
+if [[ -n "${CPUS:-}" ]]; then
+    echo "CPUs per task: $CPUS"
+    cpus_arg=(--cpus-per-task="$CPUS")
+fi
+sbatch --time="$walltime" "${cpus_arg[@]}" --job-name="$name" --array="$array" hpc/submit_array.sh "$reg"
