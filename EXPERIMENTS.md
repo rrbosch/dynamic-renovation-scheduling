@@ -1858,6 +1858,25 @@ Run log (seeds 42-43 = classification, not ranking; "laptop" = Windows, `C:\Prog
 - Test suite: 591 passed, 4 skipped.
 - Run plan: `RL Paper/notes/snellius-run-plan-2026-12-08.md`.
 
+**Paper experiments after RL Paper decision #35 (2026-12-08, built, NOT dispatched).**
+Experiment 1 = Sioux Falls (sf20g, sf38g); Experiment 2 = Bcn (= BcnMixed, Gamma: bcnmixed20g/40g/80g); Markov out.
+- Generators:
+  - `configs/gen_paper_exp.py` -> registries `exp1_sf` (70 PPO), `exp2_bcn20` (30 PPO), `exp2_dur` (40: CV 0.1/0.3
+    duration twins of bcnmixed20g, floors + heuristics + T/PADC_CO_T). Bcn40/80 are built after the d_init screen
+    (`hpc/screen_bcn.sh`, `experiments/screen_dinit.py`, then `--screen-floors` / `--install`).
+  - Extensions: `--extend` (`training.continue_from`).
+  - `configs/gen_r5.py`: R5 wraps after training.
+- Every PPO arm: actor x critic factorial (+ PADC_ALL_T on SF), seeds 42-46, 48 h of training, snapshots every
+  30 min to 12 h then every 2 h, zone guard on (Robbert: on every policy except R5's root decision search).
+- New code:
+  - R5 per-step search-time budget (Robbert's design, cumulative, early stop) and the zone guard inside the
+    rollouts (`agents/rollout.py`).
+  - Zone guard for the coordination actor.
+  - PPO continuation loader.
+  - `hpc/submit.sh` takes `CPUS`.
+- Tests: `test_rollout_time_guard`, `test_coord_zone_guard`, `test_ppo_continuation`.
+- Plan, dispatch and fetch commands: `RL Paper/notes/snellius-run-plan-2026-12-08.md`.
+
 **exp6 (planned, RL Paper decision #25).** If exp5 shows a winning arm, exp6 reruns it with stochastic renovation
 durations (exp5 has sigma_h = 0 in every bcn instance, i.e. deterministic durations). Form open: Wiener drift +
 volatility (`mdp.py` drift branch with sigma_h > 0) or the markov twin's geometric `markov_renovation_step`.
