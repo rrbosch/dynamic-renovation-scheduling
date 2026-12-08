@@ -1060,15 +1060,16 @@ class Trainer:
         tail_epochs = int(self.config.T_tail / env.config.dt)
         eval_length = env.config.T + tail_epochs
         if self.config.n_workers > 1:
-            from multiprocessing import get_context
             args_list = [
                 (agent, env.config, env.network, self._tap_backend,
                  self.seed, i, eval_length, "gate")
                 for i in range(n)
             ]
-            ctx = get_context('spawn')
-            with ctx.Pool(processes=self.config.n_workers, initializer=_init_worker) as pool:
-                costs = [c for _, c, _ in pool.imap_unordered(_run_eval_episode, args_list)]
+            # robust_imap_unordered: a worker killed from outside (OOM) raises WorkerLostError
+            # instead of hanging the pool until the walltime (2026-11-13).
+            from training.robust_pool import robust_imap_unordered
+            costs = [c for _, c, _ in robust_imap_unordered(_run_eval_episode, args_list,
+                                                             self.config.n_workers, _init_worker)]
             return float(np.mean(costs))
         from env.travel_model import pause_tracking
         costs = []
@@ -1198,7 +1199,6 @@ class Trainer:
         episodes = []
 
         if self.config.n_workers > 1:
-            from multiprocessing import get_context
             # Shared-CRN evaluation: each episode env is keyed on
             # ("evaluation", self.eval_seed, episode_idx) inside the worker.
             args_list = [
@@ -1206,17 +1206,22 @@ class Trainer:
                  self.eval_seed, completed + i, eval_length)
                 for i in range(remaining)
             ]
-            ctx = get_context('spawn')
             _by_idx: dict[int, tuple[float, list]] = {}
-            with ctx.Pool(processes=self.config.n_workers, initializer=_init_worker) as pool:
-                for ep_idx, cost, ep_data in tqdm(
-                    pool.imap_unordered(_run_eval_episode, args_list),
-                    total=remaining, desc="Evaluating", unit="ep",
-                ):
-                    if save_episodes:
-                        self.logger.append_episode(ep_idx, ep_data)
-                        self.logger.append_agent_metrics(ep_idx, ep_data)
-                    _by_idx[ep_idx] = (cost, ep_data)
+            # robust_imap_unordered (2026-11-13): if a worker dies (e.g. the cgroup OOM killer),
+            # its episode is reported as lost, the other episodes finish and are saved, and
+            # WorkerLostError is raised at the end, instead of multiprocessing.Pool hanging on
+            # the lost task until the walltime. Fill the holes with hpc/resume_missing_eval.py.
+            from training.robust_pool import robust_imap_unordered
+            for ep_idx, cost, ep_data in tqdm(
+                robust_imap_unordered(_run_eval_episode, args_list, self.config.n_workers,
+                                      _init_worker, labels=[f'episode {completed + i}'
+                                                            for i in range(remaining)]),
+                total=remaining, desc="Evaluating", unit="ep",
+            ):
+                if save_episodes:
+                    self.logger.append_episode(ep_idx, ep_data)
+                    self.logger.append_agent_metrics(ep_idx, ep_data)
+                _by_idx[ep_idx] = (cost, ep_data)
             # Return in CRN-episode order (imap_unordered yields completion order):
             # downstream per-episode artifacts (eval_summary.csv, action traces) index
             # by list position, and paired cross-run comparisons depend on position i
