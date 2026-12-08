@@ -10,7 +10,7 @@ from env.degradation import (gamma_step, markov_degrade_step,
                              markov_renovation_step, wiener_step)
 from env.noise import keyed_philox
 from env.tap import TAPSolver
-from env.travel_model import closure_config
+from env.travel_model import closure_config, nominal_baseline_tstt
 
 
 # ---------------------------------------------------------------------------
@@ -68,6 +68,16 @@ class EnvConfig:
     # env.degradation.markov_hazard_table.
     markov_hazard: str = 'uniform'
     markov_hazard_ratio: float = 1.0      # 'geometric' only: p(1)/p(0)
+    # Markov renovation progress when any sigma_h > 0: 'geometric' (default:
+    # memoryless completion, h carries no progress signal) or 'wiener' (the
+    # gamma family's drift + diffusion progress, observable remaining work h;
+    # synthesis paper D29). Instance-level key `markov_renovation`.
+    markov_renovation: str = 'geometric'
+    # Renovation progress noise: 'calendar' (default: epoch t's eps drives whatever
+    # renovation runs at t) or 'project' (the k-th renovation of an asset draws its
+    # own stream, so its duration does not depend on its start epoch; synthesis
+    # paper D30, env.renovation.ProgressNoiseSource). Instance key `renovation_noise`.
+    renovation_noise: str = 'calendar'
     # Semi-deterministic dynamics blend: per-asset degradation increment =
     # det_blend * E[increment] + (1-det_blend) * sampled increment (Wiener
     # diffusion scaled by 1-det_blend). Two roles, one field (composition rule,
@@ -152,18 +162,16 @@ class InfraEnv:
         # becomes the default base seed used when a caller does not pass one.
         self._base_seed = int(rng_seed)
         self._noise_gen: Optional[np.random.Generator] = None  # transition noise (per episode)
+        self._progress = None   # project-indexed progress tracker (renovation_noise='project')
         self._reset_gen: Optional[np.random.Generator] = None  # d_init sampling (per episode)
         self._episode_ready = False   # True after begin_episode(), until consumed by reset()
         self._auto_ep = 0             # counter for the auto-begin fallback
         self._t = 0
 
-        # Pre-compute baseline travel cost: full nominal capacities, no ongoing projects
-        net = network
-        bl_flows = tap_fn.solve(net.nominal_capacities)
-        bl_tt = net.free_flow_tt * (
-            1.0 + net.bpr_beta * (bl_flows / np.maximum(net.nominal_capacities, 1e-9)) ** net.bpr_nu
-        )
-        self._c_travel_baseline = float(np.sum(bl_flows * bl_tt))
+        # Pre-compute baseline travel cost: full nominal capacities, no ongoing projects,
+        # solved at the strict BASELINE_REL_GAP whatever tolerance the solver runs at
+        # (a loose baseline biased every travel cost by a constant; see travel_model).
+        self._c_travel_baseline = nominal_baseline_tstt(network, tap_fn)
         self.last_cost_breakdown = (0.0, 0.0, 0.0)  # (c_travel, c_maint, c_risk)
         # Optional NAIVE-ADDITIVE travel mode (PPO curriculum, item 4). When set to
         # (ct_ren, ct_res) — per-asset marginal single-closure travel costs (€, already
@@ -227,6 +235,14 @@ class InfraEnv:
         self._reset_gen = keyed_philox("reset", phase, seed, int(episode_idx))
         self._episode_ready = True
         self._phase = phase
+        self._progress = None
+        if self.config.renovation_noise == 'project':
+            from env.renovation import ProgressNoiseSource
+            self._progress = ProgressNoiseSource(phase, seed, int(episode_idx),
+                                                 self.config.n_assets).tracker()
+        elif self.config.renovation_noise != 'calendar':
+            raise ValueError(f"unknown renovation_noise {self.config.renovation_noise!r} "
+                             f"(expected 'calendar' | 'project')")
 
     # ------------------------------------------------------------------
     # Reset
@@ -264,6 +280,9 @@ class InfraEnv:
         Allows rollout agents to fork from a checkpoint using env.step() if
         needed, instead of deepcopying the environment.
         """
+        if self.config.renovation_noise != 'calendar':
+            raise NotImplementedError('set_state cannot restore project-indexed '
+                                      'progress noise (renovation_noise=project)')
         self._t = t
 
     # ------------------------------------------------------------------
@@ -317,6 +336,8 @@ class InfraEnv:
             self._episode_ready = False
         n = cfg.n_assets
         noise = (self._noise_gen.random(n), self._noise_gen.standard_normal(n))
+        if self._progress is not None:            # project-indexed progress (D30)
+            noise = (noise[0], self._progress.draw(state.h, state_post.h, noise[1]))
         next_state, _ = self.stochastic_transition(state_post, self._t + 1, noise)
         self._t += 1
         next_state.t = self._t
@@ -478,6 +499,10 @@ class InfraEnv:
                 # Geometric completion would reintroduce the variance the
                 # generation explicitly removed.
                 h_new = wiener_step(s_post.h, cfg.mu_h, 0.0, cfg.dt, eps)
+            elif cfg.markov_renovation == 'wiener':
+                # Wiener progress, as gamma_wiener (synthesis paper D29).
+                h_new = wiener_step(s_post.h, cfg.mu_h, cfg.sigma_h, cfg.dt, eps,
+                                    det_blend=cfg.det_blend)
             else:
                 # NOTE: geometric completion has no meaningful det_blend
                 # (Bernoulli event; h carries no progress signal) — unblended.

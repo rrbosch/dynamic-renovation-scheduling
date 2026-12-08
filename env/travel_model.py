@@ -48,6 +48,37 @@ def closure_config(state) -> np.ndarray:
     return np.where(under_ren, 2, np.where(state.ell > 0, 1, 0)).astype(np.uint8)
 
 
+# Relative-gap tolerance of the nominal (no-closure) baseline solve. The baseline is one
+# constant subtracted from every travel cost, so its convergence error is a constant
+# per-step bias: a cold Barcelona solve at 1e-2 reads 1,369,777 veh-min vs 1,365,513 at
+# 1e-3 (-1.395 M EUR/step on every strict-tolerance step at tcf 10). The baseline is now
+# always solved at least this strictly, whatever tolerance the TAP was built or later set
+# at (bug found 2026-11-08, fixed 2026-12-08). 1e-3 = the strict evaluation default, so
+# every env built at the strict default keeps its old baseline bit-identically (1e-5
+# differs by +207 veh-min, 0.2 % of an episode, inside the 1e-3 solver noise).
+BASELINE_REL_GAP = 1e-3
+
+
+def nominal_baseline_tstt(network, tap_fn, rel_gap: float = BASELINE_REL_GAP) -> float:
+    """Total system travel time (veh-min) at nominal capacities, solved at `rel_gap`
+    (or the solver's own tolerance if that is stricter). The solver's tolerance is
+    restored afterwards; solvers without set_rel_gap (NullTAP) solve as they are."""
+    cur = getattr(tap_fn, 'rel_gap_tol', None)
+    switch = cur is not None and hasattr(tap_fn, 'set_rel_gap') and float(cur) > rel_gap
+    if switch:
+        tap_fn.set_rel_gap(float(rel_gap))
+    try:
+        flows = tap_fn.solve(network.nominal_capacities)
+    finally:
+        if switch:
+            tap_fn.set_rel_gap(float(cur))
+    tt = network.free_flow_tt * (
+        1.0 + network.bpr_beta
+        * (flows / np.maximum(network.nominal_capacities, 1e-9)) ** network.bpr_nu
+    )
+    return float(np.sum(flows * tt))
+
+
 def capacities_from_config(network, kappa: np.ndarray,
                            eta_ren: float, eta_load: float) -> np.ndarray:
     """Effective edge capacities (E,) for a closure config κ.
@@ -132,12 +163,7 @@ class ExactTravel(TravelCostModel):
         self.traffic_cost_factor = float(traffic_cost_factor)
         self.dt = float(dt)
         if baseline_travel_time is None:
-            bl_flows = tap_fn.solve(network.nominal_capacities)
-            bl_tt = network.free_flow_tt * (
-                1.0 + network.bpr_beta
-                * (bl_flows / np.maximum(network.nominal_capacities, 1e-9)) ** network.bpr_nu
-            )
-            baseline_travel_time = float(np.sum(bl_flows * bl_tt))
+            baseline_travel_time = nominal_baseline_tstt(network, tap_fn)
         self._baseline = float(baseline_travel_time)
 
     @classmethod
