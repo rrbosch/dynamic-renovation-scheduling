@@ -1,0 +1,21 @@
+{
+  "network": "barcelona",
+  "tap_backend": "algb",
+  "seed": 42,
+  "instance": "instances/synthesis/instance_syn_bcn20_markov_cv05_dur40.json",
+  "training": {
+    "n_episodes": 1,
+    "n_eval_episodes": 16,
+    "final_eval_episodes": 16,
+    "n_workers": 16,
+    "eval_seed": 42
+  },
+  "agent": {
+    "agent_type": "clairvoyant",
+    "extra": {
+      "use_dp": true,
+      "time_budget_s": 421200
+    }
+  },
+  "run_name": "syn5/bcn20_markov_cv05_dur40_PI-DP"
+}

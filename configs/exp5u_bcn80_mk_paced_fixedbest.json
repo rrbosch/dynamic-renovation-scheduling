@@ -1,0 +1,36 @@
+{
+  "network": "barcelona",
+  "tap_backend": "algb",
+  "seed": 42,
+  "instance": "instances/instance_bcn80_mk.json",
+  "training": {
+    "time_budget": 60,
+    "early_stopping_seconds": 60,
+    "n_workers": 1,
+    "eval_seed": 42,
+    "tap_cache_size": 50000,
+    "final_eval_episodes": 50,
+    "validation_eval_episodes": 10,
+    "validation_seed_offset": 1000
+  },
+  "agent": {
+    "agent_type": "optuna_heuristic",
+    "extra": {
+      "heuristic_type": "paced",
+      "n_tuning_episodes": 1,
+      "param_space": {
+        "threshold": {
+          "type": "float",
+          "low": 0.9117641317106808,
+          "high": 0.9117641317106808
+        },
+        "pace_threshold": {
+          "type": "float",
+          "low": 0.16367466917380089,
+          "high": 0.16367466917380089
+        }
+      }
+    }
+  },
+  "run_name": "exp5_untuned/bcn80_mk_paced_fixedbest"
+}

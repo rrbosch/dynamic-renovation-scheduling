@@ -1,0 +1,41 @@
+{
+  "network": "barcelona",
+  "tap_backend": "algb",
+  "seed": 42,
+  "instance": "instances/instance_bcn20_mk.json",
+  "training": {
+    "time_budget": 60,
+    "early_stopping_seconds": 60,
+    "n_workers": 1,
+    "eval_seed": 42,
+    "tap_cache_size": 50000,
+    "final_eval_episodes": 50,
+    "validation_eval_episodes": 10,
+    "validation_seed_offset": 1000
+  },
+  "agent": {
+    "agent_type": "optuna_heuristic",
+    "extra": {
+      "heuristic_type": "netconcurrency",
+      "n_tuning_episodes": 1,
+      "param_space": {
+        "threshold": {
+          "type": "float",
+          "low": 0.6033484569362393,
+          "high": 0.6033484569362393
+        },
+        "max_concurrent": {
+          "type": "int",
+          "low": 12,
+          "high": 12
+        },
+        "spread_penalty": {
+          "type": "float",
+          "low": 0.6220693280770644,
+          "high": 0.6220693280770644
+        }
+      }
+    }
+  },
+  "run_name": "exp5_untuned/bcn20_mk_netconcurrency_fixedbest"
+}

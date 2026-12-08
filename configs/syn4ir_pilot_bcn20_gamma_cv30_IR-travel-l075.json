@@ -1,0 +1,23 @@
+{
+  "network": "barcelona",
+  "tap_backend": "algb",
+  "seed": 42,
+  "instance": "instances/synthesis/instance_syn_bcn20_gamma_cv30.json",
+  "training": {
+    "n_episodes": 1,
+    "n_eval_episodes": 4,
+    "final_eval_episodes": 4,
+    "n_workers": 4,
+    "eval_seed": 1042
+  },
+  "agent": {
+    "agent_type": "clairvoyant",
+    "extra": {
+      "use_dp": true,
+      "time_budget_s": 86400,
+      "ir_penalty": "travel",
+      "ir_lambda": 0.75
+    }
+  },
+  "run_name": "syn4ir_pilot/bcn20_gamma_cv30_IR-travel-l075"
+}
