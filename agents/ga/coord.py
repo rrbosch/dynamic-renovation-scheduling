@@ -41,7 +41,7 @@ import numpy as np
 
 from agents.clairvoyant import _asset_params, perasset_dp
 from agents.ga.analytical_dp import AnalyticalProposer
-from agents.ga.seed import asset_penalty_lut
+from agents.ga.seed import closure_context, context_lut
 from agents.ga.simulate import closure_trajectory
 
 _NONE = 0
@@ -122,7 +122,7 @@ def coordinate_descent(
         u0, eps0 = noises[0]
     else:                                    # classes depend on the genome and h/ell/r only
         u0, eps0 = np.full((H, N), 0.5), np.zeros((H, N))
-    kappa = closure_trajectory(env, root, X, u0, eps0)
+    kappa = closure_context(env, root, X, u0, eps0)    # (H, N) or (H, N, 3) marginals (D29)
     params = [_asset_params(cfg, i) for i in range(N)] if proposals in ('ce', 'both') else None
     proposer = AnalyticalProposer(cfg, root, H) if proposals in ('analytical', 'both') else None
     sweeps = accepted = n_prop = lut_solves = 0
@@ -139,7 +139,7 @@ def coordinate_descent(
             hit = memo.get(key)
             if hit is not None:
                 return hit
-        lut, st = asset_penalty_lut(kappa, i, cache, f1, lookup, gate_mape)
+        lut, st = context_lut(kappa, i, cache, f1, lookup, gate_mape)
         lut_solves += st['exact_solves']
         cols = []
         if proposer is not None:
@@ -178,7 +178,7 @@ def coordinate_descent(
             nonlocal_t_change[0] = time.monotonic()
             X, fit = cands[j], fits[j]
             accepted += 1
-            kappa = closure_trajectory(env, root, X, u0, eps0)
+            kappa = closure_context(env, root, X, u0, eps0)
             return True
         return False
 

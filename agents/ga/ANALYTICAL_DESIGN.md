@@ -41,6 +41,27 @@ class marginals become non-degenerate and the travel term needs the product-of-m
 scenario enumeration of the paper's D5 (roughly 4–16 patterns per epoch at duration CV
 0.2); the machinery below is unchanged.
 
+**Random durations (BUILT 2026-10-26, synthesis D29; `agents/ga/analytical_random.py`).**
+`simulate_analytical` dispatches to it whenever an effective sigma_h (× (1 − det_blend) on the
+Wiener paths) is positive.
+- **Why it stays exact.** While an asset renovates, every intent is projected out and its condition is
+  frozen, so the completion time has a plan-independent law `f(m)` (`env/renovation.py::progress_pmf`,
+  from h = 1 and from the root's h0). A completion resets the asset completely.
+- **Per column, entry masses.** The entry mass at each renovate gene and the completion masses `q[s]`
+  come from one pass over the genes.
+- **Per column, segments.** Each free branch's construction + risk is a segment from a fresh start,
+  priced by a kernel refactored from §2's recursion. It is memoised per asset by the offsets of the
+  first repair / first restrict and the segment length.
+- **Per column, class marginals.** Renovating via survival sums; restricted via difference arrays.
+- **Travel.** The joint pattern per epoch is the product of the marginals, enumerated best first to
+  covered mass 1 − `analytical_pattern_eps` or `analytical_pattern_cap` patterns, and renormalised
+  (weights stay linear).
+- **Proposals.** `AnalyticalProposer` runs a DP over renovate-gene epochs with the completion pmf.
+  CD / seeds price their LUTs against the other assets' class marginals
+  (`seed.asset_penalty_lut_marg`).
+- **Tests** (`tests/test_duration_axis.py`): Monte Carlo agreement of cost, class marginals and pattern
+  weights; the σ = 0 run of the new path equals the code below to 1e-9.
+
 ## 2. The risk term through the failure counter
 
 Env semantics (`InfraEnv.maint_risk_cost`, `stochastic_transition`): risk at pre-decision
@@ -181,7 +202,7 @@ an open question logged in the synthesis paper's `status.md`.
    `test_evaluate_runs_at_instance_blend_*`. This evaluator reads the same field, so it
    propagates the true blend automatically.
 4. Duration uncertainty (σ_h > 0): per-asset class marginals + product enumeration with a
-   cap on the travel side; the risk machinery here is unaffected.
+   cap on the travel side; the risk machinery here is unaffected. BUILT 2026-10-26 (§1, D29).
 
 ## Validation on the evaluation harness (syn1, 2026-10-12)
 

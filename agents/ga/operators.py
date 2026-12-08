@@ -279,7 +279,10 @@ class DPColumnMutation:
         self.lut_exact_solves = 0
 
     def unseen_patterns(self, kappa: np.ndarray, i: int) -> int:
-        """Patterns the (3, H) LUT of asset ``i`` would have to price without a cached value."""
+        """Patterns the (3, H) LUT of asset ``i`` would have to price without a cached value
+        (class marginals under random durations, D29: not counted — the guard is skipped)."""
+        if kappa.ndim == 3:
+            return 0
         n = 0
         for k in range(3):
             rows = kappa.copy(); rows[:, i] = k
@@ -290,12 +293,11 @@ class DPColumnMutation:
     def column(self, g: np.ndarray, i: int) -> np.ndarray | None:
         """The DP best response of asset ``i`` to the other columns of ``g``; None when the
         guard declines (gate closed and more than ``max_solves`` patterns to solve)."""
-        from agents.ga.seed import asset_penalty_lut
-        from agents.ga.simulate import closure_trajectory
-        kappa = closure_trajectory(self.env, self.root, g, self.u0, self.eps0)
+        from agents.ga.seed import closure_context, context_lut
+        kappa = closure_context(self.env, self.root, g, self.u0, self.eps0)
         if self.max_solves and self.lookup in ('gated', 'exact') and                 not (self.lookup == 'gated' and self.cache.pricer_ready(self.gate_mape)) and                 self.unseen_patterns(kappa, i) > self.max_solves:
             return None
-        lut, st = asset_penalty_lut(kappa, i, self.cache, self.f1, self.lookup, self.gate_mape)
+        lut, st = context_lut(kappa, i, self.cache, self.f1, self.lookup, self.gate_mape)
         self.lut_exact_solves += st['exact_solves']
         if self.proposer is not None:
             return self.proposer.column(i, lut)

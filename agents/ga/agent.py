@@ -137,6 +137,7 @@ class GAPlannerAgent(Agent):
         self._last_trigger = 'none'
         self._nerv: list[float] = []
         self._init_snap: dict | None = None      # shared t=0 solve (init_snapshot.py)
+        self._round_rho = 1.0                    # planning discount of the last round
         # Pattern store + surrogate persist across episodes within a process
         # (values are a pure function of network + config; the surrogate only
         # gets better with more cached patterns).
@@ -170,6 +171,16 @@ class GAPlannerAgent(Agent):
         self._n_skipped = 0
         self._last_trigger = 'none'
         self._nerv = []
+        # deadline rule (reopt_gen_skip_frac): moving averages of generation / memetic-phase
+        # wall time, re-opt rounds only, per episode
+        self._gen_ema = None
+        self._mem_ema = None
+        self._n_gen_deadline_stops = 0
+        self._n_mem_deadline_skips = 0
+        # plan_log: absolute plan in force and the latest round's diff (agents/ga/plan_log.py)
+        self._plan_abs = None
+        self._plan_diff = ''
+        self._plan_diff_t = -1
         if cfg.reopt_policy in ('event', 'hybrid'):
             self._event_band = event_band(env.config, cfg.reopt_event_band)
             self._event_prior = trigger_rate_formula(env.config, self._event_band,
@@ -275,6 +286,8 @@ class GAPlannerAgent(Agent):
                 self.step_metrics['ga_reopt_skipped'] = self._n_skipped
             self._prev_state = state.copy()
             a = self._plan[t - self._plan_t0].astype(int)
+            if self.cfg.plan_log:               # this epoch's round as a diff ('' when no round ran)
+                self.step_metrics['ga_plan_diff'] = self._plan_diff if self._plan_diff_t == t else ''
         feas = env.feasible_actions(state)
         return np.where(feas[np.arange(n), a], a, InfraEnv.ACTION_NONE)
 
@@ -289,10 +302,11 @@ class GAPlannerAgent(Agent):
                                f"does not apply to this episode")
         self._plan = np.asarray(snap['plan']).copy()
         self._plan_t0 = 0
+        self._log_plan(0)
         self._elite_genomes = [np.asarray(g).copy() for g in snap['elites']]
         self._sched.record(0, snap['used_init_s'])
         self._last_trigger = 'initial'
-        self.step_metrics = {**snap['step_metrics'], 'ga_init_shared': True,
+        self.step_metrics = {**snap['step_metrics'], 'ga_init_shared': True, 'ga_plan_discount': 1.0,
                              'ga_budget_used_init_s': snap['used_init_s']}
         self._init_snap = None          # the big objects now live on the agent
 
@@ -396,7 +410,9 @@ class GAPlannerAgent(Agent):
     def _optimize(self, root: State, t0: int, rb: RoundBudget, bank=None) -> None:
         """One optimization round at the search TAP accuracy (the paper's loose
         1 % gap); the env's strict gap is restored on exit so the harness's own
-        steps, the clairvoyant's final simulation and the bounds stay exact."""
+        steps, the clairvoyant's final simulation and the bounds stay exact.
+        Likewise for the planning discount (plan_discount): the round sees an env
+        config with gamma * rho, and the true config is restored on exit."""
         cfg = self.cfg
         tap = getattr(self._env, 'tap_fn', None)
         strict = getattr(tap, 'rel_gap_tol', None)
@@ -404,8 +420,15 @@ class GAPlannerAgent(Agent):
                  and hasattr(tap, 'set_rel_gap') and cfg.search_tap_rel_gap > strict)
         if relax:
             tap.set_rel_gap(cfg.search_tap_rel_gap)
+        true_cfg = self._env.config
+        self._round_rho = (cfg.plan_discount if cfg.plan_discount != 1.0 and
+                           (cfg.plan_discount_scope == 'all' or t0 > 0) else 1.0)
+        if self._round_rho != 1.0:
+            import dataclasses
+            self._env.config = dataclasses.replace(true_cfg, gamma=true_cfg.gamma * self._round_rho)
         t_round = time.monotonic()
         try:
+            self._maybe_compact_table(t0)
             if t0 > 0 and cfg.reopt_method in ('cd', 'gcd') and self._plan is not None:
                 self._cd_round_impl(root, t0, rb)        # descent only, no generations
             else:
@@ -413,6 +436,7 @@ class GAPlannerAgent(Agent):
         finally:
             if relax:
                 tap.set_rel_gap(strict)
+            self._env.config = true_cfg
             # Charge the wall-clock actually spent (incl. the overrun of the
             # last generation) to the round's pool — later rounds are budgeted
             # from what remains (budget.py).
@@ -420,6 +444,18 @@ class GAPlannerAgent(Agent):
             self.step_metrics['ga_budget_used_reopt_s'] = self._sched.used_reopt
             self.step_metrics['ga_budget_remaining_reopt_s'] = self._sched.remaining_reopt
             self.step_metrics['ga_rounds'] = self._sched.n_rounds
+
+    def _maybe_compact_table(self, t0: int) -> None:
+        """Re-opt rounds only: drop the pattern table's unsolved rows once there are more
+        than ``cfg.table_compact_rows`` (patterns.PatternCostCache.compact_table). Charged
+        to the round; logged as ga_table_rows / ga_table_dropped."""
+        cache, n_max = self._cache, int(self.cfg.table_compact_rows)
+        dropped = 0
+        if t0 > 0 and n_max > 0 and cache is not None and len(self._table) - len(cache) > n_max:
+            dropped = cache.compact_table()
+            from agents.ga.analytical_random import forget_table
+            forget_table(self._table)
+        self._table_dropped = getattr(self, '_table_dropped', 0) + dropped
 
     def _optimize_impl(self, root: State, t0: int, rb: RoundBudget, bank=None) -> None:
         cfg = self.cfg
@@ -460,10 +496,20 @@ class GAPlannerAgent(Agent):
         t_improve = time.monotonic()                 # time of the last strict improvement
         cd_only = (t0 == 0 and cfg.init_method == 'cd')   # syn3: CD t=0 plan, no generations
         memetic_on = cfg.memetic and (cfg.memetic_scope == 'all' or t0 > 0)
+        # deadline rule (2026-11-13, Robbert): in re-opt rounds, do not start a generation or a
+        # memetic phase expected not to fit (remaining < skip_frac x its moving average)
+        deadline_rule = t0 > 0 and rb.seconds is not None and cfg.reopt_gen_skip_frac > 0.0
+        ema_a = cfg.reopt_gen_ema_alpha
         while not cd_only and not rb.exhausted(gens) and not self._polish_due(rb):
             if cfg.stall_seconds and rb.seconds is not None and \
-                    time.monotonic() - t_improve >= cfg.stall_seconds:
-                break                                # plan unchanged for stall_seconds
+                    time.monotonic() - t_improve >= cfg.stall_seconds and \
+                    stall >= cfg.stall_min_generations:
+                break                                # plan unchanged for stall_seconds (and generations)
+            if deadline_rule and self._gen_ema is not None and \
+                    rb.remaining_s() < cfg.reopt_gen_skip_frac * self._gen_ema:
+                self._n_gen_deadline_stops += 1
+                break                                # the next generation would overrun the round
+            t_gen = time.monotonic()
             if not analytic:
                 n_t = n_schedule(rb.frac_elapsed(gens), cfg.n_min, cfg.n_max)
                 if n_t > n_cur:
@@ -490,9 +536,20 @@ class GAPlannerAgent(Agent):
             survivors.sort(key=lambda i: i.fitness)
             pop = survivors[:cfg.pop_size]
             gens += 1
+            if deadline_rule:
+                dt = time.monotonic() - t_gen
+                self._gen_ema = dt if self._gen_ema is None else (1 - ema_a) * self._gen_ema + ema_a * dt
             if memetic_on and gens % cfg.memetic_every == 0:
-                if self._memetic_phase(pop, root, bank, ev, rb, mem):
-                    pop.sort(key=lambda i: i.fitness)
+                if deadline_rule and self._mem_ema is not None and \
+                        rb.remaining_s() < cfg.reopt_gen_skip_frac * self._mem_ema:
+                    self._n_mem_deadline_skips += 1          # the phase would overrun the round
+                else:
+                    t_mem, d0 = time.monotonic(), mem.descents
+                    if self._memetic_phase(pop, root, bank, ev, rb, mem):
+                        pop.sort(key=lambda i: i.fitness)
+                    if deadline_rule and mem.descents > d0:  # gated / empty phases are not timed
+                        dt = time.monotonic() - t_mem
+                        self._mem_ema = dt if self._mem_ema is None else (1 - ema_a) * self._mem_ema + ema_a * dt
             if pop[0].fitness < best - 1e-9 * max(1.0, abs(best)):
                 best = pop[0].fitness
                 stall = 0
@@ -525,6 +582,10 @@ class GAPlannerAgent(Agent):
             'ga_settled': ev.n_settled,
             'ga_censored': ev.n_censored,
             'ga_round_seconds': time.monotonic() - t_start,
+            'ga_gen_ema_s': self._gen_ema if self._gen_ema is not None else 0.0,
+            'ga_memetic_ema_s': self._mem_ema if self._mem_ema is not None else 0.0,
+            'ga_gen_deadline_stops': self._n_gen_deadline_stops,
+            'ga_memetic_deadline_skips': self._n_mem_deadline_skips,
             **{k: v for k, v in seed_stats.items() if k != 'seed_kinds'},
         })
 
@@ -545,6 +606,22 @@ class GAPlannerAgent(Agent):
             out.update({f'ga_mut_p_{n}': float(p[k]) for k, n in enumerate(names)})
         return out
 
+    def _log_plan(self, t0: int) -> None:
+        """plan_log: diff of the plan just installed at ``t0`` against the plan in force
+        before it, on absolute epochs (agents/ga/plan_log.py); reported by act()."""
+        if not self.cfg.plan_log:
+            return
+        from agents.ga.plan_log import encode_diff
+        n = self._env.config.n_assets
+        if getattr(self, '_plan_abs', None) is None or self._plan_abs.shape != (self._horizon, n):
+            self._plan_abs = np.zeros((self._horizon, n), dtype=np.uint8)
+        new = self._plan_abs.copy()
+        k = min(len(self._plan), self._horizon - t0)
+        new[t0:t0 + k] = np.asarray(self._plan[:k], dtype=np.uint8)
+        self._plan_diff = encode_diff(self._plan_abs, new, t0)
+        self._plan_diff_t = t0
+        self._plan_abs = new
+
     def _commit_plan(self, root: State, t0: int, genome: np.ndarray, fitness: float,
                      elites: list, cd: CDResult | None, extra: dict) -> None:
         """Install the round's plan (nervousness vs the previous plan, elites for
@@ -557,6 +634,7 @@ class GAPlannerAgent(Agent):
             self._nerv.append(nervousness(self._plan[k:k + W], genome[:W]))
         self._plan = genome
         self._plan_t0 = t0
+        self._log_plan(t0)
         self._elite_genomes = list(elites)
         sur = self._surrogate
         self.step_metrics = {
@@ -570,8 +648,11 @@ class GAPlannerAgent(Agent):
             'ga_nervousness_last': (self._nerv[-1] if self._nerv else 0.0),
             'ga_nervousness_mean': (float(np.mean(self._nerv)) if self._nerv else 0.0),
             'ga_round_t': t0,
+            'ga_plan_discount': self._round_rho,
             'ga_best_fitness': float(fitness),
             'ga_cache_patterns': len(self._cache),
+            'ga_table_rows': len(self._table),
+            'ga_table_dropped': getattr(self, '_table_dropped', 0),
             'ga_cache_solves': self._cache.n_solves,
             'ga_surrogate_fits': (sur.n_fits if sur is not None else 0),
             'ga_pricer_mape': self._cache.pricer_mape,
@@ -852,7 +933,9 @@ class GAPlannerAgent(Agent):
         genomes = np.stack([ind.genome for ind in inds])
         if self.cfg.mode == 'analytical':
             res = simulate_analytical(genomes, root, self._env.config, self._table,
-                                  self._f1_lut, self.cfg.analytical_repair_bins)
+                                      self._f1_lut, self.cfg.analytical_repair_bins,
+                                      self.cfg.analytical_pattern_cap,
+                                      self.cfg.analytical_pattern_eps)
         else:
             res = simulate_batch(genomes, root, bank, lo, hi, self._env.config,
                                  self._table, self._f1_lut)

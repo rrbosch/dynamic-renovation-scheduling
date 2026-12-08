@@ -6,8 +6,9 @@ the static GA evaluates a fixed intent plan by propagating the *belief* over
 each asset's hidden condition analytically instead of averaging sampled
 scenarios (SAA). Derivation and rationale: agents/ga/ANALYTICAL_DESIGN.md.
 
-Precondition (checked): deterministic renovation durations — every sigma_h ==
-0 (markov twins then use the deterministic-drift completion). For a fixed plan
+Deterministic renovation durations (every effective sigma_h == 0; markov twins
+then use the deterministic-drift completion) run the code below. Random durations
+(D29) dispatch to agents/ga/analytical_random.py. For a fixed plan
 from a known root state this makes
 
 * the executed actions, the (h, ell, r) trajectory and hence the closure
@@ -59,13 +60,9 @@ _RESTRICT = InfraEnv.ACTION_RESTRICT
 
 
 def check_analytical_preconditions(cfg) -> None:
-    """Raise unless the EnvConfig admits the analytic evaluation."""
-    sig = np.asarray(cfg.sigma_h, dtype=float)
-    if not np.all(sig == 0.0):
-        raise ValueError(
-            "analytical mode requires deterministic renovation durations (every "
-            "sigma_h == 0; synthesis-paper decision D15) — got max sigma_h = "
-            f"{float(sig.max()):g}")
+    """Raise unless the EnvConfig admits the analytic evaluation. Random renovation
+    durations (any sigma_h > 0) are evaluated by agents/ga/analytical_random.py
+    (synthesis paper D29; before 2026-10-26 they were rejected, D15)."""
     blend = float(getattr(cfg, 'det_blend', 0.0))
     if str(getattr(cfg, 'dynamics', 'gamma_wiener')) == 'markov' and blend != 0.0:
         raise NotImplementedError(
@@ -204,6 +201,8 @@ def simulate_analytical(
     table: PatternTable,
     f1_lut: tuple[np.ndarray, np.ndarray],
     repair_bins: int = 48,
+    pattern_cap: int = 16,
+    pattern_eps: float = 0.01,
 ) -> SimResult:
     """Expected discounted maint+risk, deterministic pattern weights and
     per-asset attribution of intended plans ``genomes`` (B, H, N) from ``root``.
@@ -214,6 +213,10 @@ def simulate_analytical(
     failure counter.
     """
     check_analytical_preconditions(cfg)
+    from agents.ga.analytical_random import durations_random, simulate_analytical_random
+    if durations_random(cfg):
+        return simulate_analytical_random(genomes, root, cfg, table, f1_lut, repair_bins,
+                                          pattern_cap, pattern_eps)
     genomes = np.asarray(genomes)
     B, H, N = genomes.shape
     dyn = Dynamics.from_config(cfg)

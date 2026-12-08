@@ -182,7 +182,7 @@ def simulate_batch(
                             sl.incr0[:, k, :][None, :, :])
             d_new = np.minimum(1.0, d_post + incr)
         d_new = np.where(h_post > 0.0, d_post, d_new)   # frozen under renovation
-        if not markov:
+        if not markov or dyn.wiener_ren:
             wiener = -dyn.mu_dt + dyn.sig_sqdt * sl.eps[:, k, :]      # (S, N)
             h_new = np.where(h_post > 0.0, h_post + wiener[None, :, :], h_post)
         elif dyn.geometric_ren:

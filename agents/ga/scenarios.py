@@ -55,6 +55,7 @@ class Dynamics:
     mu_dt: np.ndarray         # (N,) mu_h*dt
     sig_sqdt: np.ndarray      # (N,) sigma_h*sqrt(dt)
     q_geo: np.ndarray         # (N,) min(mu_h*dt, 1): geometric completion prob
+    wiener_ren: bool = False  # markov + markov_renovation 'wiener' (D29): Wiener progress
 
     @classmethod
     def from_config(cls, cfg) -> 'Dynamics':
@@ -73,12 +74,14 @@ class Dynamics:
         if kind == 'markov':
             ptab = markov_hazard_table(K, dt, e_fail, hazard,
                                        float(getattr(cfg, 'markov_hazard_ratio', 1.0)))
-        geo = kind == 'markov' and not bool(np.all(sig == 0.0))
+        wiener = kind == 'markov' and str(getattr(cfg, 'markov_renovation',
+                                                  'geometric')) == 'wiener'
+        geo = kind == 'markov' and not bool(np.all(sig == 0.0)) and not wiener
         return cls(kind=kind, K=K, hazard=hazard, f=f,
                    a0=np.maximum(alpha0 * dt, 1e-12),
                    a1=np.maximum(f * alpha0 * dt, 1e-12), beta=beta, ptab=ptab,
                    geometric_ren=geo, mu_dt=mu * dt, sig_sqdt=sig * np.sqrt(dt),
-                   q_geo=np.minimum(mu * dt, 1.0))
+                   q_geo=np.minimum(mu * dt, 1.0), wiener_ren=wiener)
 
     def markov_pc(self, d: np.ndarray, ell: np.ndarray) -> np.ndarray:
         """Clamped advance probability at condition ``d`` under restriction
@@ -171,6 +174,9 @@ class ReplayBank(_Bank):
         super().__init__(env.config, horizon)
         u, eps, d_init = replay_episode_noise(env, phase, int(episode_idx),
                                               int(base_seed), int(horizon))
+        if not isinstance(eps, np.ndarray):
+            raise NotImplementedError('GA clairvoyant mode under project-indexed progress '
+                                      'noise (renovation_noise=project, D30)')
         self.d_init = d_init
         self._append(u[None, :, :], eps[None, :, :])
 

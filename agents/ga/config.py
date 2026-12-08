@@ -90,6 +90,13 @@ class GAConfig:
                         plan; descent: no accepted column — the descent also stops
                         when a full pass finds no improving neighbour). 0 = off.
                         Wall-clock budgets only.
+    stall_min_generations  the GA's time stall fires only once at least this many
+                        consecutive generations have also run without a strict
+                        improvement (Robbert, 2026-11-02: "over an hour and >= 2
+                        iterations"; syn5's random-duration t=0 solves stopped after
+                        3-7 generations because one generation outlasted the 60-min
+                        stall). 0 = time alone (the syn1-syn6 rule). The descent is
+                        unaffected: a pass without an accepted column ends it anyway.
 
     Scenarios (SAA only; DESIGN.md §2.2, §2.6)
     ------------------------------------------
@@ -125,6 +132,14 @@ class GAConfig:
                         MAPE keeps measuring the deployed pricer (10; 0 = no audit).
                         Patterns with more closures than any training pattern are
                         always solved exactly (support guard).
+    plan_log            write every round's plan to agent_metrics.csv as a diff against the
+                        previous plan (column ga_plan_diff, agents/ga/plan_log.py; False).
+                        Logging only: no effect on the search; not part of the t=0 round.
+    table_compact_rows  at the start of a re-opt round (t > 0), drop the pattern table's
+                        unsolved patterns once there are more than this many (300 000;
+                        0 = never). Under random durations every enumerated pattern is
+                        registered and the table grew to millions of rows per worker
+                        (syn5/syn7 MA1 OOM kills, 2026-11-13). Not part of the t=0 round.
     surrogate_quantile  pinball-loss quantile alpha of the XGBoost estimator
                         for uncached patterns (paper's dominant variant: 0.2).
     surrogate_min_train first fit once this many exact pattern costs are cached
@@ -218,6 +233,15 @@ class GAConfig:
                         best seed, no generations — the CD t=0 plan of syn3). 'cd' needs
                         cd_sweeps >= 1 and a deterministic fitness.
     memetic_top         plans descended per phase (best distinct, not yet descended).
+    reopt_gen_skip_frac, reopt_gen_ema_alpha  deadline rule for re-opt rounds (t > 0;
+                        2026-11-13): exponentially weighted averages (weight alpha on the
+                        newest, 0.1) of the wall time of a generation and of a memetic phase
+                        are kept per episode. A generation is not started (the round ends)
+                        when the round's remaining time is below skip_frac x the average
+                        generation time; a memetic phase is skipped when it is below
+                        skip_frac x the average phase time (0.5; 0 = off, rounds then stop
+                        only at the next generation boundary as before). Not part of the
+                        t=0 round.
     mut_dp              add the descent's move to the mutation pool (2026-10-19):
                         one asset's whole column replaced by its per-asset DP best
                         response to the other columns (operators.DPColumnMutation;
@@ -238,6 +262,16 @@ class GAConfig:
                         condition first), 'intervention' (earliest planned
                         intervention first) or 'random'.
     reopt_method        (see above) also accepts 'gcd': descent rounds in greedy mode.
+    plan_discount       rho in (0, 1]: the planner discounts with rho * gamma per epoch
+                        instead of the env's gamma (Robbert, 2026-10-30: a tuned cost
+                        function approximation of the OLFC objective, Powell 2019). The
+                        open-loop tail prices the far future as if the plan were never
+                        revised; rho < 1 shrinks that weight. Every evaluator, seed and
+                        descent proposal of an affected round sees the planning gamma;
+                        realized costs keep the true gamma. 1.0 = the plain OLFC.
+                        ga_best_fitness of an affected round is the rho-discounted cost.
+    plan_discount_scope 'reopt' (default): rho applies to re-optimisation rounds only,
+                        so the arm shares the plain t=0 snapshot; 'all': also t=0.
 
     Belief mode (ANALYTICAL_DESIGN.md §3)
     ---------------------------------
@@ -274,6 +308,7 @@ class GAConfig:
     reopt_generations: int = 2
     stall_generations: int = 0
     stall_seconds: float = 0.0
+    stall_min_generations: int = 0
     # --- scenarios (saa) ---
     n_min: int = 10
     n_max: int = 200
@@ -293,6 +328,8 @@ class GAConfig:
     surrogate_max_depth: int = 8
     surrogate_gate_mape: float = 0.25
     surrogate_audit_every: int = 10
+    table_compact_rows: int = 300_000
+    plan_log: bool = False
     # --- seeding ---
     n_constructive_seeds: int = 2
     seed_lookup: str = 'gated'
@@ -308,6 +345,10 @@ class GAConfig:
     attribution_bias: bool = True
     # --- belief ---
     analytical_repair_bins: int = 16
+    # random renovation durations (D29, agents/ga/analytical_random.py): joint closure
+    # patterns per epoch enumerated best first until covered mass >= 1 - eps or cap (D5)
+    analytical_pattern_cap: int = 16
+    analytical_pattern_eps: float = 0.01
     # --- coordinate descent (coord.py) ---
     cd_sweeps: int = 0
     cd_polish: bool = True
@@ -320,11 +361,16 @@ class GAConfig:
     memetic: bool = False
     memetic_every: int = 5
     memetic_top: int = 3
+    reopt_gen_skip_frac: float = 0.5
+    reopt_gen_ema_alpha: float = 0.1
     memetic_scope: str = 'all'
     init_method: str = 'ga'
     mut_dp: bool = False
     mut_dp_max_per_gen: int = 0
     mut_dp_max_solves: int = 25
+    # --- planning discount (tuned OLFC objective, 2026-10-30) ---
+    plan_discount: float = 1.0
+    plan_discount_scope: str = 'reopt'
     # --- clairvoyant ---
     report_bounds: bool = True
 
@@ -334,6 +380,8 @@ class GAConfig:
         if self.mode not in ('saa', 'analytical', 'clairvoyant'):
             raise ValueError(f"mode must be 'saa', 'analytical' or 'clairvoyant', "
                              f"got {self.mode!r}")
+        if self.analytical_pattern_cap < 1 or not (0.0 <= self.analytical_pattern_eps < 1.0):
+            raise ValueError("analytical_pattern_cap must be >= 1 and analytical_pattern_eps in [0, 1)")
         if self.analytical_repair_bins < 2:
             raise ValueError(f"analytical_repair_bins must be >= 2, got {self.analytical_repair_bins}")
         if self.budget_mode not in ('wallclock', 'generations'):
@@ -375,6 +423,12 @@ class GAConfig:
             raise ValueError("surrogate_gate_mape must be in (0, 1]")
         if self.surrogate_audit_every < 0:
             raise ValueError("surrogate_audit_every must be >= 0")
+        if self.table_compact_rows < 0:
+            raise ValueError("table_compact_rows must be >= 0")
+        if self.reopt_gen_skip_frac < 0.0:
+            raise ValueError("reopt_gen_skip_frac must be >= 0")
+        if not (0.0 < self.reopt_gen_ema_alpha <= 1.0):
+            raise ValueError("reopt_gen_ema_alpha must be in (0, 1]")
         # --- coordinate descent ---
         if self.cd_sweeps < 0:
             raise ValueError("cd_sweeps must be >= 0 (0 = off)")
@@ -423,8 +477,18 @@ class GAConfig:
             raise ValueError("mut_dp_max_solves must be >= 0 (0 = no guard)")
         if self.stall_seconds < 0.0:
             raise ValueError("stall_seconds must be >= 0 (0 = off)")
+        if self.stall_min_generations < 0:
+            raise ValueError("stall_min_generations must be >= 0 (0 = time alone)")
         if self.search_tap_rel_gap < 0.0:
             raise ValueError("search_tap_rel_gap must be >= 0")
+        if not (0.0 < self.plan_discount <= 1.0):
+            raise ValueError(f"plan_discount must be in (0, 1], got {self.plan_discount}")
+        if self.plan_discount_scope not in ('all', 'reopt'):
+            raise ValueError(f"plan_discount_scope must be 'all' or 'reopt', "
+                             f"got {self.plan_discount_scope!r}")
+        if self.mode == 'clairvoyant' and self.plan_discount != 1.0:
+            raise ValueError("plan_discount applies to the non-anticipative modes only "
+                             "(the clairvoyant optimises the realized cost)")
 
     @classmethod
     def extra_keys(cls) -> set:

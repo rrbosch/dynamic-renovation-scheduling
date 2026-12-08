@@ -30,7 +30,8 @@ _NON_SEARCH = {'reopt_every', 'budget_alloc', 'min_round_budget_s', 'init_plan_p
                'reopt_policy', 'reopt_event_threshold', 'reopt_event_band',
                'reopt_event_lead', 'reopt_event_prior_epochs', 'nervousness_window',
                'reopt_generations', 'report_bounds', 'total_budget_s', 'init_frac',
-               'reopt_method'}          # what a re-opt round does: not part of the t=0 round
+               'reopt_method', 'table_compact_rows',
+               'reopt_gen_skip_frac', 'reopt_gen_ema_alpha', 'plan_log'}   # re-opt rounds only: not part of the t=0 round
 
 _ENV_FIELDS = ('n_assets', 'dt', 'T', 'gamma', 'd_fail', 'd_init', 'alpha0', 'beta', 'mu_h',
                'sigma_h', 'c_ren', 'c_rep', 'asset_lengths_m', 'delta_repair', 'eta_ren',
@@ -53,6 +54,9 @@ def search_fingerprint(cfg, seed: int) -> dict:
     # memetic phases confined to re-opt rounds do not touch the t=0 round (syn3, 2026-10-20)
     if getattr(cfg, 'memetic_scope', 'all') == 'reopt' or not getattr(cfg, 'memetic', False):
         fp = {k: v for k, v in fp.items() if not k.startswith('memetic')}
+    # a planning discount confined to re-opt rounds does not touch the t=0 round (2026-10-30)
+    if getattr(cfg, 'plan_discount_scope', 'reopt') == 'reopt' or getattr(cfg, 'plan_discount', 1.0) == 1.0:
+        fp = {k: v for k, v in fp.items() if not k.startswith('plan_discount')}
     fp['seed'] = int(seed)
     if cfg.budget_mode == 'generations':
         fp['init_budget'] = ('generations', int(cfg.init_generations))

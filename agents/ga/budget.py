@@ -135,6 +135,12 @@ class RoundBudget:
             return gens_done >= self.generations
         return (time.monotonic() - self._t_start) >= self.seconds
 
+    def remaining_s(self) -> float | None:
+        """Wall-clock seconds left in a seconds-budget round (None for generation budgets)."""
+        if self.seconds is None:
+            return None
+        return self.seconds - (time.monotonic() - self._t_start)
+
     def frac_elapsed(self, gens_done: int) -> float:
         """Elapsed fraction in [0, 1] — drives the scenario-count schedule.
 

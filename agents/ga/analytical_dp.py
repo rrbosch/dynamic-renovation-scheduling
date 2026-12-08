@@ -29,7 +29,9 @@ import numpy as np
 from env.mdp import InfraEnv
 from agents.clairvoyant import _asset_params, _markov_grid, _markov_pc, _nearest_bins
 from agents.ga.analytical import blended_exceed
+from agents.ga.analytical_random import completion_pmf, durations_random, survival
 from agents.ga.scenarios import Dynamics
+from env.renovation import deterministic_duration
 
 _NONE, _RENOVATE = InfraEnv.ACTION_NONE, InfraEnv.ACTION_RENOVATE
 
@@ -52,11 +54,21 @@ class AnalyticalProposer:
         self.c_ren = np.asarray(cfg.c_ren, float)
         self.gamma = float(cfg.gamma)
         mu_dt = np.broadcast_to(np.asarray(dyn.mu_dt, float), (N,))
-        self.dur = np.array([int(np.ceil(1.0 / m - 1e-12)) for m in mu_dt])     # epochs under renovation
+        # epochs under renovation, by the env's float arithmetic (ceil(1/mu_dt) can be one
+        # short, e.g. mu_dt = 0.1 needs 11; no instance in the repo is affected, 2026-10-26)
+        self.dur = np.array([deterministic_duration(m) for m in mu_dt])
         d0 = np.asarray(root.d, float); h0 = np.asarray(root.h, float)
         ell0 = np.asarray(root.ell, float); nf0 = np.asarray(root.n_fail, float)
-        self.lock = np.array([int(np.ceil(h0[i] / mu_dt[i] - 1e-12)) if h0[i] > 0 else 0
+        self.lock = np.array([deterministic_duration(mu_dt[i], h0[i]) if h0[i] > 0 else 0
                               for i in range(N)])
+        # random durations (D29): completion pmfs from h = 1 and from the root's h0
+        self.random = durations_random(cfg)
+        if self.random:
+            self.f = [completion_pmf(cfg, i, 1.0, H) for i in range(N)]
+            self.S = [survival(f) for f in self.f]
+            self.f0 = [completion_pmf(cfg, i, float(h0[i]), H) if h0[i] > 0 else None
+                       for i in range(N)]
+            self.S0 = [survival(f) if f is not None else None for f in self.f0]
         self.carry = np.where((d0 >= d_fail) & (h0 == 0.0), nf0, 0.0)
         m = np.arange(1, H + 1, dtype=float)                                  # increments 1..H
         self.P_fresh = np.zeros((N, H + 1))        # P(fail after m increments | fresh), index m
@@ -100,9 +112,134 @@ class AnalyticalProposer:
         self.R_root = np.cumsum(self.P_root, axis=1) + self.carry[:, None]
         self.gpow = self.gamma ** np.arange(H + 1)
 
+    # ------------------------------------------------------------------
+    # Random durations (D29): DP over the renovate-gene epochs
+    # ------------------------------------------------------------------
+    #
+    # A column sends every free branch to "the first renovate gene at or after its start",
+    # so a policy over random cycle starts is not representable; the DP is over the epoch
+    # t of a renovate gene instead: W(t) = expected cost from a renovation started at t
+    # (class-2 travel while it runs, then the fresh branch to the next gene t' and W(t')).
+    # The next gene is assumed to find the asset free: branches still renovating at t'
+    # (mass P(tau > t' - t)) are priced as if they had completed — exact when genes are
+    # spaced beyond the duration support, an approximation for proposals otherwise
+    # (acceptance is on the exact analytical fitness).
+
+    def _psi(self, R: np.ndarray) -> np.ndarray:
+        """Psi[L] = sum_{n=0}^{L} gamma^n R[n] (risk of a branch's first L+1 free epochs)."""
+        return np.cumsum(self.gpow[:len(R)] * R)
+
+    def _branch_rows(self, f: np.ndarray, t: int, ru: float, cum0: np.ndarray,
+                     psi: np.ndarray):
+        """Expected cost of the fresh branches after a renovation started at t (completion
+        pmf f) up to a next gene at t' (vector over t' = t+1..H-1, risk at t' included) and
+        for 'never again' (open to the horizon)."""
+        H, g = self.H, self.gpow
+        if H - t - 1 <= 0:                                        # no epoch after t
+            return np.zeros(0), 0.0
+        m = np.arange(1, H - t)                                   # completion offsets
+        s = t + m                                                 # free from epoch s
+        a = f[1:H - t] * g[s]                                     # f(s - t) gamma^s
+        # risk: sum_s a_s ru Psi(t' - s), s <= t'  (convolution over the offset)
+        conv = np.convolve(a, psi[:H - t - 1])[:H - t - 1] * ru  # index j <-> t' = t+1+j
+        F = np.cumsum(f[1:H - t])                                 # P(tau <= t' - t)
+        fc = np.cumsum(f[1:H - t] * cum0[s])                      # sum_{s<=t'} f cum0[s]
+        tp = np.arange(t + 1, H)
+        trav = cum0[tp] * F - fc                                  # class-0 travel s..t'-1
+        rows = conv + trav
+        # open: every branch runs to the horizon
+        open_cost = float(np.dot(a, psi[H - 1 - s]) * ru + np.dot(f[1:H - t], cum0[H] - cum0[s]))
+        return rows, open_cost
+
+    def _column_random(self, i: int, lut: np.ndarray, return_value: bool = False):
+        H, g = self.H, self.gpow
+        ru = float(self.risk_unit[i]); c_ren = float(self.c_ren[i])
+        tp0 = np.asarray(lut[0], float); tp2 = np.asarray(lut[2], float)
+        cum0 = np.concatenate([[0.0], np.cumsum(g[:H] * tp0)])
+        f, S = self.f[i], self.S[i]
+        psi = self._psi(self.R_fresh[i][:H])
+        W = np.zeros(H)
+        nxt = np.full(H, -1, dtype=int)
+        for t in range(H - 1, -1, -1):
+            trav2 = float(np.dot(g[t:H] * S[:H - t], tp2[t:H]))
+            best, arg = np.inf, -1
+            if t < H - 1:
+                rows, open_cost = self._branch_rows(f, t, ru, cum0, psi)
+                cand = rows + g[t + 1:H] * c_ren + W[t + 1:H]
+                j = int(np.argmin(cand))
+                best, arg = open_cost, -1
+                if cand[j] < best - 1e-9 * max(1.0, abs(best)):
+                    best, arg = float(cand[j]), t + 1 + j
+            else:
+                best = 0.0
+            W[t] = trav2 + best
+            nxt[t] = arg
+        # root
+        col = np.full(H, _NONE, dtype=np.uint8)
+        if self.f0[i] is not None:                       # root renovation in progress
+            f0, S0 = self.f0[i], self.S0[i]
+            value = float(np.dot(g[:H] * S0[:H], tp2[:H]))
+            rows, open_cost = self._branch_rows(f0, 0, ru, cum0, psi)
+            first = -1
+            if rows.size:
+                cand = rows + g[1:H] * c_ren + W[1:H]
+                j = int(np.argmin(cand))
+                if cand[j] < open_cost - 1e-9 * max(1.0, abs(open_cost)):
+                    first = 1 + j
+            value += float(cand[first - 1]) if first >= 0 else open_cost
+        else:
+            Rr = self.R_root[i][:H]
+            risk_cum = np.cumsum(g[:H] * Rr) * ru                   # risk 0..t inclusive
+            open_cost = float(risk_cum[H - 1] + cum0[H])
+            cand = risk_cum + cum0[:H] + g[:H] * c_ren + W
+            j = int(np.argmin(cand))
+            first = j if cand[j] < open_cost - 1e-9 * max(1.0, abs(open_cost)) else -1
+            value = float(cand[j]) if first >= 0 else open_cost
+        t = first
+        while t >= 0:
+            col[t] = _RENOVATE
+            t = int(nxt[t])
+        return (col, value) if return_value else col
+
+    def column_cost_random(self, i: int, col: np.ndarray, lut: np.ndarray) -> float:
+        """The random-duration DP's objective for a given renovate-only column (genes are
+        assumed to find the asset free) — for tests against simulate_analytical."""
+        H, g = self.H, self.gpow
+        ru = float(self.risk_unit[i]); c_ren = float(self.c_ren[i])
+        tp0 = np.asarray(lut[0], float); tp2 = np.asarray(lut[2], float)
+        cum0 = np.concatenate([[0.0], np.cumsum(g[:H] * tp0)])
+        psi = self._psi(self.R_fresh[i][:H])
+        genes = [int(t) for t in np.flatnonzero(np.asarray(col) == _RENOVATE)]
+
+        def tail(f, t, rest):
+            """Cost of the fresh branches after a renovation started at t, then the genes
+            in ``rest``."""
+            if t >= H - 1:
+                return 0.0
+            rows, open_cost = self._branch_rows(f, t, ru, cum0, psi)
+            if not rest:
+                return open_cost
+            t2 = rest[0]
+            return (rows[t2 - t - 1] + g[t2] * c_ren
+                    + float(np.dot(g[t2:H] * self.S[i][:H - t2], tp2[t2:H]))
+                    + tail(self.f[i], t2, rest[1:]))
+
+        if self.f0[i] is not None:
+            return float(np.dot(g[:H] * self.S0[i][:H], tp2[:H])) + tail(self.f0[i], 0, genes)
+        Rr = self.R_root[i][:H]
+        risk_cum = np.cumsum(g[:H] * Rr) * ru
+        if not genes:
+            return float(risk_cum[H - 1] + cum0[H])
+        t1 = genes[0]
+        return float(risk_cum[t1] + cum0[t1] + g[t1] * c_ren
+                     + np.dot(g[t1:H] * self.S[i][:H - t1], tp2[t1:H])
+                     + tail(self.f[i], t1, genes[1:]))
+
     def column(self, i: int, lut: np.ndarray) -> np.ndarray:
         """Belief-optimal renovate-only column for asset ``i``; ``lut`` (3, H) is the
         undiscounted per-class travel penalty (classes 0 and 2 are used)."""
+        if self.random:
+            return self._column_random(i, lut)
         H, g, D = self.H, self.gpow, int(self.dur[i])
         ru = float(self.risk_unit[i]); c_ren = float(self.c_ren[i])
         tp0 = np.asarray(lut[0], float); tp2 = np.asarray(lut[2], float)

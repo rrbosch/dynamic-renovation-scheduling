@@ -40,7 +40,7 @@ import agents.ga.seed as seed_mod
 def _make_env(seed: int = 0, T: int = 8, backend: str = 'null',
               dynamics: str = 'gamma_wiener', hazard: str = 'escalating',
               sigma_h: float = 0.12, K: int = 4, ratio: float = 1.0,
-              d_init=None) -> InfraEnv:
+              d_init=None, markov_renovation: str = 'geometric') -> InfraEnv:
     network = load_sioux_falls(n_assets=4)
     cfg = EnvConfig(
         d_init=None if d_init is None else np.asarray(d_init, dtype=float),
@@ -62,6 +62,7 @@ def _make_env(seed: int = 0, T: int = 8, backend: str = 'null',
         markov_n_states=K,
         markov_hazard=hazard,
         markov_hazard_ratio=ratio,
+        markov_renovation=markov_renovation,
     )
     return InfraEnv(network, make_tap(network, backend=backend), cfg, rng_seed=seed)
 
@@ -162,13 +163,16 @@ def test_simulate_batch_matches_env_methods(root_kind):
     _check_sim_vs_reference(env, root, t0, _random_genomes(rng, 5, H, N))
 
 
-@pytest.mark.parametrize('hazard,sigma_h', [('escalating', 0.0), ('uniform', 0.0),
-                                            ('escalating', 0.3)])
-def test_simulate_batch_matches_env_markov(hazard, sigma_h):
-    """Markov chain (uniform/escalating hazard, deterministic-drift or geometric
-    renovation), mid-episode root with an off-grid condition (after repair) and
-    a renovating asset."""
-    env = _make_env(T=8, dynamics='markov', hazard=hazard, sigma_h=sigma_h)
+@pytest.mark.parametrize('hazard,sigma_h,ren', [('escalating', 0.0, 'geometric'),
+                                                ('uniform', 0.0, 'geometric'),
+                                                ('escalating', 0.3, 'geometric'),
+                                                ('escalating', 0.3, 'wiener')])
+def test_simulate_batch_matches_env_markov(hazard, sigma_h, ren):
+    """Markov chain (uniform/escalating hazard, deterministic-drift, geometric or
+    Wiener renovation), mid-episode root with an off-grid condition (after repair)
+    and a renovating asset."""
+    env = _make_env(T=8, dynamics='markov', hazard=hazard, sigma_h=sigma_h,
+                    markov_renovation=ren)
     H, N = 12, env.config.n_assets
     rng = np.random.default_rng(11)
     root = State(d=np.array([0.25, 0.65, 1.0, 0.5]),
@@ -538,13 +542,13 @@ def test_constructive_seed_places_assets_in_permutation_order(monkeypatch):
 
     cache = PatternCostCache(table, _Solver(), None)
     partial_plans = []
-    real = seed_mod.closure_trajectory
+    real = seed_mod.closure_context          # classes, or class marginals under random durations
 
     def spy(env_, root_, genome, u_, eps_):
         partial_plans.append(genome.copy())
         return real(env_, root_, genome, u_, eps_)
 
-    monkeypatch.setattr(seed_mod, 'closure_trajectory', spy)
+    monkeypatch.setattr(seed_mod, 'closure_context', spy)
     rng = np.random.default_rng(5)
     f1 = AdditiveTravel(*_CT)
     X, stats = build_constructive_seed(env, root, H, u, eps, cache, f1, rng,
@@ -831,16 +835,13 @@ def test_gamma_repair_atoms_mass_and_mean():
 
 
 def test_belief_preconditions():
+    # random durations (sigma_h > 0) are evaluated since D29 (agents/ga/analytical_random.py)
     env = _make_env(T=8, sigma_h=0.12)
-    with pytest.raises(ValueError):
-        check_analytical_preconditions(env.config)
+    check_analytical_preconditions(env.config)
     env_mk = _make_env(T=8, dynamics='markov', sigma_h=0.0)
     check_analytical_preconditions(env_mk.config)
     with pytest.raises(NotImplementedError):
         check_analytical_preconditions(dataclasses.replace(env_mk.config, det_blend=0.5))
-    with pytest.raises(ValueError):
-        GAPlannerAgent(_fast_cfg(mode='analytical'), seed=0).on_episode_start(
-            'evaluation', 0, 0, env, 10)
 
 
 @pytest.mark.parametrize('dynamics', ['gamma_wiener', 'markov'])
@@ -1233,6 +1234,28 @@ def test_stall_seconds_stops_ga_round_and_descent():
     res2 = coordinate_descent(env2, root, g0, noises, cache, f1, never, np.random.default_rng(0),
                               fitness=f0, max_sweeps=10)
     assert res2.converged and res2.sweeps == 1
+
+
+def test_stall_min_generations_requires_both_time_and_generations():
+    """2026-11-02 rule "over an hour and >= 2 iterations": with a stall window shorter than one
+    generation the time-only rule ends the round after at most one generation; with
+    stall_min_generations=2 it runs at least two non-improving generations first. The new field
+    leaves the snapshot fingerprint untouched at its default."""
+    import dataclasses
+    from agents.ga.init_snapshot import search_fingerprint
+    env = _make_env(T=8, dynamics='markov', sigma_h=0.0, K=4)
+    base = _fast_cfg(mode='analytical', budget_mode='wallclock', total_budget_s=600.0, init_frac=0.5,
+                     reopt_every=100, stall_generations=0, stall_seconds=1e-6, min_round_budget_s=0.0)
+    gens = {}
+    for k in (0, 2, 5):
+        agent = GAPlannerAgent(dataclasses.replace(base, stall_min_generations=k), seed=3)
+        _run_episode(agent, env, 0, 4)
+        gens[k] = agent.step_metrics['ga_generations']
+    assert gens[0] <= 1 and gens[2] >= 2 and gens[5] >= 5
+    with pytest.raises(ValueError, match='stall_min_generations'):
+        GAConfig(mode='analytical', stall_min_generations=-1)
+    assert 'stall_min_generations' in search_fingerprint(base, 3)
+    assert search_fingerprint(base, 3)['stall_min_generations'] == 0
 
 
 def test_init_snapshot_accepts_older_fingerprint(tmp_path):
@@ -1630,12 +1653,12 @@ def test_coordinate_descent_memo_skips_unchanged_contexts(monkeypatch):
     assert r1.converged and len(memo) >= N
     assert all(isinstance(k, tuple) and len(k) == 2 for k in memo)
     n_keys, calls = len(memo), {'n': 0}
-    real = coord_mod.asset_penalty_lut
+    real = coord_mod.context_lut              # asset_penalty_lut, or its marginal variant (D29)
 
     def spy(*a, **k):
         calls['n'] += 1
         return real(*a, **k)
-    monkeypatch.setattr(coord_mod, 'asset_penalty_lut', spy)
+    monkeypatch.setattr(coord_mod, 'context_lut', spy)
     r2 = coordinate_descent(env, root, r1.genome, [], cache, f1, evaluate, np.random.default_rng(2),
                             max_sweeps=5, lookup='exact', memo=memo)
     assert calls['n'] == 0 and len(memo) == n_keys
@@ -1818,3 +1841,70 @@ def test_clairvoyant_logs_lower_bounds():
     m = agent.step_metrics
     assert m['ga_lb0'] is not None and m['ga_lb0'] <= agent.last_solution_cost + 1e-6
     assert 'ga_lb_cache' in m and 'ga_lb_cache_valid' in m
+
+
+# ---------------------------------------------------------------------------
+# Planning discount: tuned OLFC objective (plan_discount; 2026-10-30)
+# ---------------------------------------------------------------------------
+
+def test_plan_discount_config_validation():
+    for bad in (0.0, -0.5, 1.01):
+        with pytest.raises(ValueError, match='plan_discount'):
+            GAConfig(mode='analytical', plan_discount=bad)
+    with pytest.raises(ValueError, match='plan_discount_scope'):
+        GAConfig(mode='analytical', plan_discount_scope='t0')
+    with pytest.raises(ValueError, match='non-anticipative'):
+        GAConfig(mode='clairvoyant', plan_discount=0.9)
+
+
+@pytest.mark.parametrize('scope', ['reopt', 'all'])
+def test_plan_discount_rounds_see_planning_gamma(monkeypatch, scope):
+    """Every evaluation and descent of an affected round sees gamma * rho; the env's
+    own config (realized costs) keeps the true gamma; scope 'reopt' leaves t=0 alone."""
+    import agents.ga.agent as agent_mod
+    seen = []                                          # (round t, gamma seen)
+    sim, cd = agent_mod.simulate_analytical, agent_mod.coordinate_descent
+
+    def sim_spy(genomes, root, cfg, *a, **k):
+        seen.append((int(root.t), float(cfg.gamma)))
+        return sim(genomes, root, cfg, *a, **k)
+
+    def cd_spy(env, root, *a, **k):
+        seen.append((int(root.t), float(env.config.gamma)))
+        return cd(env, root, *a, **k)
+
+    monkeypatch.setattr(agent_mod, 'simulate_analytical', sim_spy)
+    monkeypatch.setattr(agent_mod, 'coordinate_descent', cd_spy)
+    env = _make_env(T=8, dynamics='markov', sigma_h=0.0, K=4)
+    g = env.config.gamma
+    cfg = _fast_cfg(mode='analytical', reopt_every=1, reopt_method='cd', cd_sweeps=1,
+                    plan_discount=0.8, plan_discount_scope=scope)
+    agent = GAPlannerAgent(cfg, seed=5)
+    _run_episode(agent, env, 0, 6)
+    assert env.config.gamma == g                        # restored after every round
+    assert {t for t, _ in seen} == set(range(6))
+    for t, gam in seen:
+        want = g if (t == 0 and scope == 'reopt') else g * 0.8
+        assert gam == pytest.approx(want, rel=0, abs=1e-15), (t, gam)
+    assert agent.step_metrics['ga_plan_discount'] == 0.8
+
+
+def test_plan_discount_reopt_scope_shares_the_t0_snapshot(tmp_path):
+    """rho in re-opt rounds only: the arm loads the plain arms' t=0 snapshot (same plan);
+    rho also at t=0 changes the t=0 problem, so that snapshot is refused."""
+    env = _make_env(T=8, dynamics='markov', sigma_h=0.0, K=4, d_init=_D0)
+    snap = tmp_path / 'init.pkl'
+    cfg = _fast_cfg(mode='analytical', reopt_every=1, reopt_method='cd', cd_sweeps=1)
+    ref = _solve_t0_snapshot(env, cfg, snap)
+    c = dataclasses.replace(cfg, init_plan_path=str(snap), plan_discount=0.9)
+    agent = GAPlannerAgent(c, seed=7)
+    env.begin_episode('evaluation', 1, 0)
+    root = env.reset()
+    agent.on_episode_start('evaluation', 1, 0, env, 10)
+    agent.act(root)
+    np.testing.assert_array_equal(agent._plan, ref._plan)
+    _run_episode(agent, env, 1, 10)
+    assert agent.step_metrics['ga_plan_discount'] == 0.9
+    bad = dataclasses.replace(c, plan_discount_scope='all')
+    with pytest.raises(ValueError, match='plan_discount'):
+        GAPlannerAgent(bad, seed=7).on_episode_start('evaluation', 1, 0, env, 10)

@@ -28,22 +28,50 @@ class PatternTable:
     the EVH baseline definition — it is never solved.
     """
 
+    # Rows live in ONE growing uint8 matrix (capacity doubling) instead of one small
+    # ndarray per pattern (2026-11-13): ~274 -> ~140 B per pattern. Under random
+    # durations every enumerated pattern is registered (millions per episode), and the
+    # table is pickled into every t=0 snapshot that each eval worker loads, so this was
+    # a main term of the syn5/syn7 MA1 OOM kills. Ids, keys and order are unchanged.
+
     def __init__(self, n_assets: int):
         self.n_assets = int(n_assets)
         zero = np.zeros(self.n_assets, dtype=np.uint8)
         self._ids: dict[bytes, int] = {zero.tobytes(): 0}
-        self._rows: list[np.ndarray] = [zero]
+        self._buf = np.zeros((1024, self.n_assets), dtype=np.uint8)
+        self._n = 1
+
+    def __setstate__(self, state):
+        """Old pickles (snapshots written before 2026-11-13) store ``_rows`` as a list."""
+        rows = state.pop('_rows', None)
+        self.__dict__.update(state)
+        if rows is not None:
+            n = len(rows)
+            self._buf = np.zeros((max(1024, n), self.n_assets), dtype=np.uint8)
+            if n:
+                self._buf[:n] = np.stack(rows)
+            self._n = n
+
+    def __getstate__(self):
+        state = dict(self.__dict__)
+        state['_buf'] = self._buf[:self._n].copy()       # no spare capacity in pickles
+        return state
 
     def __len__(self) -> int:
-        return len(self._rows)
+        return self._n
 
     def id_for(self, row: np.ndarray) -> int:
         key = row.tobytes()
         gid = self._ids.get(key)
         if gid is None:
-            gid = len(self._rows)
+            gid = self._n
+            if gid >= self._buf.shape[0]:
+                grown = np.zeros((2 * self._buf.shape[0], self.n_assets), dtype=np.uint8)
+                grown[:gid] = self._buf[:gid]
+                self._buf = grown
+            self._buf[gid] = row
             self._ids[key] = gid
-            self._rows.append(np.array(row, dtype=np.uint8, copy=True))
+            self._n = gid + 1
         return gid
 
     def ids_for(self, rows: np.ndarray) -> np.ndarray:
@@ -51,11 +79,32 @@ class PatternTable:
                         dtype=np.int64)
 
     def row(self, gid: int) -> np.ndarray:
-        return self._rows[gid]
+        if not 0 <= gid < self._n:
+            raise IndexError(gid)
+        return self._buf[gid].copy()
 
     def rows(self, gids: np.ndarray) -> np.ndarray:
         """(len(gids), N) uint8 matrix of the requested patterns."""
-        return np.stack([self._rows[g] for g in gids])
+        g = np.asarray(gids, dtype=np.int64).reshape(-1)
+        if g.size and (g.min() < 0 or g.max() >= self._n):
+            raise IndexError('pattern id out of range')
+        return self._buf[g] if g.size else np.zeros((0, self.n_assets), dtype=np.uint8)
+
+    def compact(self, keep: np.ndarray) -> np.ndarray:
+        """Keep only the patterns ``keep`` (id 0 always kept), renumbered 0..k-1 in their
+        current order. Returns old -> new ids (-1 for dropped). The caller must remap or
+        drop every structure holding old ids (``PatternCostCache.compact_table``)."""
+        keep = np.unique(np.concatenate([[0], np.asarray(keep, dtype=np.int64)]))
+        remap = np.full(self._n, -1, dtype=np.int64)
+        remap[keep] = np.arange(keep.size)
+        rows = self._buf[keep]
+        self._buf = np.zeros((max(1024, 2 * keep.size), self.n_assets), dtype=np.uint8)
+        self._buf[:keep.size] = rows
+        self._n = int(keep.size)
+        # filter the existing dict: keeps each key's original bytes (callers may register
+        # rows of another dtype) and its insertion order
+        self._ids = {k: int(remap[g]) for k, g in self._ids.items() if remap[g] >= 0}
+        return remap
 
 
 class PatternCostCache:
@@ -124,6 +173,21 @@ class PatternCostCache:
                 self.recent_ape.append(abs(pred - v) / v)
             self.refit_if_due()
         return v
+
+    def compact_table(self) -> int:
+        """Drop the table's unsolved patterns and renumber the solved ones (2026-11-13).
+
+        Under random durations every enumerated pattern is registered, but only the solved
+        ones (the keys of ``_values``) carry information across rounds; the rest are ids of
+        candidates that were bounded or discarded. Solved patterns keep their relative order
+        and their insertion order in ``_values`` (the surrogates' training order). The caller
+        must drop every other structure holding old ids (the analytical-random pattern
+        memo; a round's population is rebuilt from genomes). Returns the rows dropped."""
+        before = len(self.table)
+        keep = np.fromiter(self._values.keys(), dtype=np.int64, count=len(self._values))
+        remap = self.table.compact(keep)
+        self._values = {int(remap[g]): v for g, v in self._values.items()}
+        return before - len(self.table)
 
     def training_data(self) -> tuple[np.ndarray, np.ndarray]:
         gids = np.array([g for g in self._values if g != 0], dtype=np.int64)
