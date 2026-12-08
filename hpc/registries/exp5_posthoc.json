@@ -1,0 +1,26 @@
+[
+ {
+  "config": "configs/exp5_bcn40_mk_TS_T_s43.json",
+  "run_name": null,
+  "seed": null,
+  "posthoc_only": true,
+  "skip_existing": true,
+  "block": "posthoc:TS_T"
+ },
+ {
+  "config": "configs/exp5_bcn80_mk_T_s42.json",
+  "run_name": null,
+  "seed": null,
+  "posthoc_only": true,
+  "skip_existing": true,
+  "block": "posthoc:T"
+ },
+ {
+  "config": "configs/exp5_bcn80_mk_TS_T_s43.json",
+  "run_name": null,
+  "seed": null,
+  "posthoc_only": true,
+  "skip_existing": true,
+  "block": "posthoc:TS_T"
+ }
+]

@@ -1,0 +1,122 @@
+[
+ {
+  "config": "configs/syn5_bcn20_gamma_cv50_dur40_PI-DP.json",
+  "run_name": null,
+  "seed": null,
+  "block": "PI"
+ },
+ {
+  "config": "configs/syn5_bcn20_gamma_cv30_dur40_PI-DP.json",
+  "run_name": null,
+  "seed": null,
+  "block": "PI"
+ },
+ {
+  "config": "configs/syn5_bcn20_gamma_cv20_dur40_PI-DP.json",
+  "run_name": null,
+  "seed": null,
+  "block": "PI"
+ },
+ {
+  "config": "configs/syn5_bcn20_gamma_cv10_dur40_PI-DP.json",
+  "run_name": null,
+  "seed": null,
+  "block": "PI"
+ },
+ {
+  "config": "configs/syn5_bcn20_gamma_cv05_dur40_PI-DP.json",
+  "run_name": null,
+  "seed": null,
+  "block": "PI"
+ },
+ {
+  "config": "configs/syn5_bcn20_markov_cv50_dur40_PI-DP.json",
+  "run_name": null,
+  "seed": null,
+  "block": "PI"
+ },
+ {
+  "config": "configs/syn5_bcn20_markov_cv30_dur40_PI-DP.json",
+  "run_name": null,
+  "seed": null,
+  "block": "PI"
+ },
+ {
+  "config": "configs/syn5_bcn20_markov_cv20_dur40_PI-DP.json",
+  "run_name": null,
+  "seed": null,
+  "block": "PI"
+ },
+ {
+  "config": "configs/syn5_bcn20_markov_cv10_dur40_PI-DP.json",
+  "run_name": null,
+  "seed": null,
+  "block": "PI"
+ },
+ {
+  "config": "configs/syn5_bcn20_markov_cv05_dur40_PI-DP.json",
+  "run_name": null,
+  "seed": null,
+  "block": "PI"
+ },
+ {
+  "config": "configs/syn5_bcn20_gamma_cv50_dur40_IR-travel-l100.json",
+  "run_name": null,
+  "seed": null,
+  "block": "IR"
+ },
+ {
+  "config": "configs/syn5_bcn20_gamma_cv30_dur40_IR-travel-l100.json",
+  "run_name": null,
+  "seed": null,
+  "block": "IR"
+ },
+ {
+  "config": "configs/syn5_bcn20_gamma_cv20_dur40_IR-travel-l100.json",
+  "run_name": null,
+  "seed": null,
+  "block": "IR"
+ },
+ {
+  "config": "configs/syn5_bcn20_gamma_cv10_dur40_IR-travel-l100.json",
+  "run_name": null,
+  "seed": null,
+  "block": "IR"
+ },
+ {
+  "config": "configs/syn5_bcn20_gamma_cv05_dur40_IR-travel-l100.json",
+  "run_name": null,
+  "seed": null,
+  "block": "IR"
+ },
+ {
+  "config": "configs/syn5_bcn20_markov_cv50_dur40_IR-travel-l100.json",
+  "run_name": null,
+  "seed": null,
+  "block": "IR"
+ },
+ {
+  "config": "configs/syn5_bcn20_markov_cv30_dur40_IR-travel-l100.json",
+  "run_name": null,
+  "seed": null,
+  "block": "IR"
+ },
+ {
+  "config": "configs/syn5_bcn20_markov_cv20_dur40_IR-travel-l100.json",
+  "run_name": null,
+  "seed": null,
+  "block": "IR"
+ },
+ {
+  "config": "configs/syn5_bcn20_markov_cv10_dur40_IR-travel-l100.json",
+  "run_name": null,
+  "seed": null,
+  "block": "IR"
+ },
+ {
+  "config": "configs/syn5_bcn20_markov_cv05_dur40_IR-travel-l100.json",
+  "run_name": null,
+  "seed": null,
+  "block": "IR"
+ }
+]

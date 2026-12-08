@@ -1,0 +1,308 @@
+[
+ {
+  "config": "configs/bcnm_bcnmixed20_mk_clairvoyant.json",
+  "run_name": null,
+  "seed": null,
+  "block": "floor"
+ },
+ {
+  "config": "configs/bcnm_bcnmixed40_mk_clairvoyant.json",
+  "run_name": null,
+  "seed": null,
+  "block": "floor"
+ },
+ {
+  "config": "configs/bcnm_bcnmixed80_mk_clairvoyant.json",
+  "run_name": null,
+  "seed": null,
+  "block": "floor"
+ },
+ {
+  "config": "configs/bcnm_bcnmixed20_mk_PADC_T_s42.json",
+  "run_name": null,
+  "seed": null,
+  "block": "PADC_T"
+ },
+ {
+  "config": "configs/bcnm_bcnmixed20_mk_PADC_CO_T_s42.json",
+  "run_name": null,
+  "seed": null,
+  "block": "PADC_CO_T"
+ },
+ {
+  "config": "configs/bcnm_bcnmixed20_mk_PADC_TS_T_s42.json",
+  "run_name": null,
+  "seed": null,
+  "block": "PADC_TS_T"
+ },
+ {
+  "config": "configs/bcnm_bcnmixed40_mk_PADC_T_s42.json",
+  "run_name": null,
+  "seed": null,
+  "block": "PADC_T"
+ },
+ {
+  "config": "configs/bcnm_bcnmixed40_mk_PADC_CO_T_s42.json",
+  "run_name": null,
+  "seed": null,
+  "block": "PADC_CO_T"
+ },
+ {
+  "config": "configs/bcnm_bcnmixed40_mk_PADC_TS_T_s42.json",
+  "run_name": null,
+  "seed": null,
+  "block": "PADC_TS_T"
+ },
+ {
+  "config": "configs/bcnm_bcnmixed80_mk_PADC_T_s42.json",
+  "run_name": null,
+  "seed": null,
+  "block": "PADC_T"
+ },
+ {
+  "config": "configs/bcnm_bcnmixed80_mk_PADC_CO_T_s42.json",
+  "run_name": null,
+  "seed": null,
+  "block": "PADC_CO_T"
+ },
+ {
+  "config": "configs/bcnm_bcnmixed80_mk_PADC_TS_T_s42.json",
+  "run_name": null,
+  "seed": null,
+  "block": "PADC_TS_T"
+ },
+ {
+  "config": "configs/bcnm_bcnmixed20_mk_PADC_T_s43.json",
+  "run_name": null,
+  "seed": null,
+  "block": "PADC_T"
+ },
+ {
+  "config": "configs/bcnm_bcnmixed20_mk_PADC_CO_T_s43.json",
+  "run_name": null,
+  "seed": null,
+  "block": "PADC_CO_T"
+ },
+ {
+  "config": "configs/bcnm_bcnmixed20_mk_PADC_TS_T_s43.json",
+  "run_name": null,
+  "seed": null,
+  "block": "PADC_TS_T"
+ },
+ {
+  "config": "configs/bcnm_bcnmixed40_mk_PADC_T_s43.json",
+  "run_name": null,
+  "seed": null,
+  "block": "PADC_T"
+ },
+ {
+  "config": "configs/bcnm_bcnmixed40_mk_PADC_CO_T_s43.json",
+  "run_name": null,
+  "seed": null,
+  "block": "PADC_CO_T"
+ },
+ {
+  "config": "configs/bcnm_bcnmixed40_mk_PADC_TS_T_s43.json",
+  "run_name": null,
+  "seed": null,
+  "block": "PADC_TS_T"
+ },
+ {
+  "config": "configs/bcnm_bcnmixed80_mk_PADC_T_s43.json",
+  "run_name": null,
+  "seed": null,
+  "block": "PADC_T"
+ },
+ {
+  "config": "configs/bcnm_bcnmixed80_mk_PADC_CO_T_s43.json",
+  "run_name": null,
+  "seed": null,
+  "block": "PADC_CO_T"
+ },
+ {
+  "config": "configs/bcnm_bcnmixed80_mk_PADC_TS_T_s43.json",
+  "run_name": null,
+  "seed": null,
+  "block": "PADC_TS_T"
+ },
+ {
+  "config": "configs/bcnm_bcnmixed20_mk_reactive.json",
+  "run_name": null,
+  "seed": null,
+  "block": "heuristic"
+ },
+ {
+  "config": "configs/bcnm_bcnmixed20_mk_paced.json",
+  "run_name": null,
+  "seed": null,
+  "block": "heuristic"
+ },
+ {
+  "config": "configs/bcnm_bcnmixed20_mk_reactiveperasset.json",
+  "run_name": null,
+  "seed": null,
+  "block": "heuristic"
+ },
+ {
+  "config": "configs/bcnm_bcnmixed20_mk_leadtime.json",
+  "run_name": null,
+  "seed": null,
+  "block": "heuristic"
+ },
+ {
+  "config": "configs/bcnm_bcnmixed20_mk_netconcurrency.json",
+  "run_name": null,
+  "seed": null,
+  "block": "heuristic"
+ },
+ {
+  "config": "configs/bcnm_bcnmixed20_mk_holding.json",
+  "run_name": null,
+  "seed": null,
+  "block": "heuristic"
+ },
+ {
+  "config": "configs/bcnm_bcnmixed20_mk_valuedensity.json",
+  "run_name": null,
+  "seed": null,
+  "block": "heuristic"
+ },
+ {
+  "config": "configs/bcnm_bcnmixed20_mk_worstfirst.json",
+  "run_name": null,
+  "seed": null,
+  "block": "heuristic"
+ },
+ {
+  "config": "configs/bcnm_bcnmixed40_mk_reactive.json",
+  "run_name": null,
+  "seed": null,
+  "block": "heuristic"
+ },
+ {
+  "config": "configs/bcnm_bcnmixed40_mk_paced.json",
+  "run_name": null,
+  "seed": null,
+  "block": "heuristic"
+ },
+ {
+  "config": "configs/bcnm_bcnmixed40_mk_reactiveperasset.json",
+  "run_name": null,
+  "seed": null,
+  "block": "heuristic"
+ },
+ {
+  "config": "configs/bcnm_bcnmixed40_mk_leadtime.json",
+  "run_name": null,
+  "seed": null,
+  "block": "heuristic"
+ },
+ {
+  "config": "configs/bcnm_bcnmixed40_mk_netconcurrency.json",
+  "run_name": null,
+  "seed": null,
+  "block": "heuristic"
+ },
+ {
+  "config": "configs/bcnm_bcnmixed40_mk_holding.json",
+  "run_name": null,
+  "seed": null,
+  "block": "heuristic"
+ },
+ {
+  "config": "configs/bcnm_bcnmixed40_mk_valuedensity.json",
+  "run_name": null,
+  "seed": null,
+  "block": "heuristic"
+ },
+ {
+  "config": "configs/bcnm_bcnmixed40_mk_worstfirst.json",
+  "run_name": null,
+  "seed": null,
+  "block": "heuristic"
+ },
+ {
+  "config": "configs/bcnm_bcnmixed80_mk_reactive.json",
+  "run_name": null,
+  "seed": null,
+  "block": "heuristic"
+ },
+ {
+  "config": "configs/bcnm_bcnmixed80_mk_paced.json",
+  "run_name": null,
+  "seed": null,
+  "block": "heuristic"
+ },
+ {
+  "config": "configs/bcnm_bcnmixed80_mk_reactiveperasset.json",
+  "run_name": null,
+  "seed": null,
+  "block": "heuristic"
+ },
+ {
+  "config": "configs/bcnm_bcnmixed80_mk_leadtime.json",
+  "run_name": null,
+  "seed": null,
+  "block": "heuristic"
+ },
+ {
+  "config": "configs/bcnm_bcnmixed80_mk_netconcurrency.json",
+  "run_name": null,
+  "seed": null,
+  "block": "heuristic"
+ },
+ {
+  "config": "configs/bcnm_bcnmixed80_mk_holding.json",
+  "run_name": null,
+  "seed": null,
+  "block": "heuristic"
+ },
+ {
+  "config": "configs/bcnm_bcnmixed80_mk_valuedensity.json",
+  "run_name": null,
+  "seed": null,
+  "block": "heuristic"
+ },
+ {
+  "config": "configs/bcnm_bcnmixed80_mk_worstfirst.json",
+  "run_name": null,
+  "seed": null,
+  "block": "heuristic"
+ },
+ {
+  "config": "configs/bcnm_bcnmixed20_mk_T_s42.json",
+  "run_name": null,
+  "seed": null,
+  "block": "T"
+ },
+ {
+  "config": "configs/bcnm_bcnmixed40_mk_T_s42.json",
+  "run_name": null,
+  "seed": null,
+  "block": "T"
+ },
+ {
+  "config": "configs/bcnm_bcnmixed80_mk_T_s42.json",
+  "run_name": null,
+  "seed": null,
+  "block": "T"
+ },
+ {
+  "config": "configs/bcnm_bcnmixed20_mk_T_s43.json",
+  "run_name": null,
+  "seed": null,
+  "block": "T"
+ },
+ {
+  "config": "configs/bcnm_bcnmixed40_mk_T_s43.json",
+  "run_name": null,
+  "seed": null,
+  "block": "T"
+ },
+ {
+  "config": "configs/bcnm_bcnmixed80_mk_T_s43.json",
+  "run_name": null,
+  "seed": null,
+  "block": "T"
+ }
+]

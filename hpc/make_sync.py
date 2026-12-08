@@ -91,10 +91,10 @@ def _payload(path: Path) -> bytes:
 
 
 def build(tag: str, out_dir: Path, include: set[str], untracked: bool = False,
-          extra: list[str] | None = None) -> Path:
-    files = tracked_files(include)
+          extra: list[str] | None = None, only: bool = False) -> Path:
+    files = [] if only else tracked_files(include)
     n_tracked = len(files)
-    unt = untracked_files(include) if untracked else []
+    unt = untracked_files(include) if (untracked and not only) else []
     ext = extra_files(extra or [])
     files = sorted(set(files) | set(unt) | set(ext))
     commit = _git('rev-parse', '--short', 'HEAD').strip()
@@ -107,6 +107,8 @@ def build(tag: str, out_dir: Path, include: set[str], untracked: bool = False,
     manifest.write(f"files:      {len(files)} ({n_tracked} tracked + {len(unt)} untracked + {len(ext)} extra)\n")
     manifest.write("per folder: " + ', '.join(f"{k} {v}" for k, v in sorted(counts.items())) + "\n")
     manifest.write("excluded:   " + ', '.join(sorted(EXCLUDE_TOP - include)) + "\n")
+    if only:
+        manifest.write("DELTA:      only the --extra files (--only); the rest of ~/Code_v2 is left as it is\n")
     manifest.write("extract:    tar -xzf " + f"{tag}_sync.tar.gz -C ~/Code_v2/\n")
     if dirty:
         manifest.write("\nuncommitted (git status --porcelain):\n" + '\n'.join(dirty) + '\n')
@@ -138,10 +140,15 @@ def main():
                     help='also pack untracked, not-ignored files (uncommitted synthesis work)')
     ap.add_argument('--extra', nargs='*', default=[],
                     help='explicit (possibly git-ignored) files or folders to pack, e.g. results/syn3_so')
+    ap.add_argument('--only', action='store_true',
+                    help='delta bundle: pack ONLY the --extra files (2026-11-02, synthesis: leaves the RL '
+                         "session's code on Snellius untouched)")
     ap.add_argument('--include', nargs='*', default=[],
                     help=f'normally-excluded top-level folders to keep ({sorted(EXCLUDE_TOP)})')
     a = ap.parse_args()
-    out, n, commit, dirty, counts = build(a.tag, Path(a.out), set(a.include), a.untracked, a.extra)
+    if a.only and not a.extra:
+        raise SystemExit('--only needs --extra files')
+    out, n, commit, dirty, counts = build(a.tag, Path(a.out), set(a.include), a.untracked, a.extra, a.only)
     mb = out.stat().st_size / 1048576
     print(f"wrote {out}  ({mb:.2f} MB, {n} files, commit {commit}"
           f"{', DIRTY: ' + str(len(dirty)) + ' uncommitted' if dirty else ', clean'})")

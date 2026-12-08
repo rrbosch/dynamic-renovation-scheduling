@@ -1,0 +1,124 @@
+[
+ {
+  "config": "configs/syn7_bcn20_gamma_cv05_dur160_MA1.json",
+  "missing": [
+   0,
+   2,
+   4,
+   10,
+   11
+  ]
+ },
+ {
+  "config": "configs/syn7_bcn20_gamma_cv05_dur80_MA1.json",
+  "missing": [
+   0,
+   1,
+   2,
+   3,
+   4,
+   5,
+   11
+  ]
+ },
+ {
+  "config": "configs/syn7_bcn20_gamma_cv10_dur160_MA1.json",
+  "missing": [
+   1,
+   4,
+   5,
+   8,
+   9,
+   11
+  ]
+ },
+ {
+  "config": "configs/syn7_bcn20_gamma_cv10_dur80_MA1.json",
+  "missing": [
+   0,
+   1,
+   3,
+   8,
+   10,
+   11
+  ]
+ },
+ {
+  "config": "configs/syn7_bcn20_gamma_cv20_dur160_MA1.json",
+  "missing": [
+   1,
+   3,
+   5,
+   6,
+   10,
+   12
+  ]
+ },
+ {
+  "config": "configs/syn7_bcn20_gamma_cv20_dur80_MA1.json",
+  "missing": [
+   2,
+   6,
+   8
+  ]
+ },
+ {
+  "config": "configs/syn7_bcn20_gamma_cv30_dur160_MA1.json",
+  "missing": [
+   2,
+   4,
+   7,
+   8,
+   11,
+   14
+  ]
+ },
+ {
+  "config": "configs/syn7_bcn20_gamma_cv30_dur20_MA1.json",
+  "missing": [
+   1,
+   5,
+   11,
+   14
+  ]
+ },
+ {
+  "config": "configs/syn7_bcn20_gamma_cv30_dur80_MA1.json",
+  "missing": [
+   6,
+   8,
+   9
+  ]
+ },
+ {
+  "config": "configs/syn7_bcn20_gamma_cv50_dur160_MA1.json",
+  "missing": [
+   0,
+   5,
+   6,
+   8,
+   11
+  ]
+ },
+ {
+  "config": "configs/syn7_bcn20_gamma_cv50_dur20_MA1.json",
+  "missing": [
+   4,
+   13
+  ]
+ },
+ {
+  "config": "configs/syn7_bcn20_gamma_cv50_dur40_MA1.json",
+  "missing": [
+   4,
+   8
+  ]
+ },
+ {
+  "config": "configs/syn7_bcn20_gamma_cv50_dur80_MA1.json",
+  "missing": [
+   0,
+   10
+  ]
+ }
+]

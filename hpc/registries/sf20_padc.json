@@ -1,0 +1,80 @@
+[
+ {
+  "config": "configs/sf20p_sf20_PADC_CO_T_s42.json",
+  "run_name": null,
+  "seed": null,
+  "block": "PADC_CO_T"
+ },
+ {
+  "config": "configs/sf20p_sf20_PADC_CO_T_s43.json",
+  "run_name": null,
+  "seed": null,
+  "block": "PADC_CO_T"
+ },
+ {
+  "config": "configs/sf20p_sf20_reactive.json",
+  "run_name": null,
+  "seed": null,
+  "block": "heuristic"
+ },
+ {
+  "config": "configs/sf20p_sf20_paced.json",
+  "run_name": null,
+  "seed": null,
+  "block": "heuristic"
+ },
+ {
+  "config": "configs/sf20p_sf20_reactiveperasset.json",
+  "run_name": null,
+  "seed": null,
+  "block": "heuristic"
+ },
+ {
+  "config": "configs/sf20p_sf20_leadtime.json",
+  "run_name": null,
+  "seed": null,
+  "block": "heuristic"
+ },
+ {
+  "config": "configs/sf20p_sf20_netconcurrency.json",
+  "run_name": null,
+  "seed": null,
+  "block": "heuristic"
+ },
+ {
+  "config": "configs/sf20p_sf20_holding.json",
+  "run_name": null,
+  "seed": null,
+  "block": "heuristic"
+ },
+ {
+  "config": "configs/sf20p_sf20_valuedensity.json",
+  "run_name": null,
+  "seed": null,
+  "block": "heuristic"
+ },
+ {
+  "config": "configs/sf20p_sf20_worstfirst.json",
+  "run_name": null,
+  "seed": null,
+  "block": "heuristic"
+ },
+ {
+  "config": "configs/sf20p_sf20_clairvoyant.json",
+  "run_name": null,
+  "seed": null,
+  "block": "floor"
+ },
+ {
+  "config": "configs/sf20p_sf20_PADC_T_s42.json",
+  "run_name": null,
+  "seed": null,
+  "block": "PADC_T"
+ },
+ {
+  "config": "configs/sf20p_sf20_PADC_T_s43.json",
+  "run_name": null,
+  "seed": null,
+  "block": "PADC_T"
+ }
+]

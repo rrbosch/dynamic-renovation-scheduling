@@ -1,0 +1,182 @@
+[
+ {
+  "config": "configs/syn6_tune_bcn20_gamma_cv50_CD1-r1000.json",
+  "run_name": null,
+  "seed": null,
+  "block": "CDT"
+ },
+ {
+  "config": "configs/syn6_tune_bcn20_gamma_cv50_CD1-r0990.json",
+  "run_name": null,
+  "seed": null,
+  "block": "CDT"
+ },
+ {
+  "config": "configs/syn6_tune_bcn20_gamma_cv50_CD1-r0980.json",
+  "run_name": null,
+  "seed": null,
+  "block": "CDT"
+ },
+ {
+  "config": "configs/syn6_tune_bcn20_gamma_cv50_CD1-r0960.json",
+  "run_name": null,
+  "seed": null,
+  "block": "CDT"
+ },
+ {
+  "config": "configs/syn6_tune_bcn20_gamma_cv50_CD1-r0930.json",
+  "run_name": null,
+  "seed": null,
+  "block": "CDT"
+ },
+ {
+  "config": "configs/syn6_tune_bcn20_gamma_cv50_CD1-r0900.json",
+  "run_name": null,
+  "seed": null,
+  "block": "CDT"
+ },
+ {
+  "config": "configs/syn6_tune_bcn20_gamma_cv30_CD1-r1000.json",
+  "run_name": null,
+  "seed": null,
+  "block": "CDT"
+ },
+ {
+  "config": "configs/syn6_tune_bcn20_gamma_cv30_CD1-r0990.json",
+  "run_name": null,
+  "seed": null,
+  "block": "CDT"
+ },
+ {
+  "config": "configs/syn6_tune_bcn20_gamma_cv30_CD1-r0980.json",
+  "run_name": null,
+  "seed": null,
+  "block": "CDT"
+ },
+ {
+  "config": "configs/syn6_tune_bcn20_gamma_cv30_CD1-r0960.json",
+  "run_name": null,
+  "seed": null,
+  "block": "CDT"
+ },
+ {
+  "config": "configs/syn6_tune_bcn20_gamma_cv30_CD1-r0930.json",
+  "run_name": null,
+  "seed": null,
+  "block": "CDT"
+ },
+ {
+  "config": "configs/syn6_tune_bcn20_gamma_cv30_CD1-r0900.json",
+  "run_name": null,
+  "seed": null,
+  "block": "CDT"
+ },
+ {
+  "config": "configs/syn6_tune_bcn20_gamma_cv20_CD1-r1000.json",
+  "run_name": null,
+  "seed": null,
+  "block": "CDT"
+ },
+ {
+  "config": "configs/syn6_tune_bcn20_gamma_cv20_CD1-r0990.json",
+  "run_name": null,
+  "seed": null,
+  "block": "CDT"
+ },
+ {
+  "config": "configs/syn6_tune_bcn20_gamma_cv20_CD1-r0980.json",
+  "run_name": null,
+  "seed": null,
+  "block": "CDT"
+ },
+ {
+  "config": "configs/syn6_tune_bcn20_gamma_cv20_CD1-r0960.json",
+  "run_name": null,
+  "seed": null,
+  "block": "CDT"
+ },
+ {
+  "config": "configs/syn6_tune_bcn20_gamma_cv20_CD1-r0930.json",
+  "run_name": null,
+  "seed": null,
+  "block": "CDT"
+ },
+ {
+  "config": "configs/syn6_tune_bcn20_gamma_cv20_CD1-r0900.json",
+  "run_name": null,
+  "seed": null,
+  "block": "CDT"
+ },
+ {
+  "config": "configs/syn6_tune_bcn20_gamma_cv10_CD1-r1000.json",
+  "run_name": null,
+  "seed": null,
+  "block": "CDT"
+ },
+ {
+  "config": "configs/syn6_tune_bcn20_gamma_cv10_CD1-r0990.json",
+  "run_name": null,
+  "seed": null,
+  "block": "CDT"
+ },
+ {
+  "config": "configs/syn6_tune_bcn20_gamma_cv10_CD1-r0980.json",
+  "run_name": null,
+  "seed": null,
+  "block": "CDT"
+ },
+ {
+  "config": "configs/syn6_tune_bcn20_gamma_cv10_CD1-r0960.json",
+  "run_name": null,
+  "seed": null,
+  "block": "CDT"
+ },
+ {
+  "config": "configs/syn6_tune_bcn20_gamma_cv10_CD1-r0930.json",
+  "run_name": null,
+  "seed": null,
+  "block": "CDT"
+ },
+ {
+  "config": "configs/syn6_tune_bcn20_gamma_cv10_CD1-r0900.json",
+  "run_name": null,
+  "seed": null,
+  "block": "CDT"
+ },
+ {
+  "config": "configs/syn6_tune_bcn20_gamma_cv05_CD1-r1000.json",
+  "run_name": null,
+  "seed": null,
+  "block": "CDT"
+ },
+ {
+  "config": "configs/syn6_tune_bcn20_gamma_cv05_CD1-r0990.json",
+  "run_name": null,
+  "seed": null,
+  "block": "CDT"
+ },
+ {
+  "config": "configs/syn6_tune_bcn20_gamma_cv05_CD1-r0980.json",
+  "run_name": null,
+  "seed": null,
+  "block": "CDT"
+ },
+ {
+  "config": "configs/syn6_tune_bcn20_gamma_cv05_CD1-r0960.json",
+  "run_name": null,
+  "seed": null,
+  "block": "CDT"
+ },
+ {
+  "config": "configs/syn6_tune_bcn20_gamma_cv05_CD1-r0930.json",
+  "run_name": null,
+  "seed": null,
+  "block": "CDT"
+ },
+ {
+  "config": "configs/syn6_tune_bcn20_gamma_cv05_CD1-r0900.json",
+  "run_name": null,
+  "seed": null,
+  "block": "CDT"
+ }
+]

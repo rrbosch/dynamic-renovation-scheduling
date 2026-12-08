@@ -1,0 +1,122 @@
+[
+ {
+  "config": "configs/sfgpf_sf20g_PADC_GUARD_T_s42.json",
+  "run_name": null,
+  "seed": null,
+  "block": "PADC_GUARD_T"
+ },
+ {
+  "config": "configs/sfgpf_sf20g_PADC_TSYM_T_s42.json",
+  "run_name": null,
+  "seed": null,
+  "block": "PADC_TSYM_T"
+ },
+ {
+  "config": "configs/sfgpf_sf20g_PADC_WS_T_s42.json",
+  "run_name": null,
+  "seed": null,
+  "block": "PADC_WS_T"
+ },
+ {
+  "config": "configs/sfgpf_sf38g_PADC_GUARD_T_s42.json",
+  "run_name": null,
+  "seed": null,
+  "block": "PADC_GUARD_T"
+ },
+ {
+  "config": "configs/sfgpf_sf38g_PADC_TSYM_T_s42.json",
+  "run_name": null,
+  "seed": null,
+  "block": "PADC_TSYM_T"
+ },
+ {
+  "config": "configs/sfgpf_sf38g_PADC_WS_T_s42.json",
+  "run_name": null,
+  "seed": null,
+  "block": "PADC_WS_T"
+ },
+ {
+  "config": "configs/sfgpf_sf20g_PADC_GUARD_T_s43.json",
+  "run_name": null,
+  "seed": null,
+  "block": "PADC_GUARD_T"
+ },
+ {
+  "config": "configs/sfgpf_sf20g_PADC_TSYM_T_s43.json",
+  "run_name": null,
+  "seed": null,
+  "block": "PADC_TSYM_T"
+ },
+ {
+  "config": "configs/sfgpf_sf20g_PADC_WS_T_s43.json",
+  "run_name": null,
+  "seed": null,
+  "block": "PADC_WS_T"
+ },
+ {
+  "config": "configs/sfgpf_sf38g_PADC_GUARD_T_s43.json",
+  "run_name": null,
+  "seed": null,
+  "block": "PADC_GUARD_T"
+ },
+ {
+  "config": "configs/sfgpf_sf38g_PADC_TSYM_T_s43.json",
+  "run_name": null,
+  "seed": null,
+  "block": "PADC_TSYM_T"
+ },
+ {
+  "config": "configs/sfgpf_sf38g_PADC_WS_T_s43.json",
+  "run_name": null,
+  "seed": null,
+  "block": "PADC_WS_T"
+ },
+ {
+  "config": "configs/sfgpf_sf20g_PADC_WSG_T_s42.json",
+  "run_name": null,
+  "seed": null,
+  "block": "PADC_WSG_T"
+ },
+ {
+  "config": "configs/sfgpf_sf38g_PADC_WSG_T_s42.json",
+  "run_name": null,
+  "seed": null,
+  "block": "PADC_WSG_T"
+ },
+ {
+  "config": "configs/sfgpf_sf20g_PADC_WSG_T_s43.json",
+  "run_name": null,
+  "seed": null,
+  "block": "PADC_WSG_T"
+ },
+ {
+  "config": "configs/sfgpf_sf38g_PADC_WSG_T_s43.json",
+  "run_name": null,
+  "seed": null,
+  "block": "PADC_WSG_T"
+ },
+ {
+  "config": "configs/sfgpf_sf20g_PADC_ALL_T_s42.json",
+  "run_name": null,
+  "seed": null,
+  "block": "PADC_ALL_T"
+ },
+ {
+  "config": "configs/sfgpf_sf38g_PADC_ALL_T_s42.json",
+  "run_name": null,
+  "seed": null,
+  "block": "PADC_ALL_T"
+ },
+ {
+  "config": "configs/sfgpf_sf20g_PADC_ALL_T_s43.json",
+  "run_name": null,
+  "seed": null,
+  "block": "PADC_ALL_T"
+ },
+ {
+  "config": "configs/sfgpf_sf38g_PADC_ALL_T_s43.json",
+  "run_name": null,
+  "seed": null,
+  "block": "PADC_ALL_T"
+ }
+]

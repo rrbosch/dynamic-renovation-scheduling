@@ -1,0 +1,49 @@
+[
+ {
+  "solves": [
+   {
+    "config": "configs/syn7_bcn20_gamma_cv50_dur80_GA1.json"
+   },
+   {
+    "config": "configs/syn7_bcn20_gamma_cv30_dur80_GA1.json"
+   },
+   {
+    "config": "configs/syn7_bcn20_gamma_cv20_dur80_GA1.json"
+   },
+   {
+    "config": "configs/syn7_bcn20_gamma_cv10_dur80_GA1.json"
+   },
+   {
+    "config": "configs/syn7_bcn20_gamma_cv05_dur80_GA1.json"
+   },
+   {
+    "config": "configs/syn7_bcn20_gamma_cv50_dur160_GA1.json"
+   },
+   {
+    "config": "configs/syn7_bcn20_gamma_cv30_dur160_GA1.json"
+   },
+   {
+    "config": "configs/syn7_bcn20_gamma_cv20_dur160_GA1.json"
+   },
+   {
+    "config": "configs/syn7_bcn20_gamma_cv10_dur160_GA1.json"
+   },
+   {
+    "config": "configs/syn7_bcn20_gamma_cv05_dur160_GA1.json"
+   },
+   {
+    "config": "configs/syn7_bcn20_gamma_cv50_dur10_GA1.json"
+   },
+   {
+    "config": "configs/syn7_bcn20_gamma_cv50_dur20_GA1.json"
+   },
+   {
+    "config": "configs/syn7_bcn20_gamma_cv50_dur40_GA1.json"
+   },
+   {
+    "config": "configs/syn7_bcn20_gamma_cv30_dur20_GA1.json"
+   }
+  ],
+  "procs": 16
+ }
+]

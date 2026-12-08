@@ -1,0 +1,102 @@
+[
+ {
+  "solves": [
+   {
+    "config": "configs/syn5_bcn20_gamma_cv50_dur10_GA1.json"
+   },
+   {
+    "config": "configs/syn5_bcn20_gamma_cv30_dur10_GA1.json"
+   },
+   {
+    "config": "configs/syn5_bcn20_gamma_cv20_dur10_GA1.json"
+   },
+   {
+    "config": "configs/syn5_bcn20_gamma_cv10_dur10_GA1.json"
+   },
+   {
+    "config": "configs/syn5_bcn20_gamma_cv05_dur10_GA1.json"
+   },
+   {
+    "config": "configs/syn5_bcn20_markov_cv50_dur10_GA1.json"
+   },
+   {
+    "config": "configs/syn5_bcn20_markov_cv30_dur10_GA1.json"
+   },
+   {
+    "config": "configs/syn5_bcn20_markov_cv20_dur10_GA1.json"
+   },
+   {
+    "config": "configs/syn5_bcn20_markov_cv10_dur10_GA1.json"
+   },
+   {
+    "config": "configs/syn5_bcn20_markov_cv05_dur10_GA1.json"
+   },
+   {
+    "config": "configs/syn5_bcn20_gamma_cv50_dur20_GA1.json"
+   },
+   {
+    "config": "configs/syn5_bcn20_gamma_cv30_dur20_GA1.json"
+   },
+   {
+    "config": "configs/syn5_bcn20_gamma_cv20_dur20_GA1.json"
+   },
+   {
+    "config": "configs/syn5_bcn20_gamma_cv10_dur20_GA1.json"
+   },
+   {
+    "config": "configs/syn5_bcn20_gamma_cv05_dur20_GA1.json"
+   }
+  ],
+  "procs": 16
+ },
+ {
+  "solves": [
+   {
+    "config": "configs/syn5_bcn20_markov_cv50_dur20_GA1.json"
+   },
+   {
+    "config": "configs/syn5_bcn20_markov_cv30_dur20_GA1.json"
+   },
+   {
+    "config": "configs/syn5_bcn20_markov_cv20_dur20_GA1.json"
+   },
+   {
+    "config": "configs/syn5_bcn20_markov_cv10_dur20_GA1.json"
+   },
+   {
+    "config": "configs/syn5_bcn20_markov_cv05_dur20_GA1.json"
+   },
+   {
+    "config": "configs/syn5_bcn20_gamma_cv50_dur40_GA1.json"
+   },
+   {
+    "config": "configs/syn5_bcn20_gamma_cv30_dur40_GA1.json"
+   },
+   {
+    "config": "configs/syn5_bcn20_gamma_cv20_dur40_GA1.json"
+   },
+   {
+    "config": "configs/syn5_bcn20_gamma_cv10_dur40_GA1.json"
+   },
+   {
+    "config": "configs/syn5_bcn20_gamma_cv05_dur40_GA1.json"
+   },
+   {
+    "config": "configs/syn5_bcn20_markov_cv50_dur40_GA1.json"
+   },
+   {
+    "config": "configs/syn5_bcn20_markov_cv30_dur40_GA1.json"
+   },
+   {
+    "config": "configs/syn5_bcn20_markov_cv20_dur40_GA1.json"
+   },
+   {
+    "config": "configs/syn5_bcn20_markov_cv10_dur40_GA1.json"
+   },
+   {
+    "config": "configs/syn5_bcn20_markov_cv05_dur40_GA1.json"
+   }
+  ],
+  "procs": 16
+ }
+]
