@@ -153,9 +153,42 @@ def test_coord_gate_starts_mostly_open(cc_inst):
     assert 0.8 < float(p_keep.mean().detach()) < 0.97
 
 
-def test_coord_needs_the_asset_critic(cc_inst):
-    with pytest.raises(ValueError, match='per_asset_coord'):
-        _build(_cfg('_exp5p2_test/bad2', cc_inst, agent_extra={'actor_arch': 'per_asset_coord'}))
+def _coord_joint(inst, name):
+    """PERASSET_CO_T (bcnmg-ablation, 2026-11-16): the gate with the joint critic and the symlog reward."""
+    return _build(_cfg(f'_exp5p2_test/{name}', inst, agent_extra={'actor_arch': 'per_asset_coord'},
+                       training_extra={'reward_transform': 'symlog'}))
+
+
+def test_coord_with_the_joint_critic_trains_and_reloads(cc_inst, ns_dir, tmp_path):
+    """The gate no longer needs the asset critic: codes are collected, scored consistently by the joint
+    PPO update, the actor (prop + coord + emb) moves, and save / load reproduces the greedy policy."""
+    from agents.fn.policy import PerAssetCoordPolicyNetwork
+    from agents.ppo import RolloutBuffer
+    from training.ppo_trainer import _collect_ppo_rollout
+    env, agent, _t = _coord_joint(cc_inst, 'coj')
+    assert isinstance(agent.actor, PerAssetCoordPolicyNetwork) and agent.critic_mode == 'joint'
+    assert agent.reward_transform == 'symlog'
+    merged = RolloutBuffer.merge([_collect_ppo_rollout(agent, env, 'training', i, 42) for i in range(2)])
+    A = np.stack(merged.actions)
+    assert A.min() >= 0 and A.max() <= 7
+    S = torch.tensor(np.stack(merged.states))
+    At = torch.tensor(A, dtype=torch.long)
+    M = torch.tensor(np.stack(merged.masks))
+    with torch.no_grad():
+        lp, _ent = agent._asset_log_probs(S, At, M)
+    assert np.allclose(lp.sum(-1).numpy(), np.array(merged.old_log_probs), atol=1e-4)
+    p0 = {k: v.detach().clone() for k, v in agent.actor._model.state_dict().items()}
+    stats = agent.update_ppo(merged)
+    assert all(np.isfinite(v) for v in stats.values())
+    moved = {k.split('.')[0] for k, v in agent.actor._model.state_dict().items() if not torch.equal(v, p0[k])}
+    assert {'prop', 'coord'} <= moved
+    agent.save(str(tmp_path / 'coj'))
+    _e2, agent2, _t2 = _coord_joint(cc_inst, 'coj2')
+    agent2.load(str(tmp_path / 'coj'))
+    rng = np.random.default_rng(5)
+    for _ in range(5):
+        st = _rand_state(env, rng)
+        assert np.array_equal(agent2.act(st), agent.act(st))
 
 
 # ---------------------------------------------------------------------------

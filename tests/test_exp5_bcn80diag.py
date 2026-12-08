@@ -197,13 +197,12 @@ def test_decomp_update_and_save_load(sf_inst, ns_dir, tmp_path):
     assert np.array_equal(agent2.act(s), agent.act(s))
 
 
-def test_decomp_refuses_ar_and_bc(sf_inst, ns_dir):
+def test_decomp_refuses_ar(sf_inst, ns_dir):
+    # 2026-11-15: Phase-0 BC for the asset critic is now supported (_update_bc_asset, the PADC_WS arm);
+    # tests/test_padc_fixes.py covers it. Only the AR actor stays refused.
     with pytest.raises(ValueError, match='factorised'):
         _build(_cfg('_exp5d_test/dc_ar', sf_inst,
                     agent_extra={'actor_arch': 'ar', 'ppo_kwargs': {'critic_mode': 'asset'}}))
-    env, agent, _t = _decomp(sf_inst)
-    with pytest.raises(NotImplementedError):
-        agent.update_bc(None)
 
 
 # ---------------------------------------------------------------------------

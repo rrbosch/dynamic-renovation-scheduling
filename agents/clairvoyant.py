@@ -20,6 +20,12 @@ epoch. ``replay_episode_noise`` reproduces that *exact* draw sequence, so the
 clairvoyant solves and acts against the same future the evaluation harness will
 realize — fully reproducible, no clairvoyance leak into other agents.
 
+Under project-indexed progress noise (``renovation_noise='project'``, synthesis D30)
+the renovation increments come from per-(asset, project) streams instead
+(``env.renovation.ProgressNoiseSource``): every pathwise helper walks them with a
+project cursor, and ``perasset_dp`` adds the number of projects started to its state,
+so the clairvoyant knows each project's duration but cannot pick fast start windows.
+
 Solver (per the design decision: "metaheuristic + per-asset DP")
 ----------------------------------------------------------------
 The only cross-asset coupling in this MDP is the network travel cost (TAP);
@@ -69,6 +75,7 @@ from scipy.special import gammaincinv, ndtr
 from agents.base import Agent
 from env.mdp import State, InfraEnv
 from env.noise import keyed_philox
+from env.renovation import AssetProgressNoise, ProgressNoiseSource
 
 
 # ---------------------------------------------------------------------------
@@ -87,7 +94,10 @@ def replay_episode_noise(
     fixed ``cfg.d_init`` when present, else the independent ``"reset"`` stream's
     ``uniform(0, 0.5, N)``.
 
-    Returns ``(u_bank (H, N), eps_bank (H, N), d_init (N,))``.
+    Returns ``(u_bank (H, N), eps_bank (H, N), d_init (N,))``. Under project-indexed
+    progress noise (``renovation_noise='project'``, D30) ``eps_bank`` is the episode's
+    ``ProgressNoiseSource`` instead (``eps_bank[:, i]`` = asset i's project streams);
+    the calendar eps is still drawn so the uniforms stay aligned.
     """
     cfg = env.config
     n = cfg.n_assets
@@ -102,7 +112,29 @@ def replay_episode_noise(
     else:
         gr = keyed_philox("reset", phase, int(base_seed), int(episode_idx))
         d_init = gr.uniform(0.0, 0.5, size=n)
+    if getattr(cfg, 'renovation_noise', 'calendar') == 'project':
+        eps_bank = ProgressNoiseSource(phase, int(base_seed), int(episode_idx), n)
     return u_bank, eps_bank, d_init
+
+
+def _eps_stepper(eps_col):
+    """Per-asset progress noise along one trajectory: ``f(t, h, a)`` with ``h`` the
+    pre-decision remaining work and ``a`` the intended action at t. Calendar noise is
+    ``eps_col[t]``; project noise (D30) walks the asset's project streams."""
+    if isinstance(eps_col, AssetProgressNoise):
+        cur = eps_col.cursor()
+        return lambda t, h, a: cur.eps(h, (not h > 0.0) and int(a) == InfraEnv.ACTION_RENOVATE)
+    return lambda t, h, a: eps_col[t]
+
+
+def _joint_eps(eps_bank):
+    """Joint form of ``_eps_stepper``: ``f(t, h_pre, h_post)`` → (N,) eps, as in
+    ``InfraEnv.step``."""
+    if isinstance(eps_bank, ProgressNoiseSource):
+        tr = eps_bank.tracker()
+        zero = np.zeros(eps_bank.n_assets)
+        return lambda t, h_pre, h_post: tr.draw(h_pre, h_post, zero)
+    return lambda t, h_pre, h_post: eps_bank[t]
 
 
 # ---------------------------------------------------------------------------
@@ -140,6 +172,7 @@ def simulate_intended(
     total = 0.0
     disc = 1.0
     idx = np.arange(n)
+    eps_at = _joint_eps(eps_bank)
     for t in range(horizon):
         feas = env.feasible_actions(state)            # (N, 4) bool
         a = np.asarray(intended[t], dtype=int).copy()
@@ -150,7 +183,8 @@ def simulate_intended(
         s_post = env.post_decision_state(state, a, check=False)
         total += disc * env.immediate_cost(state, a, s_post)
         disc *= gamma
-        state, _ = env.stochastic_transition(s_post, t + 1, (u_bank[t], eps_bank[t]))
+        state, _ = env.stochastic_transition(
+            s_post, t + 1, (u_bank[t], eps_at(t, state.h, s_post.h)))
         state.t = t + 1
     return total, executed
 
@@ -190,7 +224,11 @@ def _asset_params(cfg, asset: int) -> dict:
         # markov + every sigma_h == 0 -> deterministic drift renovation (Exp-3
         # twins); markov + any sigma_h > 0 -> geometric completion draw. The env
         # decides this GLOBALLY (np.all over assets), so the flag is global too.
-        'geometric_ren': (dyn == 'markov' and not sig_all_zero),
+        'geometric_ren': (dyn == 'markov' and not sig_all_zero
+                          and getattr(cfg, 'markov_renovation', 'geometric') != 'wiener'),
+        # markov + markov_renovation 'wiener' (synthesis D29): Wiener progress with sigma_h
+        'wiener_ren': (dyn != 'markov'
+                       or getattr(cfg, 'markov_renovation', 'geometric') == 'wiener'),
     }
 
 
@@ -329,7 +367,7 @@ def _asset_step(p: dict, state, a_int: int, u_t: float, eps_t: float):
             q = min(p['mu_h'] * p['dt'], 1.0)
             h_new = 0.0 if ndtr(eps_t) < q else h_post   # no progress signal
         else:
-            sig = 0.0 if p.get('dynamics', 'gamma_wiener') == 'markov' else p['sigma_h']
+            sig = p['sigma_h'] if p.get('wiener_ren', p.get('dynamics', 'gamma_wiener') != 'markov') else 0.0
             h_new = h_post - p['mu_h'] * p['dt'] + sig * (p['dt'] ** 0.5) * eps_t
     else:
         h_new = h_post
@@ -360,7 +398,7 @@ def _renovation_completion(p: dict, eps_col: np.ndarray, horizon: int) -> np.nda
             if idx.size:
                 c[s] = s + int(idx[0]) + 1
         return c
-    sig = 0.0 if p.get('dynamics', 'gamma_wiener') == 'markov' else p['sigma_h']
+    sig = p['sigma_h'] if p.get('wiener_ren', p.get('dynamics', 'gamma_wiener') != 'markov') else 0.0
     sdt = dt ** 0.5
     for s in range(horizon):
         h = 1.0
@@ -376,12 +414,14 @@ def _initial_completion(p: dict, eps_col: np.ndarray, horizon: int, h0: float) -
     """Epoch at which a renovation ALREADY IN PROGRESS at epoch 0 (remaining work
     ``h0`` > 0) completes — the asset is free again at that epoch; ``horizon`` if
     never. Same arithmetic as ``_renovation_completion`` from ``h = h0`` at ``s = 0``."""
+    if isinstance(eps_col, AssetProgressNoise):
+        raise NotImplementedError('a renovation in progress at epoch 0 under project noise')
     mu, dt = p['mu_h'], p['dt']
     if p.get('geometric_ren', False):
         done = ndtr(np.asarray(eps_col, dtype=float)) < min(mu * dt, 1.0)
         idx = np.flatnonzero(done[:horizon])
         return int(idx[0]) + 1 if idx.size else int(horizon)
-    sig = 0.0 if p.get('dynamics', 'gamma_wiener') == 'markov' else p['sigma_h']
+    sig = p['sigma_h'] if p.get('wiener_ren', p.get('dynamics', 'gamma_wiener') != 'markov') else 0.0
     sdt = dt ** 0.5
     h = float(h0)
     for t in range(horizon):
@@ -395,21 +435,41 @@ def asset_plan_cost(
     p: dict, d0: float, intended, u_col: np.ndarray, eps_col: np.ndarray,
     gamma: float, travel_penalty: np.ndarray | None = None, *,
     h0: float = 0.0, ell0: float = 0.0, r0: float = 0.0, nf0: float = 0.0,
+    penalty=None,
 ) -> float:
     """Exact discounted per-asset cost of an intended action column against the
     fixed noise: ``Σ_t γ^t (c_maint + c_risk + travel_penalty[class_t, t])``. This
     is precisely the objective ``perasset_dp`` minimises (with the same
     ``travel_penalty`` convention), so it is the reference for testing the DP and
     the per-asset evaluator for the coordination step. ``h0/ell0/r0/nf0`` give a
-    non-free start state (defaults: a free asset)."""
+    non-free start state (defaults: a free asset).
+
+    ``penalty`` (optional, the information-relaxation hook of ``perasset_dp``) adds
+    its absolute-discounted term for every free-asset degradation transition, on the
+    exact (un-snapped) states, and — through ``penalty.ren`` when present (random
+    durations, D29) — for every renovating transition. ``None`` leaves the cost
+    bit-identical."""
     H = len(intended)
     tp = np.zeros((3, H)) if travel_penalty is None else np.asarray(travel_penalty, float)
     state = (float(d0), float(h0), float(ell0), float(r0), float(nf0))
     total = 0.0
     disc = 1.0
+    eps_at = _eps_stepper(eps_col)
     for t in range(H):
-        _, cls, pa, state = _asset_step(p, state, int(intended[t]), u_col[t], eps_col[t])
+        d, h, ell, r, nf = state
+        a_exec, cls, pa, state = _asset_step(p, state, int(intended[t]), u_col[t],
+                                             eps_at(t, h, intended[t]))
         total += disc * (pa + tp[cls, t])
+        if penalty is not None and h <= 0.0 and a_exec != InfraEnv.ACTION_RENOVATE:
+            rep = a_exec == InfraEnv.ACTION_REPAIR
+            d_post = max(0.0, d - p['delta']) if rep else d
+            r_post = 1.0 if rep else r
+            ell_post = 1.0 if a_exec == InfraEnv.ACTION_RESTRICT else ell
+            total += float(penalty(t, np.array([d_post]), ell_post, r_post,
+                                   np.array([state[0]]), np.array([nf]))[0, 0])
+        elif penalty is not None and hasattr(penalty, 'ren'):
+            h_post = 1.0 if a_exec == InfraEnv.ACTION_RENOVATE else h
+            total += float(penalty.ren(t, h_post, state[1]))
         disc *= gamma
     return total
 
@@ -419,8 +479,18 @@ def perasset_dp(
     horizon: int, gamma: float, travel_penalty: np.ndarray | None = None,
     n_grid: int = 128, nf_max: int = 24, return_value: bool = False, *,
     h0: float = 0.0, ell0: float = 0.0, r0: float = 0.0, nf0: float = 0.0,
+    penalty=None,
 ):
     """Exact (up to a condition grid) per-asset DP over all four actions.
+
+    Information-relaxation hook (2026-10-25, synthesis paper): ``penalty`` is an
+    optional callable ``penalty(t, d_post, ell_post, r_post, d_next, nf_cur)`` →
+    ``(len(d_post), len(nf_cur))`` array, the absolute-discounted extra cost of a
+    free asset's degradation transition t → t+1 from post-decision condition
+    ``d_post`` (with latches ``ell_post``/``r_post``) to the realized next condition
+    ``d_next``, for each current failed counter ``nf_cur`` (see
+    ``agents/ga/info_relax.py``). Renovation transitions are deterministic and get
+    no term. ``None`` (default) is bit-identical to the DP before the hook.
 
     Start state (2026-10-14, GA coordinate descent): ``h0`` > 0 = remaining work of
     a renovation already in progress (the asset is locked, class renovating, until
@@ -495,7 +565,11 @@ def perasset_dp(
         to_bin = lambda d: int(np.clip(round(d * (G - 1)), 0, G - 1))
     failed = d_grid >= d_fail                                   # (G,) bool
 
-    c_arr = _renovation_completion(p, eps_col, H)
+    project = isinstance(eps_col, AssetProgressNoise)
+    if project and h0 > 0.0:
+        raise NotImplementedError('perasset_dp from a renovating start under project noise')
+    if project and p.get('geometric_ren', False):
+        raise NotImplementedError('project-indexed noise needs Wiener progress')
     gpow = gamma ** np.arange(H + 1)
     P2 = gpow[:H] * tp[_CLS_RENOVATE]
     cumP = np.concatenate([[0.0], np.cumsum(P2)])               # (H+1,)
@@ -505,30 +579,28 @@ def perasset_dp(
     capped = np.minimum(nf_vec + 1, nf_max)                     # (NF1,)
     risk_pre = risk_col[:, None] * nf_vec[None, :]              # (G, NF1)
 
-    # V[t]: cost-to-go (absolute discount γ^t) from a free state at epoch t.
-    V = np.zeros((H + 1, G, 2, 2, NF1))
-    policy = np.zeros((H, G, 2, 2, NF1), dtype=np.int8)
-
     def gather(Vn, nb, ell_n, r_n):
         """Continuation V[t+1] for next-bin ``nb`` (G,), fixed next ℓ/r, with the
-        nf transition (nf+1 capped if next bin failed, else 0)."""
+        nf transition (nf+1 capped if next bin failed, else 0). ``Vn`` may carry
+        leading batch axes (project mode: one per active cycle)."""
         nfn = np.where(failed[nb][:, None], capped[None, :], 0)   # (G, NF1)
-        return Vn[nb[:, None], ell_n, r_n, nfn]                   # (G, NF1)
+        return Vn[..., nb[:, None], ell_n, r_n, nfn]              # (..., G, NF1)
 
-    for t in range(H - 1, -1, -1):
+    def stage(t, Vn, ren_const, Vt, Pt):
+        """One backward step over the free states at epoch t: fills ``Vt`` (G, 2, 2,
+        NF1) and ``Pt`` from the continuation ``Vn`` and the renovate value
+        ``ren_const`` (lock, completion and continuation included). Leading batch
+        axes on ``Vn``/``Vt``/``Pt`` (and ``ren_const`` shaped to broadcast) solve
+        several independent recursions at once with the same arithmetic."""
         gt = gpow[t]
-        Vn = V[t + 1]
-        c = c_arr[t]
-        lock = cumP[min(c, H)] - cumP[min(t + 1, H)]
-        Vc = V[c, 0, 0, 0, 0] if c < H else 0.0
-        ren_const = gt * (p['c_ren'] + tp[_CLS_RENOVATE, t]) + lock + Vc
-
         for ell in (0, 1):
             shift_e = shift1[t] if ell == 1 else shift0[t]        # increment under current ℓ
             cls0 = _CLS_RESTRICT if ell == 1 else _CLS_NORMAL
             for r in (0, 1):
                 # NONE
                 val = gt * (risk_pre + tp[cls0, t]) + gather(Vn, shift_e, ell, r)
+                if penalty is not None:
+                    val = val + penalty(t, d_grid, ell, r, d_grid[shift_e], nf_vec)
                 best_val = val
                 best_act = np.zeros((G, NF1), dtype=np.int8)     # NONE
                 # RENOVATE (always feasible when free)
@@ -540,29 +612,133 @@ def perasset_dp(
                 if r == 0 and p['allow_repair']:
                     nb = shift_e[rep_idx]                         # repair then degrade
                     val = gt * (p['c_rep'] + risk_pre + tp[cls0, t]) + gather(Vn, nb, ell, 1)
+                    if penalty is not None:
+                        val = val + penalty(t, d_grid[rep_idx], ell, 1, d_grid[nb], nf_vec)
                     better = val < best_val
                     best_val = np.where(better, val, best_val)
                     best_act = np.where(better, InfraEnv.ACTION_REPAIR, best_act)
                 # RESTRICT (latches ℓ→1; degrades restricted from this epoch)
                 if ell == 0 and p['allow_restrict']:
                     val = gt * (risk_pre + tp[_CLS_RESTRICT, t]) + gather(Vn, shift1[t], 1, r)
+                    if penalty is not None:
+                        val = val + penalty(t, d_grid, 1, r, d_grid[shift1[t]], nf_vec)
                     better = val < best_val
                     best_val = np.where(better, val, best_val)
                     best_act = np.where(better, InfraEnv.ACTION_RESTRICT, best_act)
-                V[t, :, ell, r, :] = best_val
-                policy[t, :, ell, r, :] = best_act
+                Vt[..., ell, r, :] = best_val
+                Pt[..., ell, r, :] = best_act
+
+    sig = p['sigma_h'] if p.get('wiener_ren', p.get('dynamics', 'gamma_wiener') != 'markov') else 0.0
+    sdt = p['dt'] ** 0.5
+    use_ren_pen = penalty is not None and getattr(penalty, 'ker', None) is not None
+
+    def ren_path_penalty(t0, incr):
+        """Σ of ``penalty.ren`` along one renovation started at t0 whose transition at
+        epoch t (the j-th of the project) uses noise ``incr(j, t)``, until completion
+        or the horizon."""
+        h, tot = 1.0, 0.0
+        for t in range(t0, H):
+            h_new = h - p['mu_h'] * p['dt'] + sig * sdt * incr(t - t0, t)
+            tot += penalty.ren(t, h, h_new if h_new > 0.0 else 0.0)
+            if h_new <= 0.0:
+                break
+            h = h_new
+        return tot
+
+    if not project:
+        c_arr = _renovation_completion(p, eps_col, H)
+        # information relaxation, random durations (D29): the penalty of a renovation
+        # started at t, summed along this path's progress until its completion c(t)
+        pen_ren = np.zeros(H)
+        if use_ren_pen:
+            if h0 > 0.0:
+                raise NotImplementedError('penalised perasset_dp from a renovating start')
+            for s0 in range(H):
+                pen_ren[s0] = ren_path_penalty(s0, lambda j, t: eps_col[t])
+
+        # V[t]: cost-to-go (absolute discount γ^t) from a free state at epoch t.
+        V = np.zeros((H + 1, G, 2, 2, NF1))
+        policy = np.zeros((H, G, 2, 2, NF1), dtype=np.int8)
+        for t in range(H - 1, -1, -1):
+            gt = gpow[t]
+            c = c_arr[t]
+            lock = cumP[min(c, H)] - cumP[min(t + 1, H)]
+            Vc = V[c, 0, 0, 0, 0] if c < H else 0.0
+            ren_const = gt * (p['c_ren'] + tp[_CLS_RENOVATE, t]) + lock + Vc + pen_ren[t]
+            stage(t, V[t + 1], ren_const, V[t], policy[t])
+        policy_at = lambda t, k: policy[t]
+        W0 = V[:, 0, 0, 0, 0]
+        V0 = V[0]
+    else:
+        # Project-indexed noise (D30): project k lasts T_k transitions whenever it
+        # starts, so the free-state DP is indexed by k, the number of projects started
+        # so far. Project k can start no earlier than E_k = T_0 + ... + T_{k-1}; K is
+        # the first index with E_K >= H (never reached). The renovate value of cycle k
+        # at t continues in cycle k+1's free value at d = 0, latches clear, at
+        # t + T_k > t, so one backward sweep over t solves every cycle active at t
+        # (E_k <= t) as one batch.
+        mu_dt, sig_sdt = p['mu_h'] * p['dt'], sig * sdt
+        E = [0]
+        while E[-1] < H:
+            E.append(E[-1] + eps_col.duration(len(E) - 1, mu_dt, sig_sdt))
+        K = len(E) - 1
+        E = np.asarray(E)
+        T = np.diff(E)                                # (K,) project durations
+        # pen_ren[k, t]: the renovation-path penalty of project k started at t. The
+        # path's progress h_j does not depend on t, so each step j is one series over t.
+        pen_ren = np.zeros((K, H))
+        if use_ren_pen:
+            series = getattr(penalty, 'ren_series', None)
+            for k in range(K):
+                bank = eps_col.bank(k)
+                if series is None:
+                    for t in range(E[k], H):
+                        pen_ren[k, t] = ren_path_penalty(t, lambda j, tt: bank[j])
+                    continue
+                h = 1.0
+                for j in range(min(int(T[k]), H)):
+                    h_new = h - mu_dt + sig_sdt * bank[j]
+                    zz = series(h, h_new if h_new > 0.0 else 0.0)
+                    z = np.zeros(H)
+                    z[:min(H, len(zz))] = zz[:H]
+                    pen_ren[k, :H - j] += z[j:]
+                    h = h_new
+        W = np.zeros((K + 1, H + 1))                  # W[k, t]: cycle k free at d = 0; W[K] = 0
+        Vn = np.zeros((K, G, 2, 2, NF1))
+        pols: list = [None] * H
+        for t in range(H - 1, -1, -1):
+            ka = int(np.searchsorted(E[:K], t, side='right'))   # cycles with E_k <= t
+            gt = gpow[t]
+            c = t + T[:ka]
+            cc = np.minimum(c, H)
+            lock = cumP[cc] - cumP[min(t + 1, H)]
+            Vc = np.where(c < H, W[np.arange(1, ka + 1), cc], 0.0)
+            ren_const = gt * (p['c_ren'] + tp[_CLS_RENOVATE, t]) + lock + Vc + pen_ren[:ka, t]
+            Vt = np.empty((ka, G, 2, 2, NF1))
+            Pt = np.empty((ka, G, 2, 2, NF1), dtype=np.int8)
+            stage(t, Vn[:ka], ren_const[:, None, None], Vt, Pt)
+            W[:ka, t] = Vt[:, 0, 0, 0, 0]
+            Vn[:ka] = Vt
+            pols[t] = Pt
+        V0 = Vn[0]
+        W0 = W[0]
+        policy_at = lambda t, k: pols[t][k]
 
     # Reconstruct by deploying the policy on the EXACT (un-snapped) trajectory.
     intended = np.zeros(H, dtype=int)
     state = (float(d0), float(h0), float(ell0), float(r0), float(nf0))
+    eps_at = _eps_stepper(eps_col)
+    k_next = 0                                   # projects started so far (project mode)
     for t in range(H):
         d, h, ell, r, nf = state
         if h <= 0.0:
             b = to_bin(d)
-            a = int(policy[t, b, int(ell), int(r), min(int(nf), nf_max)])
+            a = int(policy_at(t, k_next)[b, int(ell), int(r), min(int(nf), nf_max)])
         else:
             a = InfraEnv.ACTION_NONE
-        a_exec, _, _, state = _asset_step(p, state, a, u_col[t], eps_col[t])
+        a_exec, _, _, state = _asset_step(p, state, a, u_col[t], eps_at(t, h, a))
+        if a_exec == InfraEnv.ACTION_RENOVATE:
+            k_next += 1
         intended[t] = a_exec
     if return_value:
         # grid-optimal cost-to-go from the start state
@@ -570,16 +746,17 @@ def perasset_dp(
             # locked epochs: travel class 2 only (no maint; no risk while h > 0),
             # then free at d = 0 with cleared latches
             c0 = _initial_completion(p, eps_col, H, float(h0))
-            value = cumP[min(c0, H)] + (V[c0, to_bin(0.0), 0, 0, 0] if c0 < H else 0.0)
+            value = cumP[min(c0, H)] + (W0[c0] if c0 < H else 0.0)
         else:
-            value = V[0, to_bin(float(d0)), int(ell0), int(r0), min(int(nf0), nf_max)]
+            value = V0[to_bin(float(d0)), int(ell0), int(r0), min(int(nf0), nf_max)]
         return intended, float(value)
     return intended
 
 
 def _dp_warm_start(env, u_bank, eps_bank, d_init, horizon,
-                   n_grid: int = 128, nf_max: int = 24) -> np.ndarray:
-    """Per-asset DP for every asset (no travel penalty) → joint intended plan (H, N)."""
+                   n_grid: int = 128, nf_max: int = 24, penalties=None) -> np.ndarray:
+    """Per-asset DP for every asset (no travel penalty) → joint intended plan (H, N).
+    ``penalties``: optional per-asset information-relaxation penalties (``perasset_dp``)."""
     n = env.config.n_assets
     intended = np.zeros((horizon, n), dtype=int)
     for i in range(n):
@@ -588,8 +765,24 @@ def _dp_warm_start(env, u_bank, eps_bank, d_init, horizon,
             p, float(d_init[i]), u_bank[:, i], eps_bank[:, i],
             horizon, env.config.gamma, travel_penalty=None,
             n_grid=n_grid, nf_max=nf_max,
+            penalty=(None if penalties is None else penalties[i]),
         )
     return intended
+
+
+def _penalty_total(env, u_bank, eps_bank, d_init, intended, penalties) -> float:
+    """Σ_i of asset i's information-relaxation penalty along the EXACT trajectory of
+    the joint intended plan (the penalised objective is the simulated cost + this)."""
+    gamma = env.config.gamma
+    total = 0.0
+    for i in range(env.config.n_assets):
+        p = _asset_params(env.config, i)
+        col = intended[:, i]
+        total += (asset_plan_cost(p, float(d_init[i]), col, u_bank[:, i], eps_bank[:, i],
+                                  gamma, penalty=penalties[i])
+                  - asset_plan_cost(p, float(d_init[i]), col, u_bank[:, i], eps_bank[:, i],
+                                    gamma))
+    return total
 
 
 # ---------------------------------------------------------------------------
@@ -604,13 +797,15 @@ def _heuristic_intended(env, agent, u_bank, eps_bank, d_init, horizon) -> np.nda
     state = State(d_init.copy(), np.zeros(n), np.zeros(n), np.zeros(n), np.zeros(n))
     state.t = 0
     intended = np.zeros((horizon, n), dtype=int)
+    eps_at = _joint_eps(eps_bank)
     for t in range(horizon):
         a = np.asarray(agent.act(state), dtype=int)
         feas = env.feasible_actions(state)
         a = np.where(feas[np.arange(n), a], a, InfraEnv.ACTION_NONE)
         intended[t] = a
         s_post = env.post_decision_state(state, a, check=False)
-        state, _ = env.stochastic_transition(s_post, t + 1, (u_bank[t], eps_bank[t]))
+        state, _ = env.stochastic_transition(
+            s_post, t + 1, (u_bank[t], eps_at(t, state.h, s_post.h)))
         state.t = t + 1
     return intended
 
@@ -640,8 +835,10 @@ def _asset_classes(p, d0, intended, u_col, eps_col, horizon, *,
     by one asset's intended plan (from a free asset unless a start state is given)."""
     cls = np.zeros(horizon, dtype=int)
     state = (float(d0), float(h0), float(ell0), float(r0), float(nf0))
+    eps_at = _eps_stepper(eps_col)
     for t in range(horizon):
-        _, c, _, state = _asset_step(p, state, int(intended[t]), u_col[t], eps_col[t])
+        _, c, _, state = _asset_step(p, state, int(intended[t]), u_col[t],
+                                     eps_at(t, state[1], intended[t]))
         cls[t] = c
     return cls
 
@@ -698,7 +895,7 @@ def _single_asset_travel(env, i, edges, nominal, factors) -> np.ndarray:
 
 def _bcd(env, u, eps, d_init, horizon, intended_start, params,
         edges, nominal, factors, gamma, max_sweeps, deadline,
-        n_grid, nf_max) -> tuple[np.ndarray, int, bool]:
+        n_grid, nf_max, penalties=None) -> tuple[np.ndarray, int, bool]:
     """Block-coordinate descent: each sweep, for each asset, hold the others fixed,
     build its exact 3-way travel lookup, and replace its plan with the per-asset DP
     best response if that strictly lowers the EXACT joint cost. Because the lookup
@@ -709,8 +906,14 @@ def _bcd(env, u, eps, d_init, horizon, intended_start, params,
     ``max_sweeps=None`` runs until that local optimum (the intended mode); a finite
     cap is only a runtime guard. ``deadline`` (wall-clock) is the hard stop. Returns
     ``(intended (H,N), n_sweeps, converged)`` where ``converged`` means a full sweep
-    accepted nothing (a true local optimum) rather than hitting the cap/deadline."""
+    accepted nothing (a true local optimum) rather than hitting the cap/deadline.
+
+    ``penalties`` (optional, one ``perasset_dp`` penalty callable per asset): the
+    information-relaxation penalty is separable over assets, so asset i's move
+    changes only its own term and the descent stays monotone in the PENALISED joint
+    objective."""
     N = env.config.n_assets
+    pen = (lambda i: None) if penalties is None else (lambda i: penalties[i])
     intended = np.asarray(intended_start, dtype=int).copy()
     classes = np.stack(
         [_asset_classes(params[i], d_init[i], intended[:, i], u[:, i], eps[:, i], horizon)
@@ -726,13 +929,15 @@ def _bcd(env, u, eps, d_init, horizon, intended_start, params,
             lut = _build_travel_lut(env, classes, i, edges, nominal, factors)
             new_i = perasset_dp(params[i], float(d_init[i]), u[:, i], eps[:, i],
                                 horizon, gamma, travel_penalty=lut,
-                                n_grid=n_grid, nf_max=nf_max)
+                                n_grid=n_grid, nf_max=nf_max, penalty=pen(i))
             # Accept on the EXACT asset-i objective under the lookup (= the part of
             # the joint cost that changes when only asset i moves).
             new_c = asset_plan_cost(params[i], float(d_init[i]), new_i,
-                                    u[:, i], eps[:, i], gamma, travel_penalty=lut)
+                                    u[:, i], eps[:, i], gamma, travel_penalty=lut,
+                                    penalty=pen(i))
             cur_c = asset_plan_cost(params[i], float(d_init[i]), intended[:, i],
-                                    u[:, i], eps[:, i], gamma, travel_penalty=lut)
+                                    u[:, i], eps[:, i], gamma, travel_penalty=lut,
+                                    penalty=pen(i))
             if new_c < cur_c - 1e-3 * max(1.0, abs(cur_c)):
                 intended[:, i] = new_i
                 classes[:, i] = _asset_classes(params[i], d_init[i], new_i,
@@ -816,6 +1021,7 @@ def solve_clairvoyant(
     n_grid: int = 128,
     nf_max: int = 24,
     compute_bounds: bool = True,
+    penalties=None,
 ) -> tuple[float, np.ndarray, dict]:
     """Solve one perfect-information episode. Returns ``(cost, executed_plan, bounds)``.
 
@@ -832,6 +1038,14 @@ def solve_clairvoyant(
     is only a runtime guard. ``time_budget_s`` is the wall-clock hard stop. Because
     BCD converges to a deterministic fixed point well before any sane budget, the
     result is reproducible; the budget only matters as a safety net.
+
+    ``penalties`` (optional, one ``perasset_dp`` penalty callable per asset) solves
+    the PENALISED perfect-information problem of an information-relaxation bound
+    (Brown, Smith & Sun 2010; ``agents/ga/info_relax.py``): starts (plus the
+    penalised per-asset DP), BCD and the safety net all minimise simulated cost +
+    penalty. The returned cost stays the unpenalised exact cost of the chosen plan;
+    ``bounds['ir_inner']`` is the penalised objective (one episode's term of the
+    bound) and ``bounds['ir_penalty']`` its penalty part. ``None`` is bit-identical.
     """
     cfg = env.config
     n = cfg.n_assets
@@ -843,26 +1057,75 @@ def solve_clairvoyant(
     params = [_asset_params(cfg, i) for i in range(n)]
     deadline = (time.monotonic() + time_budget_s) if time_budget_s else None
 
+    if penalties is None:
+        pen_total = lambda plan: 0.0
+    else:
+        pen_total = lambda plan: _penalty_total(env, u_bank, eps_bank, d_init, plan, penalties)
+
     starts: list[np.ndarray] = [np.zeros((horizon, n), dtype=int)]   # do-nothing
     if use_dp:
         starts.append(_dp_warm_start(env, u_bank, eps_bank, d_init, horizon, n_grid, nf_max))
+        if penalties is not None:
+            starts.append(_dp_warm_start(env, u_bank, eps_bank, d_init, horizon,
+                                         n_grid, nf_max, penalties=penalties))
     if warm_start_agent is not None:
         starts.append(
             _heuristic_intended(env, warm_start_agent, u_bank, eps_bank, d_init, horizon)
         )
     start_costs = [simulate_intended(env, u_bank, eps_bank, d_init, s, horizon)[0]
-                   for s in starts]
+                   + pen_total(s) for s in starts]
     bi = int(np.argmin(start_costs))
     best_start, best_start_cost = starts[bi], start_costs[bi]
 
     intended, n_sweeps, converged = _bcd(
         env, u_bank, eps_bank, d_init, horizon, best_start, params,
-        edges, nominal, factors, cfg.gamma, max_sweeps, deadline, n_grid, nf_max)
+        edges, nominal, factors, cfg.gamma, max_sweeps, deadline, n_grid, nf_max,
+        penalties=penalties)
     ub, executed = simulate_intended(env, u_bank, eps_bank, d_init, intended, horizon)
-    if best_start_cost < ub:                       # safety net: never worse than the start
-        ub = best_start_cost
-        _, executed = simulate_intended(env, u_bank, eps_bank, d_init, best_start, horizon)
+    obj = ub + pen_total(intended)
+    if best_start_cost < obj:                      # safety net: never worse than the start
+        obj = best_start_cost
+        ub, executed = simulate_intended(env, u_bank, eps_bank, d_init, best_start, horizon)
+        if penalties is None:
+            ub = best_start_cost
         intended = best_start
+
+    ir_diag: dict = {}
+    if penalties is not None:
+        # Multi-start inner solve (2026-11-03, synthesis; Robbert approved). One BCD run from the best start
+        # stops at a coordinate-wise local optimum, which biases the IR bound UPWARD (on markov cv05 known
+        # plans beat it on 14/16 episodes). Penalised BCD is now also run from the plain PI plan (unpenalised
+        # BCD from the best unpenalised start, i.e. what PI-DP returns) and from every other start; the
+        # minimum is kept. The single-start value stays logged as `ir_inner_single`.
+        names = ['nothing'] + (['dp', 'dp_pen'] if use_dp else []) + (['warm'] if warm_start_agent is not None else [])
+        single, single_name = obj, names[bi]
+        plain = [k for k, nm in enumerate(names) if nm != 'dp_pen']
+        plain_costs = [simulate_intended(env, u_bank, eps_bank, d_init, starts[k], horizon)[0] for k in plain]
+        pk = plain[int(np.argmin(plain_costs))]
+        pi_plan, _, _ = _bcd(env, u_bank, eps_bank, d_init, horizon, starts[pk], params,
+                             edges, nominal, factors, cfg.gamma, max_sweeps, deadline, n_grid, nf_max)
+        if simulate_intended(env, u_bank, eps_bank, d_init, pi_plan, horizon)[0] > min(plain_costs):
+            pi_plan = starts[pk]
+        runs = {single_name: single}
+        done = [best_start]
+        for nm, s in [('pi', pi_plan)] + [(names[k], starts[k]) for k in range(len(starts)) if k != bi]:
+            if any(np.array_equal(s, d) for d in done):
+                continue
+            done.append(s)
+            s_obj = simulate_intended(env, u_bank, eps_bank, d_init, s, horizon)[0] + pen_total(s)
+            plan, sw, _ = _bcd(env, u_bank, eps_bank, d_init, horizon, s, params,
+                               edges, nominal, factors, cfg.gamma, max_sweeps, deadline, n_grid, nf_max,
+                               penalties=penalties)
+            p_obj = simulate_intended(env, u_bank, eps_bank, d_init, plan, horizon)[0] + pen_total(plan)
+            if s_obj < p_obj:
+                plan, p_obj = s, s_obj
+            runs[nm] = float(p_obj)
+            if p_obj < obj:
+                obj, intended = p_obj, plan
+        ub, executed = simulate_intended(env, u_bank, eps_bank, d_init, intended, horizon)
+        ir_diag = {'ir_inner_single': float(single),
+                   'ir_best_start': min(runs, key=runs.get),
+                   'ir_start_objs': ';'.join(f'{k}:{v:.6e}' for k, v in runs.items())}
 
     bounds: dict = {}
     if compute_bounds:
@@ -874,6 +1137,10 @@ def solve_clairvoyant(
                                n_grid, nf_max, ub)
         bounds['bcd_sweeps'] = int(n_sweeps)
         bounds['bcd_converged'] = bool(converged)
+    if penalties is not None:
+        bounds['ir_inner'] = float(obj)
+        bounds['ir_penalty'] = float(obj - ub)
+        bounds.update(ir_diag)
     return ub, executed, bounds
 
 
@@ -902,7 +1169,15 @@ class ClairvoyantAgent(Agent):
         n_grid: int = 128,
         nf_max: int = 24,
         seed: int = 0,
+        ir_penalty: str | None = None,
+        ir_lambda: float = 1.0,
     ):
+        # ir_penalty ('netfree' | 'travel'): solve the PENALISED perfect-information
+        # problem of the information-relaxation bound (agents/ga/info_relax.py);
+        # the episode's bound term is logged as `ir_inner`. None = plain PI-DP.
+        self.ir_penalty = ir_penalty
+        self.ir_lambda = float(ir_lambda)
+        self._ir_cache = None
         self.use_dp = bool(use_dp)
         self.warm_start_spec = warm_start_spec
         self.max_sweeps = (int(max_sweeps) if max_sweeps is not None else None)
@@ -924,10 +1199,20 @@ class ClairvoyantAgent(Agent):
         if self.warm_start_spec is not None:
             from experiments.configs import AgentConfig, _build_agent
             warm = _build_agent(AgentConfig.from_dict(self.warm_start_spec), env, self.seed)
+        penalties = None
+        if self.ir_penalty:
+            key = (self.ir_penalty, self.ir_lambda, int(horizon), env.config.n_assets)
+            if self._ir_cache is None or self._ir_cache[0] != key:
+                from agents.ga.info_relax import build_penalties
+                self._ir_cache = (key, build_penalties(
+                    env, int(horizon), kind=self.ir_penalty, lam=self.ir_lambda,
+                    n_grid=self.n_grid, nf_max=self.nf_max))
+            penalties = self._ir_cache[1]
         cost, executed, bounds = solve_clairvoyant(
             env, u_bank, eps_bank, d_init, int(horizon),
             use_dp=self.use_dp, warm_start_agent=warm, max_sweeps=self.max_sweeps,
             time_budget_s=self.time_budget_s, n_grid=self.n_grid, nf_max=self.nf_max,
+            penalties=penalties,
         )
         self._executed = executed
         self.last_solution_cost = float(cost)
@@ -937,6 +1222,14 @@ class ClairvoyantAgent(Agent):
                              'lb': bounds.get('lb'), 'gap': bounds.get('gap'),
                              'bcd_sweeps': bounds.get('bcd_sweeps'),
                              'bcd_converged': bounds.get('bcd_converged')}
+        if penalties is not None:
+            self.step_metrics.update({'ir_inner': bounds.get('ir_inner'),
+                                      'ir_penalty': bounds.get('ir_penalty'),
+                                      'ir_lambda': self.ir_lambda,
+                                      'lb0': bounds.get('lb0'),
+                                      'ir_inner_single': bounds.get('ir_inner_single'),
+                                      'ir_best_start': bounds.get('ir_best_start'),
+                                      'ir_start_objs': bounds.get('ir_start_objs')})
 
     def act(self, state: State) -> np.ndarray:
         if self._executed is None:

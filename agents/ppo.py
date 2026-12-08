@@ -299,6 +299,9 @@ class PPOAgent(Agent):
         critic_mode: str = 'joint',
         actor_asset_id: str = 'index',
         actor_hidden_dims: list[int] | None = None,
+        zone_guard: bool = False,
+        travel_transform: str = 'none',
+        travel_symlog_scale: float = 10.0,
     ):
         if critic_mode not in ('joint', 'asset'):
             raise ValueError(f"critic_mode must be 'joint' or 'asset', got {critic_mode!r}")
@@ -307,12 +310,23 @@ class PPOAgent(Agent):
         if actor_arch not in ('flat', 'per_asset', 'ar', 'per_asset_coord'):
             raise ValueError(f"actor_arch must be 'flat', 'per_asset', 'ar' or 'per_asset_coord', "
                              f"got {actor_arch!r}")
-        if actor_arch == 'per_asset_coord' and critic_mode != 'asset':
-            raise ValueError("actor_arch='per_asset_coord' is implemented for critic_mode='asset' only")
+        # actor_arch='per_asset_coord' runs with either critic (PERASSET_CO_T = the gate with the joint
+        # critic, bcnmg-ablation 2026-11-16); the joint path scores codes via _asset_log_probs.
         if actor_asset_id != 'index' and actor_arch != 'per_asset':
             raise ValueError("actor_asset_id applies to actor_arch='per_asset' only")
         if value_norm not in ('welford', 'popart'):
             raise ValueError(f"value_norm must be 'welford' or 'popart', got {value_norm!r}")
+        if zone_guard and actor_arch not in ('flat', 'per_asset'):
+            raise ValueError("zone_guard needs a factorised actor ('flat' or 'per_asset')")
+        if zone_guard and pair_mask:
+            raise ValueError("zone_guard supersedes pair_mask; set only one")
+        if travel_transform not in ('none', 'symlog'):
+            raise ValueError(f"travel_transform must be 'none' or 'symlog', got {travel_transform!r}")
+        if travel_transform != 'none' and critic_mode != 'asset':
+            raise ValueError("travel_transform applies to critic_mode='asset' only "
+                             "(the joint critic has reward_transform)")
+        if not travel_symlog_scale > 0:
+            raise ValueError(f"travel_symlog_scale must be > 0, got {travel_symlog_scale!r}")
         if hidden_dims is None:
             hidden_dims = [256, 256]
         # T_WIDE control (2026-11-03): actor-only width; None = hidden_dims (the
@@ -340,6 +354,17 @@ class PPOAgent(Agent):
         self.pair_partner = partner_matrix(self.zone_pairs, n_assets)
         self.pair_members = np.flatnonzero(self.pair_partner.any(axis=1))
         self.pair_mask = bool(pair_mask)
+        # PADC_GUARD arm (2026-11-15, RL Paper padc-sf-diagnosis-2026-11-15.md): the
+        # heuristics' zone-cut guard (agents.heuristics.ZoneCutGuard) applied to the PPO
+        # sampler. A renovation start whose closure, together with the assets under
+        # renovation and the starts admitted before it this epoch, splits the zone set is
+        # masked; assets are visited most-degraded first (the heuristic guard's order).
+        # Exact: see _guard_resolve. None = today's sampler.
+        self._zguard = None
+        if zone_guard:
+            from agents.heuristics import ZoneCutGuard
+            self._zguard = ZoneCutGuard(env.network)
+        self.zone_guard_blocks = 0          # diagnostic: sampled starts the guard re-drew
         # Training-reward transform (SYMLOG arm): set by set_reward_transform;
         # 'none' keeps reward = -cost literally (bit-identical default path).
         self.reward_transform = 'none'
@@ -459,6 +484,8 @@ class PPOAgent(Agent):
         # Rewards are linear (-component / comp_cost_scale): a log transform of
         # the total cost does not decompose.
         self.critic_mode = critic_mode
+        self.travel_transform = travel_transform          # PADC_TSYM arm, see cost_components
+        self.travel_symlog_scale = float(travel_symlog_scale)
         self.asset_critic = None
         if critic_mode == 'asset':
             import torch.nn as nn
@@ -559,12 +586,65 @@ class PPOAgent(Agent):
                 self._block_partners(mask, int(i), undecided)
         return action, mask
 
+    def _guard_order(self, state: State, mask: np.ndarray) -> list:
+        """Assets the zone guard visits: not under renovation, renovation feasible;
+        most-degraded first, ties by index (= ZoneCutGuard.filter's admission order)."""
+        R = self._env.ACTION_RENOVATE
+        d = np.asarray(state.d)
+        cand = np.flatnonzero((np.asarray(state.h) <= 0) & mask[:, R])
+        return sorted(cand.tolist(), key=lambda j: (-float(d[j]), j))
+
+    def _guard_resolve(self, logits: 'torch.Tensor', mask: np.ndarray, state: State,
+                       pick) -> tuple:
+        """Zone-cut-guarded draw for the factorised actor (PADC_GUARD arm).
+
+        All assets are drawn jointly under `mask` first. The guard then visits the
+        candidate starts in _guard_order; asset i's renovation is admissible iff the
+        closed set (h > 0) plus the starts already admitted plus i does not split the
+        zone set. If not admissible, action 2 is masked in row i and, when i had drawn
+        it, i is re-drawn from the masked row. Re-drawing a rejected draw gives exactly
+        the masked-row distribution, and row i depends only on the final actions of the
+        assets visited before i, so the stored mask reproduces every action's
+        log-probability in the update (a masked autoregressive factorisation).
+        Returns (action (N,) long tensor, final mask (N, 4) bool ndarray)."""
+        import torch
+        R = self._env.ACTION_RENOVATE
+        mask = mask.copy()
+        logits = logits.clone()
+        logits[~torch.as_tensor(mask)] = -1e9
+        action = pick(logits)
+        closed = set(np.flatnonzero(np.asarray(state.h) > 0).tolist())
+        for i in self._guard_order(state, mask):
+            if self._zguard.splits(closed | {i}):
+                mask[i, R] = False
+                if int(action[i]) == R:
+                    row = logits[i].clone()
+                    row[R] = -1e9
+                    action[i] = int(pick(row.unsqueeze(0))[0])
+                    self.zone_guard_blocks += 1
+            elif int(action[i]) == R:
+                closed.add(i)
+        return action, mask
+
     def mask_for_action(self, state: State, action: np.ndarray) -> np.ndarray:
         """The mask the sampler would have produced for this (state, action):
         env mask (+ pair rule on the state), then, for pair members in index
         order that renovate, action 2 blocked for later partners. Used where an
-        action comes from outside the sampler (Phase-0 BC, ExIt, probes)."""
+        action comes from outside the sampler (Phase-0 BC, ExIt, probes).
+        zone_guard: the guard's rows for this action (a guarded heuristic's action
+        is always admissible; a zone-splitting start raises)."""
         mask = self.action_mask(state).copy()
+        if self._zguard is not None:
+            R = self._env.ACTION_RENOVATE
+            closed = set(np.flatnonzero(np.asarray(state.h) > 0).tolist())
+            for i in self._guard_order(state, mask):
+                if self._zguard.splits(closed | {i}):
+                    if int(action[i]) == R:
+                        raise ValueError(f"action violates the zone guard at asset {i}")
+                    mask[i, R] = False
+                elif int(action[i]) == R:
+                    closed.add(i)
+            return mask
         if self.pair_mask and self.pair_members.size:
             undecided = np.zeros(self.n_assets, dtype=bool)
             undecided[self.pair_members] = True
@@ -694,6 +774,13 @@ class PPOAgent(Agent):
         own = maint + risk
         travel = float(cost) - float(own.sum())
         own = own + self._shaping_cost(state)
+        if self.travel_transform == 'symlog':
+            # PADC_TSYM arm (2026-11-15): s * symlog(travel / s) with s = travel_symlog_scale
+            # x comp_cost_scale. ~linear below s (ordinary epochs keep their euro trade-off
+            # against maintenance and risk), logarithmic above (a zone-cut epoch of ~32 B
+            # becomes ~0.75 B at s ~ 138 M). The asset heads stay linear.
+            s = self.travel_symlog_scale * self.comp_cost_scale
+            travel = s * symlog(travel / s)
         return -np.append(own, travel) / self.comp_cost_scale
 
     def _heads_norm(self, x: 'torch.Tensor') -> 'torch.Tensor':
@@ -781,6 +868,10 @@ class PPOAgent(Agent):
                 _code, executed, _lp = self.actor.act(x, self.action_mask(state), greedy=True)
                 return executed
             logits = self.actor.forward(x)[0]          # (N, 4)
+            if self._zguard is not None:
+                action, _m = self._guard_resolve(logits, self.action_mask(state), state,
+                                                 lambda lg: lg.argmax(dim=-1))
+                return action.numpy()
             if self.pair_mask and self.pair_members.size:
                 action, _m = self._resolve_pairs(logits, self.action_mask(state),
                                                  lambda lg: lg.argmax(dim=-1))
@@ -820,6 +911,15 @@ class PPOAgent(Agent):
                 return code, log_prob, self._value_raw(x).item(), mask
             logits = self.actor.forward(x)[0]           # (N, 4)
             value = self._value_raw(x).item()           # scalar, raw euro units
+            if self._zguard is not None:
+                if mask is not None:
+                    raise NotImplementedError("caller-supplied masks are not combined with zone_guard")
+                action, mask = self._guard_resolve(
+                    logits, self.action_mask(state), state,
+                    lambda lg: Categorical(logits=lg).sample())
+                lp, _ent = self.log_probs_and_entropy(
+                    x, action.unsqueeze(0), torch.as_tensor(mask).unsqueeze(0))
+                return action.numpy(), float(lp[0]), value, mask
             if mask is not None:
                 mask = np.asarray(mask, dtype=bool).copy()
                 logits[~torch.as_tensor(mask)] = -1e9
@@ -875,6 +975,8 @@ class PPOAgent(Agent):
         total_anchor_kl = 0.0
         n_updates = 0
         use_anchor = self.anchor_state is not None
+        if use_anchor and self.actor_arch == 'per_asset_coord':
+            raise NotImplementedError("the ANCHOR penalty is not combined with actor_arch='per_asset_coord'")
 
         # Update running return stats once per rollout, then train the critic to
         # predict STANDARDIZED returns (O(1) targets). Stats are frozen for the
@@ -893,12 +995,19 @@ class PPOAgent(Agent):
 
         for _ in range(self.ppo_epochs):
             for batch in rollout.mini_batches(self.mini_batch_size):
-                logits = self._logits_for(batch.states, batch.actions)   # (B, N, 4)
-                logits = logits.masked_fill(~batch.masks, -1e9)
+                if self.actor_arch == 'per_asset_coord':
+                    # stored actions are codes (proposal + 4 * keep): score them with the
+                    # coordination actor, summed over assets as at collection time
+                    lp_a, ent_a = self._asset_log_probs(batch.states, batch.actions, batch.masks)
+                    new_log_probs = lp_a.sum(dim=-1)                          # (B,)
+                    entropy = ent_a.sum(dim=-1).mean()                        # scalar
+                else:
+                    logits = self._logits_for(batch.states, batch.actions)   # (B, N, 4)
+                    logits = logits.masked_fill(~batch.masks, -1e9)
 
-                dist = Categorical(logits=logits)
-                new_log_probs = dist.log_prob(batch.actions).sum(dim=-1)  # (B,)
-                entropy = dist.entropy().sum(dim=-1).mean()               # scalar
+                    dist = Categorical(logits=logits)
+                    new_log_probs = dist.log_prob(batch.actions).sum(dim=-1)  # (B,)
+                    entropy = dist.entropy().sum(dim=-1).mean()               # scalar
 
                 ratio = (new_log_probs - batch.old_log_probs).exp()
                 adv = batch.advantages
@@ -1029,7 +1138,9 @@ class PPOAgent(Agent):
         cloned policy from collapsing to fully deterministic (which would starve Phase-1
         exploration). Warms **both** heads. No ratios / advantages are used."""
         if self.critic_mode == 'asset':
-            raise NotImplementedError("PT (update_bc) is not implemented for critic_mode='asset'")
+            return self._update_bc_asset(rollout)
+        if self.actor_arch == 'per_asset_coord':
+            raise NotImplementedError("Phase-0 BC is not implemented for actor_arch='per_asset_coord'")
         import torch
         import torch.nn as nn
         import torch.nn.functional as F
@@ -1092,6 +1203,68 @@ class PPOAgent(Agent):
             'entropy': total_entropy / denom,
             'critic_ev': critic_ev,
         }
+
+    def _update_bc_asset(self, rollout: RolloutBuffer) -> dict:
+        """PADC_WS arm (2026-11-15): Phase-0 behavioural cloning for critic_mode='asset'.
+
+        Actor: the same per-asset cross-entropy toward the heuristic action as update_bc.
+        Critic: the per-head standardized-return regression of _update_ppo_asset (N asset
+        heads + travel head) on the heuristic's per-head returns, so PPO starts with heads
+        fitted on a policy that renovates failed assets. The coordination actor stores a
+        code, not an env action, so it has no cloning target here."""
+        if self.actor_arch == 'per_asset_coord':
+            raise NotImplementedError("Phase-0 BC is not implemented for actor_arch='per_asset_coord'")
+        if rollout._ret_mat is None:
+            raise ValueError("critic_mode='asset' needs finish_rollout() per episode first")
+        import torch
+        import torch.nn as nn
+        import torch.nn.functional as F
+        from torch.distributions import Categorical
+
+        self._comp_rms.update(rollout._ret_mat)
+        ret_mean = torch.as_tensor(self._comp_rms.mean, dtype=torch.float32)
+        ret_std = torch.as_tensor(self._comp_rms.std, dtype=torch.float32)
+        _vals = np.asarray(rollout.values, dtype=np.float64)
+        _rets = np.asarray(rollout._returns, dtype=np.float64)
+        critic_ev = float(1.0 - np.var(_rets - _vals) / (np.var(_rets) + 1e-12))
+
+        S = torch.tensor(np.stack(rollout.states).astype(np.float32))
+        A = torch.tensor(np.stack(rollout.actions), dtype=torch.long)
+        M = torch.tensor(np.stack(rollout.masks))
+        ret_target = (torch.tensor(rollout._ret_mat) - ret_mean) / ret_std
+
+        tot = {'l_bc': 0.0, 'l_value': 0.0, 'entropy': 0.0}
+        n_updates = 0
+        T = S.shape[0]
+        for _ in range(self.ppo_epochs):
+            perm = np.random.permutation(T)
+            for lo in range(0, T, self.mini_batch_size):
+                b = torch.as_tensor(perm[lo:lo + self.mini_batch_size])
+                logits = self._logits_for(S[b], A[b]).masked_fill(~M[b], -1e9)
+                chosen = F.log_softmax(logits, dim=-1).gather(-1, A[b].unsqueeze(-1)).squeeze(-1)
+                l_bc = -chosen.sum(dim=-1).mean()
+                entropy = Categorical(logits=logits).entropy().sum(dim=-1).mean()
+                l_value = F.mse_loss(self._heads_norm(S[b]), ret_target[b])
+                loss = l_bc + self.value_coef * l_value - self.entropy_coef * entropy
+
+                self.actor._optimizer.zero_grad()
+                self._critic_opt.zero_grad()
+                self._asset_critic_opt.zero_grad()
+                loss.backward()
+                nn.utils.clip_grad_norm_(self.actor._model.parameters(), 0.5)
+                nn.utils.clip_grad_norm_(self.critic._model.parameters(), 0.5)
+                nn.utils.clip_grad_norm_(self.asset_critic.parameters(), 0.5)
+                self.actor._optimizer.step()
+                self._critic_opt.step()
+                self._asset_critic_opt.step()
+
+                tot['l_bc'] += l_bc.item()
+                tot['l_value'] += l_value.item()
+                tot['entropy'] += entropy.item()
+                n_updates += 1
+        out = {k: v / max(n_updates, 1) for k, v in tot.items()}
+        out['critic_ev'] = critic_ev
+        return out
 
     def evaluate_action(
         self, state: State, action: np.ndarray, mask: np.ndarray
