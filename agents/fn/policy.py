@@ -282,21 +282,34 @@ class PerAssetCoordPolicyNetwork:
         code = np.asarray(code)
         return np.where(code >= 4, code - 4, 0)
 
-    def act(self, x: 'torch.Tensor', mask: np.ndarray, greedy: bool) -> tuple:
+    def act(self, x: 'torch.Tensor', mask: np.ndarray, greedy: bool, resolve=None) -> tuple:
         """One state (x: (1, input_dim)). Returns (code (N,), executed (N,),
-        summed log-prob) — argmax at both stages when greedy."""
+        summed log-prob, mask) — argmax at both stages when greedy.
+
+        resolve (zone guard, 2026-12-08): callable (proposal logits (N, 4), mask, pick) ->
+        (a0 (N,), mask) that draws the proposal under the guard's masked factorisation
+        (PPOAgent._guard_resolve). The returned mask, with the guard's rows, is the one the
+        update re-scores stage 1 with. Deferring at stage 2 only removes closures, so the
+        executed action stays admissible (a subset of a non-cutting closed set never cuts)."""
         import torch
         from torch.distributions import Categorical
+        logits1 = self.proposer.forward(x)
+        if resolve is not None:
+            pick = ((lambda lg: lg.argmax(dim=-1)) if greedy
+                    else (lambda lg: Categorical(logits=lg).sample()))
+            a0_1, mask = resolve(logits1[0], mask, pick)
+            a0 = torch.as_tensor(a0_1).long().unsqueeze(0)
         m = torch.as_tensor(mask).unsqueeze(0)
-        d1 = Categorical(logits=self.proposer.forward(x).masked_fill(~m, -1e9))
-        a0 = d1.probs.argmax(dim=-1) if greedy else d1.sample()           # (1, N)
+        d1 = Categorical(logits=logits1.masked_fill(~m, -1e9))
+        if resolve is None:
+            a0 = d1.probs.argmax(dim=-1) if greedy else d1.sample()       # (1, N)
         d2 = Categorical(logits=self.gate_logits(x, a0))
         g = self.gated(a0, m)
         keep = d2.probs.argmax(dim=-1) if greedy else d2.sample()
         keep = torch.where(g, keep, torch.ones_like(keep))
         lp = d1.log_prob(a0) + g.float() * d2.log_prob(keep)
         code = (a0 + 4 * keep)[0].numpy()
-        return code, self.executed(code), float(lp.sum())
+        return code, self.executed(code), float(lp.sum()), np.asarray(mask)
 
     def asset_log_probs(self, x: 'torch.Tensor', code: 'torch.Tensor',
                         mask: 'torch.Tensor') -> tuple:

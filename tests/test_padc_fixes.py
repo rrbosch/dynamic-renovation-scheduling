@@ -135,8 +135,9 @@ def test_mask_for_action_rejects_and_accepts(guarded):
 
 
 def test_guard_needs_a_factorised_actor_and_excludes_pair_mask():
+    # the coordination actor is guarded since 2026-12-08 (tests/test_coord_zone_guard.py); AR is not
     with pytest.raises(ValueError, match='factorised'):
-        _padc('g_coord', actor_arch='per_asset_coord', zone_guard=True)
+        _padc('g_ar', actor_arch='ar', zone_guard=True)
     with pytest.raises(ValueError, match='supersedes'):
         _padc('g_pair', zone_guard=True, pair_mask=True)
 

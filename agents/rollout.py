@@ -5,6 +5,9 @@ Serves as an anytime baseline / upper bound on heuristic policy quality.
 """
 from __future__ import annotations
 
+import math
+import time
+
 import numpy as np
 
 from agents.base import Agent
@@ -121,6 +124,11 @@ class MonteCarloRolloutAgent(Agent):
         value_fn=None,
         sh_budget_per_arm: int | None = None,
         travel_model=None,
+        time_budget_seconds: float | None = None,
+        time_budget_workers: int = 1,
+        time_budget_episodes: int = 1,
+        time_budget_safety: float = 0.95,
+        rollout_zone_guard: bool = False,
     ):
         self.rollout_policy = rollout_policy
         self.env = env
@@ -189,6 +197,82 @@ class MonteCarloRolloutAgent(Agent):
             raise ValueError(
                 f"min_rollouts ({self.min_rollouts}) > max_rollouts ({self.max_rollouts})"
             )
+
+        # --- Search time guard (Robbert, 2026-12-08) ------------------------
+        # Off by default (None): the search is a pure function of the seed, as before.
+        # On: the run's wall-clock budget B (time_budget_seconds, e.g. the job walltime
+        # minus a reserve) is spread evenly over its decision epochs. A worker runs one
+        # episode at a time, so an episode gets B / ceil(episodes / workers) seconds
+        # (= B x workers / episodes when the workers split the episodes into whole waves)
+        # and a decision epoch b = safety x that / eval_length. Cumulative rule: decision t
+        # of the episode may run until episode_start + b (t + 1) -- time banked by fast
+        # earlier epochs is spent later, future time is never borrowed. Past the deadline
+        # the search stops: an interrupted incumbent-vs-challenger test decides by the sign
+        # of the mean paired difference of the samples drawn so far (as at max_rollouts;
+        # ties keep the incumbent), and candidates not yet evaluated are skipped, so assets
+        # not yet reached keep the base policy's action. The deadline is checked between
+        # rollout batches, so a step can overrun by one batch; the next step then has less
+        # time. NOTE: with the guard on, decisions depend on hardware speed (not a pure
+        # function of the seed); step_metrics log every truncation.
+        if time_budget_seconds is not None and selection != 'adaptive':
+            raise ValueError("the search time guard needs rollout_selection='adaptive'")
+        self.time_budget_seconds = (float(time_budget_seconds)
+                                    if time_budget_seconds is not None else None)
+        self.time_budget_workers = max(1, int(time_budget_workers))
+        self.time_budget_episodes = max(1, int(time_budget_episodes))
+        self.time_budget_safety = float(time_budget_safety)
+        # Zone-cut guard INSIDE the simulated rollouts (Robbert, 2026-12-08): the base
+        # policy's renovation starts that would split the zone set are deferred, as for
+        # the safeguarded heuristics. The root decision search itself stays unguarded.
+        # Off by default (bit-identical to before).
+        self._rollout_guard = None
+        if rollout_zone_guard:
+            from agents.heuristics import ZoneCutGuard
+            self._rollout_guard = ZoneCutGuard(env.network)
+        self._ep_t0: float | None = None
+        self._ep_len: int | None = None
+        self._deadline: float | None = None
+        self._truncated = False
+
+    # ------------------------------------------------------------------
+    # Search time guard
+    # ------------------------------------------------------------------
+
+    def step_budget_seconds(self, eval_length: int) -> float | None:
+        """Seconds per decision epoch b (None when the guard is off)."""
+        if self.time_budget_seconds is None:
+            return None
+        waves = math.ceil(self.time_budget_episodes / self.time_budget_workers)
+        return self.time_budget_safety * self.time_budget_seconds / (waves * max(1, int(eval_length)))
+
+    def on_episode_start(self, phase, episode_idx, base_seed, env=None, horizon=None) -> None:
+        self._ep_t0 = time.monotonic()
+        self._ep_len = int(horizon) if horizon else None
+
+    def _arm_deadline(self, state: State) -> None:
+        """Set this decision's deadline: episode start + b (t + 1)."""
+        self._truncated = False
+        if self.time_budget_seconds is None:
+            self._deadline = None
+            return
+        if self._ep_t0 is None or (int(state.t) == 0 and self._ep_len is None):
+            self._ep_t0 = time.monotonic()      # no harness hook: the episode starts now
+        ep_len = self._ep_len or (int(self.env.config.T)
+                                  + int(getattr(self.env, 'tail_epochs', 0) or 0))
+        self._deadline = self._ep_t0 + self.step_budget_seconds(ep_len) * (int(state.t) + 1)
+
+    def _out_of_time(self) -> bool:
+        if self._deadline is not None and time.monotonic() >= self._deadline:
+            self._truncated = True
+            return True
+        return False
+
+    def _time_metrics(self, t_start: float) -> dict:
+        if self.time_budget_seconds is None:
+            return {}
+        now = time.monotonic()
+        return {'search_seconds': now - t_start, 'search_truncated': bool(self._truncated),
+                'budget_slack_seconds': (self._deadline - now) if self._deadline is not None else None}
 
     # ------------------------------------------------------------------
     # Public interface
@@ -293,6 +377,8 @@ class MonteCarloRolloutAgent(Agent):
         # root state, not the action), mirroring the fixed path's cached current_q.
         cache: dict[bytes, dict] = {}
         self._sim_count = 0
+        _t_start = time.monotonic()
+        self._arm_deadline(state)
         _n_candidates = 0
 
         if self.initial_action == 'policy':
@@ -321,6 +407,8 @@ class MonteCarloRolloutAgent(Agent):
                         continue
                     if not feas[i, a]:
                         continue
+                    if self._out_of_time():
+                        break
                     candidate = current_action.copy()
                     candidate[i] = a
                     _n_candidates += 1
@@ -332,6 +420,7 @@ class MonteCarloRolloutAgent(Agent):
             'n_candidates': _n_candidates,
             'n_rollout_sims': self._sim_count,
             'local_search_rounds': rounds,
+            **self._time_metrics(_t_start),
         }
         return current_action
 
@@ -412,8 +501,9 @@ class MonteCarloRolloutAgent(Agent):
 
             if decided:
                 return challenger_better
-            if n >= self.max_rollouts:
-                # Budget exhausted: decide by mean sign (strict ⇒ ties keep incumbent).
+            if n >= self.max_rollouts or self._out_of_time():
+                # Budget (rollouts or search time) exhausted: decide by mean sign
+                # (strict => ties keep the incumbent).
                 return mean_diff < 0
             n = min(n + self.rollout_batch, self.max_rollouts)
 
@@ -531,6 +621,8 @@ class MonteCarloRolloutAgent(Agent):
                 raw_action,
                 InfraEnv.ACTION_NONE,
             )
+            if self._rollout_guard is not None:
+                action = self._rollout_guard.filter(action, current)
 
             # Post-decision state
             s_post_step = self.env.post_decision_state(current, action)
@@ -644,6 +736,8 @@ class SequentialMCRolloutAgent(MonteCarloRolloutAgent):
 
         cache: dict[bytes, dict] = {}
         self._sim_count = 0
+        _t_start = time.monotonic()
+        self._arm_deadline(state)
 
         if self.initial_action == 'policy':
             action = self.rollout_policy.act(state)
@@ -660,6 +754,8 @@ class SequentialMCRolloutAgent(MonteCarloRolloutAgent):
             for a in range(4):
                 if a == best_a or not feas[i, a]:
                     continue
+                if self._out_of_time():
+                    break
                 candidate = action.copy()
                 candidate[i] = a
                 n_candidates += 1
@@ -674,6 +770,7 @@ class SequentialMCRolloutAgent(MonteCarloRolloutAgent):
         self.step_metrics = {
             'n_candidates': n_candidates,
             'n_rollout_sims': self._sim_count,
+            **self._time_metrics(_t_start),
         }
         return action
 

@@ -594,6 +594,7 @@ def build_experiment(config: ExperimentConfig):
             curriculum_phase1_plateau_window=int(tc_dict.get('curriculum_phase1_plateau_window', 5)),
             curriculum_phase1_plateau_tol=float(tc_dict.get('curriculum_phase1_plateau_tol', 0.01)),
             curriculum_reset_critic=bool(tc_dict.get('curriculum_reset_critic', False)),
+            continue_from=(str(tc_dict['continue_from']) if tc_dict.get('continue_from') else None),
             curriculum_phase_budget_frac=float(tc_dict.get('curriculum_phase_budget_frac', 0.5)),
             curriculum_phase1_max_episodes=int(tc_dict.get('curriculum_phase1_max_episodes', 0)),
             phase_loss_plateau_seconds=float(tc_dict.get('phase_loss_plateau_seconds', 0.0)),
@@ -888,6 +889,8 @@ _ROLLOUT_EXTRA_KEYS = {
     'n_rollouts', 'rollout_horizon', 'rollout_seed', 'action_threshold',
     'initial_action', 'rollout_selection', 'p_threshold', 'min_rollouts',
     'max_rollouts', 'rollout_batch', 'rollout_policy',
+    # search time guard + in-rollout zone guard (2026-12-08); off when absent
+    'time_budget_seconds', 'time_budget_episodes', 'time_budget_safety', 'rollout_zone_guard',
 }
 _DCL_EXTRA_KEYS = {
     # decomposition + classifier
@@ -1302,6 +1305,12 @@ def _build_agent_unguarded(agent_config: AgentConfig, env: InfraEnv, seed: int,
             min_rollouts=extra.get('min_rollouts', 20),
             max_rollouts=extra.get('max_rollouts', 100),
             rollout_batch=extra.get('rollout_batch', 5),
+            # B = time_budget_seconds over the evaluation's waves of n_workers episodes
+            time_budget_seconds=extra.get('time_budget_seconds'),
+            time_budget_workers=n_workers,
+            time_budget_episodes=int(extra.get('time_budget_episodes', 50)),
+            time_budget_safety=float(extra.get('time_budget_safety', 0.95)),
+            rollout_zone_guard=bool(extra.get('rollout_zone_guard', False)),
         )
 
     if at == 'dcl':

@@ -316,8 +316,8 @@ class PPOAgent(Agent):
             raise ValueError("actor_asset_id applies to actor_arch='per_asset' only")
         if value_norm not in ('welford', 'popart'):
             raise ValueError(f"value_norm must be 'welford' or 'popart', got {value_norm!r}")
-        if zone_guard and actor_arch not in ('flat', 'per_asset'):
-            raise ValueError("zone_guard needs a factorised actor ('flat' or 'per_asset')")
+        if zone_guard and actor_arch not in ('flat', 'per_asset', 'per_asset_coord'):
+            raise ValueError("zone_guard needs a factorised actor ('flat', 'per_asset' or 'per_asset_coord')")
         if zone_guard and pair_mask:
             raise ValueError("zone_guard supersedes pair_mask; set only one")
         if travel_transform not in ('none', 'symlog'):
@@ -865,7 +865,8 @@ class PPOAgent(Agent):
                     partner=self.pair_partner if self.pair_mask else None)
                 return action.numpy()
             if self.actor_arch == 'per_asset_coord':
-                _code, executed, _lp = self.actor.act(x, self.action_mask(state), greedy=True)
+                _code, executed, _lp, _m = self.actor.act(x, self.action_mask(state), greedy=True,
+                                                          resolve=self._coord_resolver(state))
                 return executed
             logits = self.actor.forward(x)[0]          # (N, 4)
             if self._zguard is not None:
@@ -906,8 +907,8 @@ class PPOAgent(Agent):
                 if mask is not None:
                     raise NotImplementedError("caller-supplied masks are not supported by "
                                               "actor_arch='per_asset_coord'")
-                mask = self.action_mask(state)
-                code, _executed, log_prob = self.actor.act(x, mask, greedy=False)
+                code, _executed, log_prob, mask = self.actor.act(
+                    x, self.action_mask(state), greedy=False, resolve=self._coord_resolver(state))
                 return code, log_prob, self._value_raw(x).item(), mask
             logits = self.actor.forward(x)[0]           # (N, 4)
             value = self._value_raw(x).item()           # scalar, raw euro units
@@ -939,6 +940,12 @@ class PPOAgent(Agent):
             action = dist.sample()                      # (N,)
             log_prob = dist.log_prob(action).sum()      # scalar
         return action.numpy(), log_prob.item(), value, mask
+
+    def _coord_resolver(self, state: State):
+        """The zone guard for the coordination actor's proposal stage (None when off)."""
+        if self._zguard is None:
+            return None
+        return lambda logits, mask, pick: self._guard_resolve(logits, mask, state, pick)
 
     def executed_action(self, action: np.ndarray) -> np.ndarray:
         """The env action of an act_with_info() action: the action itself, except
