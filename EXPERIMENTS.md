@@ -255,6 +255,18 @@ were the critical path; W3–W5 behind them; W6 alongside; W7 awaiting its bench
   evaluated 2026-08-06.
 - [x] Tagged **`exp0-close`** (2026-08-07) for the reproducibility statement.
 - [ ] Optional: script to scan `results/` and auto-fill run status here (old open item).
+- [x] **Local `results/` pruned (2026-11-13, 99.5 GB before):** the Anaheim-era batches
+  `exp2b`, `exp3`, `exp3b`, `_exp3b_partial`, `exp_clairvoyant`, `exp4_arteries`,
+  `exp4_arteries_clairvoyant`, `exp4_collapse` and the sf20 set `anchors_sf20` exist
+  locally only as `results/<batch>_digest.zip` (configs, summary CSVs, per-episode
+  `eval_summary.csv`, training logs and curves; no checkpoints, pickles or per-step
+  episode logs). The `rl_exp4*.tar.gz` and `rl_exp5*.tar.gz` download archives are gone
+  (verified against the extracted folders first). Takeaways per batch:
+  `results/RESULTS_SUMMARY.md`, third edition; removed files:
+  `results/_pruned_2026-11-13_manifest.csv.gz`. Paths such as
+  `results/exp4_arteries/...` in the W8 entries below now resolve inside the digest zip.
+  `process_results.py` no longer runs on these namespaces. The exp5 family and every
+  `syn*` folder are untouched.
 
 ### W1 — Exp 1: multi-seed confirmation on sf20 (PARKED; not reported after RL Paper decision #22)
 Champion set from §9g finding 7: **portfolio, seqroll_h20, ppo_surr, dcl_h5, valuedensity,
@@ -782,6 +794,81 @@ as the method-comparison backdrop). W5 (SDP bound) and W7 (GA) stay parked.
   - Dispatch (needs results/syn3_init/*.pkl on Snellius): `sbatch --time=63:00:00 --job-name=rl_syn6_tune
     --array=0-59 hpc/submit_array.sh hpc/registries/syn6_tune.json`. Not smoked on bcn20 (no local snapshot
     pickles); tests `tests/test_ga.py -k plan_discount` (4).
+- [ ] **2026-11-13 — plan-revision log (`GAConfig.plan_log`, GA-only, default off; NOT in syn7resume_sync).**
+  - What: every round's plan goes to agent_metrics.csv as a diff against the plan in force before it, on absolute
+    epochs: column `ga_plan_diff` = "t:i:a ..." for the entries at epochs >= the round epoch that changed; the first
+    round logs its non-idle entries; epochs without a round log ''. `agents/ga/plan_log.py`: `encode_diff`,
+    `apply_diff`, `plans_from_metrics(path, episode)` -> {round epoch: (188, 20) plan in force after that round}.
+    Hooked in `_commit_plan` (GA and CD rounds) and `_apply_init_snapshot` (the shared t=0 plan). Not part of the
+    t=0 fingerprint; no change to trainer, logger or pool.
+  - Size (bcn20, a round every epoch): measured 18 KiB of text per episode with 10-generation GA rounds (242 entries
+    at t=0, then 11 per round on average, at most 30). Upper bound if every round rewrote all remaining non-idle
+    entries: 107 KiB (cv05) to 199 KiB (cv50) per episode, i.e. <= ~3 MB per 16-episode run and <= ~100 MB per
+    30-run batch.
+  - Tests `tests/test_plan_log.py` (3): encode/apply round trip; end to end through Trainer.evaluate, where the
+    rebuilt plans reproduce the executed (feasibility-masked) action at every round epoch; plan_log off writes no
+    column. GA tests + deadline + compaction: 104 pass.
+  - Also: `tests/test_ga_deadline_rule.py` relaxed (a second, legitimate deadline stop can occur in the measured
+    round; the copy in syn7resume_sync has the stricter assertion, which is timing-flaky; jobs do not run tests).
+  - To use: set `"plan_log": true` in agent.extra of new GA/MA/CD configs (needs agent.py, config.py,
+    init_snapshot.py and plan_log.py in the next bundle).
+- [ ] **2026-11-13 — missing MA1 episodes were OOM kills; robust eval pool (shared code, approved by Robbert).**
+  - Evidence (sacct + hpc/logs, jobs 28860319 syn7_dep, 28620629 syn5_dep): every MA1 task with missing episodes ended
+    with its batch step OUT_OF_MEMORY (MaxRSS 29.2-29.4 GB / 28 GiB). `multiprocessing.Pool` replaced the killed
+    worker, lost its episode, and `imap_unordered` waited until the walltime: syn7 idled ~50 h x 16 cores x 13 tasks.
+  - Fix: `training/robust_pool.py::robust_imap_unordered` (persistent workers, waits on pipes AND process sentinels).
+    A dead worker's task is reported (stderr + `WorkerLostError` with exit codes), a replacement starts while tasks
+    remain, the other episodes finish and are saved, and the job then exits non-zero (FAILED, not TIMEOUT). Used by
+    `Trainer.evaluate`, `Trainer._gate_eval` and `hpc/resume_missing_eval.py`. Training collection pools unchanged.
+    Without failures the results are identical to the old pool (test: parallel == serial evaluation CSV).
+    `tests/test_robust_pool.py` (5 tests: normal, killed worker with replacement, task exception, edge cases,
+    Trainer.evaluate parallel == serial); `tests/test_resume_missing_eval.py` passes.
+  - **Memory driver (found, fixed in agents/ga):** under random durations `analytical_random` registers EVERY
+    enumerated closure pattern in the `PatternTable` (up to 16 per epoch per evaluated plan), not only the solved
+    ones. The table grew by ~200 rows per generation and never shrank, at 274 B per row. It is also pickled into each
+    t=0 snapshot, which every worker loads: S tasks from 14k-33k-generation snapshots peaked at 16-23 GB vs 7.4-7.8 GB
+    for seed-plan snapshots, ~+0.6 GB per process. Second term: the analytical-random pattern memo sat at its 200k cap
+    (~2.1 kB per entry, ~420 MB). XGBoost adds a fixed ~0.23 GB after the first fit (+0.23 GB transient per refit at
+    500k rows); the column memo is <= ~100 MB.
+    Fixes (all GA-only):
+    1. `PatternTable` stores rows in one growing uint8 matrix (274 -> 164 B per row in memory, 47 B pickled). Same
+       ids and order; old-format snapshot pickles load (`__setstate__`).
+    2. Pattern memo keyed by a 16-byte blake2b digest of the marginals, values as two arrays, cap 200k -> 50k
+       (~2.1 -> ~0.7 kB per entry, <= ~35 MB). (1) and (2) are bit-identical: `simulate_analytical_random` pattern
+       weights, mr_sum and attr_sum equal the old code exactly on 6 random genomes, fresh and memo-hit passes.
+    3. `GAConfig.table_compact_rows` (default 300 000; 0 = off; excluded from the t=0 fingerprint, so existing
+       snapshots load): at the start of a re-opt round, once the table holds more than that many unsolved rows,
+       `PatternCostCache.compact_table()` keeps only the solved patterns (relative order and `_values` insertion
+       order kept) and `analytical_random.forget_table()` drops the memo entries holding old ids. New metrics
+       `ga_table_rows`, `ga_table_dropped`. Duration-CV-0 runs never reach the threshold. After a compaction the
+       search path can differ from the uncompacted one (ids change), but MA1 rounds are wall-clock bounded and never
+       were bit-reproducible.
+    Tests: `tests/test_pattern_table_compact.py` (4). E2E: an MA1 episode (cv05 dur160, null TAP) with compaction in
+    every round ran clean and kept one row per cached id. The local memory profile script is in the paper repo's
+    session scratchpad (not kept).
+  - Full suite after the memory fixes + robust pool (2026-11-13): 572 passed, 4 skipped (38 min).
+  - **Deadline rule for re-opt rounds (Robbert, 2026-11-13):** `GAConfig.reopt_gen_skip_frac` (0.5; 0 = off) and
+    `reopt_gen_ema_alpha` (0.1). Per episode, in re-opt rounds only (t > 0), the agent keeps exponentially weighted
+    averages of a generation's wall time and of a memetic phase's wall time (phases that ran a descent). A generation
+    is not started (the round ends) when the round's remaining time < skip_frac x the generation average, and a
+    memetic phase is skipped when it is < skip_frac x the phase average. Both keys are outside the t=0 fingerprint.
+    Metrics `ga_gen_ema_s`, `ga_memetic_ema_s`, `ga_gen_deadline_stops`, `ga_memetic_deadline_skips`. Not covered:
+    the start of a round (seeding + elite re-evaluation) and the final descent polish. Test
+    `tests/test_ga_deadline_rule.py` (2).
+  - **Bundle `syn7resume_sync.tar.gz`** (repo root, 14 files, DELTA): agents/ga/{patterns, analytical_random, agent,
+    config, budget, init_snapshot}.py, training/{robust_pool, trainer}.py, hpc/{resume_missing_eval.py,
+    submit_resume.sh, registries/syn7_resume.json}, 3 tests. Checks: trainer.py on Snellius (last carrier
+    syn4ir+syn5+exp5-bcn80diag, 10-27) equals HEAD, so only today's edit differs; every other shipped file differs
+    from its last carrier only by today's edits; no path overlap with the RL session's bundles since 11-03
+    (sfg, bcnmixed*, sf20-padc, exp5-bcn80diag-dedupe*); no new imports beyond the stdlib (hashlib).
+    Registry `syn7_resume.json`: the 13 incomplete syn7 MA1 runs, 57 episodes, 2-7 per task. A task runs
+    min(16, missing) workers, so at most 7 workers share 28 GiB (>= 4 GiB each). The resumed episodes run the new
+    code (compaction + deadline rule) next to episodes from the old code in the same run (results comparable, not
+    bit-identical; MA1 rounds never were).
+    Dispatch (from ~/Code_v2 after `tar -xzf syn7resume_sync.tar.gz -C ~/Code_v2/`):
+    `sbatch --time=80:00:00 --job-name=rl_syn7_resume --array=0-12 hpc/submit_resume.sh hpc/registries/syn7_resume.json`.
+    Needs results/syn7_init/*.pkl and results/syn7/<run>/ on Snellius (both there). After a few hours:
+    `sacct -j <id> --format=JobID%22,State,Elapsed,MaxRSS` (expect well under 28 GB).
 - [ ] **syn7 + syn6 tune + syn5 resume + IR re-runs — Gamma only (D32), DISPATCHED 2026-11-03
   (`syn7+syn6_sync.tar.gz`, DELTA bundle; replaces the earlier `syn7_sync.tar.gz`, which was not dispatched).
   Jobs: syn7_init (id in $INIT), syn7_dep 28860319, syn7 28860323, syn7_ir 28860326, syn7_tl 28860356,
@@ -1686,8 +1773,9 @@ critic in PADC_T vs PERASSET_RAW_T) and T_WIDE (flat actor 256x256, `agent.extra
 
 **Sioux Falls TNTP + Barcelona Gamma batches (RL Paper #30-#33, 2026-11-11/12; `sfg` and `bcnmixed20g` DISPATCHED
 2026-11-12 by Robbert).** Notes: `RL Paper/notes/sf-tntp-instances-2026-11-11.md` (§8 = safeguard + `sfg`) and
-`RL Paper/notes/bcn-gamma-safereactive-2026-11-12.md` (§2 floors, §3 `bcnmixed20g`). Code, all UNCOMMITTED on
-`exp0-sf20-infra` at cf0b486 (the shared `experiments/configs.py` also carries the synthesis session's hunks):
+`RL Paper/notes/bcn-gamma-safereactive-2026-11-12.md` (§2 floors, §3 `bcnmixed20g`). Code COMMITTED 2026-11-12 as 2b64be7 on
+`exp0-sf20-infra` (the runs were launched from bundles built at cf0b486-dirty = 2b64be7 plus the synthesis
+session's uncommitted hunks of `experiments/configs.py` / `env/mdp.py`, which Snellius has had since 2026-11-03):
 - `env/network.py`: real TNTP Sioux Falls loader, key `sioux_falls_tntp`, with `env/data/SiouxFalls_{net,trips,node}.tntp`
   (the old `sioux_falls` loader is synthetic data).
 - `agents/heuristics.py`: `ZoneCutGuard` drops a renovation start whose closure together with the closed set (h > 0)
@@ -1705,15 +1793,70 @@ critic in PADC_T vs PERASSET_RAW_T) and T_WIDE (flat actor 256x256, `agent.extra
   tests/test_split_snapshot_series.py tests/test_zone_guard.py tests/test_ppo_resume_point.py` -> 74 passed. The full
   suite was not run.
 
+Landed 2026-11-14, processed 2026-11-15 (RL Paper `notes/sfg-bcnmixed20g-results-2026-11-15.md`): `select_best_heuristic.py` + `process_results.py --baseline T --policy selected` on both namespaces. Fix (uncommitted): `experiments/select_best_heuristic.py` skips runs without `heuristic_type` (PPO / floor runs in mixed namespaces previously blocked every selection).
+
+**PADC fixes for SF (`sfg_padcfix`, 2026-11-15, DISPATCHED 2026-11-17: jobs 29367219 [0-15], 29367246 [16-19]).** Diagnosis + pilots: RL Paper
+`notes/padc-sf-diagnosis-2026-11-15.md` (§6 = pilots). On SF20g/SF38g every PADC arm leaves failed assets waiting
+(4-13 epochs) and unguarded PPO opens zone cuts (up to 32 B travel in one epoch); the linear-reward travel head cannot
+fit that tail. Code (uncommitted, `agents/ppo.py`): `ppo_kwargs.zone_guard` (`ZoneCutGuard` on the PPO sampler, exact
+masked factorisation, flat / per-asset actors only, excludes `pair_mask`), `travel_transform='symlog'` +
+`travel_symlog_scale` (asset critic only), `_update_bc_asset` (Phase-0 BC for `critic_mode='asset'`). Tests:
+`tests/test_padc_fixes.py` (10 pass); `test_exp5_bcn80diag.py::test_decomp_refuses_ar_and_bc` -> `test_decomp_refuses_ar`
+(BC for the asset critic is now supported by design). Full-suite run 2026-11-15 (while 4 pilots ran): 77 passed,
+4 failed = that obsolete test + 3 `test_exp3b_fixes` posthoc timing tests (`assert len(snaps) >= 3` in a 30 s
+budget). On an idle CPU 2 of the 3 still fail, and on a clean HEAD worktree 1 of 2 fails the same way: timing-flaky
+on this laptop, not caused by the PADC edits. Smoke: warm start + guard (Phase-0 BC under the guard, then PPO) ran
+900 s on SF20g without error. Local SF20g pilots (4 workers, 2.5 h): all sample-starved; GUARD has no cut epoch; warm start
+renovates at failure (wait 1.0 epoch) but its factorised student reopens zone cuts -> block PADC_WSG_T (warm start +
+guard) added. Registry: 0-11 PADC_GUARD_T / PADC_TSYM_T / PADC_WS_T, 12-15 PADC_WSG_T, 16-19 PADC_ALL_T (optional).
+Process: `python experiments/process_results.py --namespace sfg_padcfix --baseline PADC_T --baseline-from sfg --policy selected`.
+
+**PADC_CO_T ablation on BcnMixed20g (`bcnmixed20g_ablation`, 2026-11-16, DISPATCHED 2026-11-17: job 29367252 [0-23]).** Robbert asked
+which runs an ablation of PADC_CO needs, then "Yes, build it" (5 seeds). BcnMixed20g is the only Barcelona instance
+where the gate matters (PADC_CO_T 1.25x floor vs PADC_T 1.49x; on bcn40/80 the two are within 0.03x). Grid = actor
+(flat / per-asset / per-asset + gate) x critic (joint + symlog reward / per-asset + linear reward; the asset critic
+always trains on the linear component sum, so the reward is part of that factor): T, PERASSET_T, DECOMP_T, PADC_T,
+PADC_CO_T and the new PERASSET_CO_T (gate + joint critic), seeds 42-46 per cell. Code (uncommitted, `agents/ppo.py`):
+`actor_arch='per_asset_coord'` no longer requires `critic_mode='asset'`; the joint `update_ppo` scores the stored codes
+via `_asset_log_probs`; ANCHOR and joint Phase-0 BC refuse the coordination actor. Test:
+`tests/test_exp5_perasset2.py::test_coord_needs_the_asset_critic` -> `test_coord_with_the_joint_critic_trains_and_reloads`;
+`test_exp5_perasset2.py` + `test_padc_fixes.py` 24 pass, `test_exp5_bcn80diag.py` + `test_exp5_perasset.py` 21 pass.
+Generator `configs/gen_bcnmg_ablation.py` builds every config from `gen_bcnmixed20g.ppo_config` with only the seed
+changed and checks that seed 42 of T / PADC_T / PADC_CO_T regenerates to the dispatched config. Caveat inherited from
+the s42-43 runs: T snapshots every 2 h, the per-asset family every 30 min for 12 h then 3 h (selection granularity).
+Registry: 0-5 new cells s42-43, 6-23 all six cells s44-46; 48 h walltime, ceiling 18.4k SBU.
+Process: `python experiments/process_results.py --namespace bcnmixed20g --baseline T --policy selected`.
+
 Run log (seeds 42-43 = classification, not ranking; "laptop" = Windows, `C:\Program Files\Python313\python.exe -P`):
 
 | date | id | type | code version | command / config | inputs | seed(s) | environment | outputs | status | verified | note |
 |---|---|---|---|---|---|---|---|---|---|---|---|
-| 11-12 | `sfg` | experiment | cf0b486-dirty, `sfg_sync.tar.gz` | `configs/gen_sfg.py` -> `hpc/registries/sfg.json` (72: 0-1 floors, 2-3 SafeReactive, 4-19 heuristics, 20-35 core PPO, 36-71 rest) | `instances/instance_sf20g.json` (c354), `instance_sf38g.json` (c36) | 42, 43 | Snellius, `hpc/submit.sh`, 48 h (36 h heuristics) | `results/sfg/`, `results/sfg_untuned/` | running (job ids: `squeue -u $USER`) | smoke: every config builds guarded, 90 s train per PPO arm | PPO 44 h budget, not exp5's 110 h |
-| 11-12 | `bcnmixed20g` | experiment | cf0b486-dirty, `bcnmixed20g_sync.tar.gz` (17:32) | `configs/gen_bcnmixed20g.py --cand 49 --screen <screen_bgm20.json.gz>` -> `hpc/registries/bcnmixed20g.json` (18: 0 floor, 1 SafeReactive, 2-9 heuristics, 10-17 T / PADC_T / PADC_CO_T / PADC_TS_T) | `instances/instance_bcnmixed20g.json` (`...-bcnmixed20g-c49`) | 42, 43 | Snellius, 48 h (36 h heuristics) | `results/bcnmixed20g/`, `results/bcnmixed20g_untuned/` | running | smoke: 17 non-floor configs build guarded | floor: 50 DP episodes in 48 h untested |
+| 11-12 | `sfg` | experiment | cf0b486-dirty, `sfg_sync.tar.gz` | `configs/gen_sfg.py` -> `hpc/registries/sfg.json` (72: 0-1 floors, 2-3 SafeReactive, 4-19 heuristics, 20-35 core PPO, 36-71 rest) | `instances/instance_sf20g.json` (c354), `instance_sf38g.json` (c36) | 42, 43 | Snellius, `hpc/submit.sh`, 48 h (36 h heuristics) | `results/sfg/`, `results/sfg_untuned/` | LANDED 2026-11-14 (`results/rl_sfg_bcn.tar.gz`, gzip OK, 72/72; floors 50/50 episodes); processed 2026-11-15: best heuristic `holding` on both (1.76x / 1.74x floor); SF20g TS_T -8.3 % vs holding (both seeds), SF38g every PPO arm loses (unguarded zone cuts, pair_hits 5-34) | smoke: every config builds guarded, 90 s train per PPO arm | PPO 44 h budget, not exp5's 110 h |
+| 11-12 | `bcnmixed20g` | experiment | cf0b486-dirty, `bcnmixed20g_sync.tar.gz` (17:32) | `configs/gen_bcnmixed20g.py --cand 49 --screen <screen_bgm20.json.gz>` -> `hpc/registries/bcnmixed20g.json` (18: 0 floor, 1 SafeReactive, 2-9 heuristics, 10-17 T / PADC_T / PADC_CO_T / PADC_TS_T) | `instances/instance_bcnmixed20g.json` (`...-bcnmixed20g-c49`) | 42, 43 | Snellius, 48 h (36 h heuristics) | `results/bcnmixed20g/`, `results/bcnmixed20g_untuned/` | LANDED 2026-11-14 (same archive, 18/18; floor 50/50 episodes); processed 2026-11-15: best heuristic netconcurrency 1.48x floor; PADC_CO_T -15.9 % vs it, 48/50 episodes, both seeds | smoke: 17 non-floor configs build guarded | floor: 50 DP episodes in 48 h untested |
+| 11-16 | `exp5_untuned` | evaluation | 2b64be7-dirty | `configs/exp5u_bcn{20,40,80}_mk_safereactive.json` (reactive, threshold fixed at 1) + `configs/exp5u_<inst>_<best>_fixedbest.json` (the exp5_heuristics winner with its best_params fixed) | `instances/instance_bcn{20,40,80}_mk.json`, `results/exp5_heuristics/*/best_params.json` | 42 (eval seed) | laptop, 6 in parallel, strict TAP gap (no `tap_rel_gap`) | `results/exp5_untuned/` | DONE 11-16 ~11:07; 10 validation + 50 test episodes each. Tuned heuristic 1.420 / 1.699 / 2.093 B (= the 11-08 hand correction 1.419 / 1.698 / 2.091 within 0.1 %); SafeReactive(1) 1.477 / 1.718 / 2.094 B (1.19 / 1.21 / 1.20x floor) | figure `RL Paper/notes/barcelona_policies_2026-11-16/` | clean eval-only replacement for the offset-affected heuristic levels; the env code fix is still not made |
+| 11-15 | `sfg_padcfix` pilots | experiment | 2b64be7-dirty | `configs/gen_sfg_padcfix.py --pilot` -> `configs/_pilot_padcfix_sf20g_{PADC_T,PADC_GUARD_T,PADC_TSYM_T,PADC_WS_T}_s42.json` | `instances/instance_sf20g.json` | 42 | laptop, 4 workers each, 4 in parallel, 2.5 h | `results/_pilot_padcfix/` | DONE 2026-11-15 09:22; selected test (10 episodes): control 193 B (never renovates), GUARD 154 B (0 cut epochs), TSYM 53 B (2.1 cuts/ep), WS 32 B (wait 1.0, 2.0 cuts/ep) | `RL Paper/notes/padc_sf_2026-11-15/pilot_compare.py` | sample-starved (~600 episodes vs 24k on Snellius at 2.5 h); classification only |
+| 11-15 | `sfg_padcfix` | experiment | 2b64be7-dirty, `sfg-padcfix_sync.tar.gz` (delta, 11-15 09:51, 26 files: ppo.py, configs.py, generator, 20 configs, registry, 2 tests) | `configs/gen_sfg_padcfix.py` -> `hpc/registries/sfg_padcfix.json` (20: 0-11 three arms, 12-15 PADC_WSG_T, 16-19 PADC_ALL_T optional) | `instances/instance_sf20g.json`, `instance_sf38g.json` | 42, 43 | Snellius, 48 h | `results/sfg_padcfix/` | DISPATCHED 2026-11-17 from the combined bundle `sfg-padcfix+bcnmixed20g-ablation_sync.tar.gz` (the 26-file bundle was never uploaded): job 29367219 [0-15] running, 29367246 [16-19] (PADC_ALL_T) pending | each config = sfg PADC_T (or exp5 HT_PT_T + PADC for WS) + the named change only | controls = sfg PADC_T |
+| 11-16 | `bcnmixed20g_ablation` | experiment | 2b64be7-dirty, `sfg-padcfix+bcnmixed20g-ablation_sync.tar.gz` (delta, 53 files: the 26 sfg_padcfix files with the new ppo.py, generator, 24 configs, registry, `tests/test_exp5_perasset2.py`) | `configs/gen_bcnmg_ablation.py` -> `hpc/registries/bcnmixed20g_ablation.json` (24: 0-5 PERASSET_T / DECOMP_T / PERASSET_CO_T s42-43, 6-23 all six cells s44-46) | `instances/instance_bcnmixed20g.json` (c49) | 42-46 | Snellius, 48 h (44 h training) | `results/bcnmixed20g/` | DISPATCHED 2026-11-17: job 29367252 [0-23], pending at dispatch | seed 42 of T / PADC_T / PADC_CO_T regenerates to the dispatched configs; smoke 11-16: PERASSET_CO_T s42 ran 900 s on the laptop (4 workers, 112 episodes, snapshots, post-hoc validation selection, resume point) without error, snapshot policies differ so the actor updates | PERASSET_CO_T = new arm (gate + joint critic) |
 | 11-11/12 | `bgm20` screen | simulation | cf0b486-dirty | scratch `bg_screen.py` (archived `RL Paper/notes/bcn_gamma_2026-11-12/scripts/`) | BcnMixed20 Gamma, d_init iid U[0, 1), 500 candidates x 10 `bg_screen` episodes | d_init rng 0 | laptop | `.../bcn_gamma_2026-11-12/data/screen_bgm20.json.gz` | finished | yes (max exact/additive 1.40, candidate 434) | SafeReactive only |
 | 11-12 | `bgm20` floors | analysis | cf0b486-dirty | scratch `bg_eval.py`: ClairvoyantAgent(use_dp=True) vs SafeReactive | candidates 1, 434, 49, 86 | phase `evaluation`, seed 42, test episodes 0-2 | laptop, 9 floors in parallel, 6.7-6.9 h per episode | `.../bcn_gamma_2026-11-12/champions/` | finished | yes | 1.35 / 1.75 / 1.94 / 1.95x; 3 episodes each |
 | 11-11 | `bcnmixed` | experiment | cf0b486-dirty, `bcnmixed_sync.tar.gz` | `configs/gen_bcnmixed.py` -> `hpc/registries/bcnmixed.json` (51) | `instances/instance_bcnmixed{20,40,80}_mk.json` | 42, 43 | Snellius | `results/bcnmixed/` | built; dispatch not confirmed | smoke | Markov twins |
+
+**Tier 0 (2026-12-08, Robbert: Markov out of scope, Gamma only; "do all of these now").**
+- Both batches landed and were processed: `bcnmixed20g` (24 ablation runs) and `sfg_padcfix` (20 runs). Tools:
+  `hpc/fetch_results.py` and `experiments/analyze_seed_level.py`.
+- **Travel-baseline fix** (`env/travel_model.nominal_baseline_tstt`, `BASELINE_REL_GAP = 1e-3`):
+  - Envs built at the strict default are unchanged. This covers every bcnmixed20g / sfg / sfg_padcfix evaluation (no
+    `tap_rel_gap` in their configs).
+  - PPO training under `train_tap_rel_gap` loses the constant baseline bias, so new PPO runs are not bit-comparable
+    with the pre-fix seeds.
+  - Test: `tests/test_travel_baseline.py`.
+- **Critic probe** now compares in the critic's own units. bcnmixed20g: bias -10..-25 %, corr 0.87-0.99. Use
+  `--probe-critic-recompute` for old runs.
+- **R5 wrapper** runs on flat, gated (`per_asset_coord`) and heuristic bases; its own decision is not zone-guarded.
+  Smoke + timing: `hpc/smoke/r5_smoke.py`.
+- **Duration CV**: `hpc/smoke/duration_cv.py`.
+- Test suite: 591 passed, 4 skipped.
+- Run plan: `RL Paper/notes/snellius-run-plan-2026-12-08.md`.
 
 **exp6 (planned, RL Paper decision #25).** If exp5 shows a winning arm, exp6 reruns it with stochastic renovation
 durations (exp5 has sigma_h = 0 in every bcn instance, i.e. deterministic durations). Form open: Wiener drift +
