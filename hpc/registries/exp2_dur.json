@@ -1,0 +1,242 @@
+[
+ {
+  "config": "configs/e2d_bcnmixed20g_cv10_clairvoyant.json",
+  "run_name": null,
+  "seed": null,
+  "block": "floor"
+ },
+ {
+  "config": "configs/e2d_bcnmixed20g_cv10_safereactive.json",
+  "run_name": null,
+  "seed": null,
+  "block": "safe_reactive"
+ },
+ {
+  "config": "configs/e2d_bcnmixed20g_cv10_reactive.json",
+  "run_name": null,
+  "seed": null,
+  "block": "heuristic"
+ },
+ {
+  "config": "configs/e2d_bcnmixed20g_cv10_paced.json",
+  "run_name": null,
+  "seed": null,
+  "block": "heuristic"
+ },
+ {
+  "config": "configs/e2d_bcnmixed20g_cv10_reactiveperasset.json",
+  "run_name": null,
+  "seed": null,
+  "block": "heuristic"
+ },
+ {
+  "config": "configs/e2d_bcnmixed20g_cv10_leadtime.json",
+  "run_name": null,
+  "seed": null,
+  "block": "heuristic"
+ },
+ {
+  "config": "configs/e2d_bcnmixed20g_cv10_netconcurrency.json",
+  "run_name": null,
+  "seed": null,
+  "block": "heuristic"
+ },
+ {
+  "config": "configs/e2d_bcnmixed20g_cv10_holding.json",
+  "run_name": null,
+  "seed": null,
+  "block": "heuristic"
+ },
+ {
+  "config": "configs/e2d_bcnmixed20g_cv10_valuedensity.json",
+  "run_name": null,
+  "seed": null,
+  "block": "heuristic"
+ },
+ {
+  "config": "configs/e2d_bcnmixed20g_cv10_worstfirst.json",
+  "run_name": null,
+  "seed": null,
+  "block": "heuristic"
+ },
+ {
+  "config": "configs/e2d_bcnmixed20g_cv30_clairvoyant.json",
+  "run_name": null,
+  "seed": null,
+  "block": "floor"
+ },
+ {
+  "config": "configs/e2d_bcnmixed20g_cv30_safereactive.json",
+  "run_name": null,
+  "seed": null,
+  "block": "safe_reactive"
+ },
+ {
+  "config": "configs/e2d_bcnmixed20g_cv30_reactive.json",
+  "run_name": null,
+  "seed": null,
+  "block": "heuristic"
+ },
+ {
+  "config": "configs/e2d_bcnmixed20g_cv30_paced.json",
+  "run_name": null,
+  "seed": null,
+  "block": "heuristic"
+ },
+ {
+  "config": "configs/e2d_bcnmixed20g_cv30_reactiveperasset.json",
+  "run_name": null,
+  "seed": null,
+  "block": "heuristic"
+ },
+ {
+  "config": "configs/e2d_bcnmixed20g_cv30_leadtime.json",
+  "run_name": null,
+  "seed": null,
+  "block": "heuristic"
+ },
+ {
+  "config": "configs/e2d_bcnmixed20g_cv30_netconcurrency.json",
+  "run_name": null,
+  "seed": null,
+  "block": "heuristic"
+ },
+ {
+  "config": "configs/e2d_bcnmixed20g_cv30_holding.json",
+  "run_name": null,
+  "seed": null,
+  "block": "heuristic"
+ },
+ {
+  "config": "configs/e2d_bcnmixed20g_cv30_valuedensity.json",
+  "run_name": null,
+  "seed": null,
+  "block": "heuristic"
+ },
+ {
+  "config": "configs/e2d_bcnmixed20g_cv30_worstfirst.json",
+  "run_name": null,
+  "seed": null,
+  "block": "heuristic"
+ },
+ {
+  "config": "configs/e2d_bcnmixed20g_cv10_T_s42.json",
+  "run_name": null,
+  "seed": null,
+  "block": "T"
+ },
+ {
+  "config": "configs/e2d_bcnmixed20g_cv10_PADC_CO_T_s42.json",
+  "run_name": null,
+  "seed": null,
+  "block": "PADC_CO_T"
+ },
+ {
+  "config": "configs/e2d_bcnmixed20g_cv30_T_s42.json",
+  "run_name": null,
+  "seed": null,
+  "block": "T"
+ },
+ {
+  "config": "configs/e2d_bcnmixed20g_cv30_PADC_CO_T_s42.json",
+  "run_name": null,
+  "seed": null,
+  "block": "PADC_CO_T"
+ },
+ {
+  "config": "configs/e2d_bcnmixed20g_cv10_T_s43.json",
+  "run_name": null,
+  "seed": null,
+  "block": "T"
+ },
+ {
+  "config": "configs/e2d_bcnmixed20g_cv10_PADC_CO_T_s43.json",
+  "run_name": null,
+  "seed": null,
+  "block": "PADC_CO_T"
+ },
+ {
+  "config": "configs/e2d_bcnmixed20g_cv30_T_s43.json",
+  "run_name": null,
+  "seed": null,
+  "block": "T"
+ },
+ {
+  "config": "configs/e2d_bcnmixed20g_cv30_PADC_CO_T_s43.json",
+  "run_name": null,
+  "seed": null,
+  "block": "PADC_CO_T"
+ },
+ {
+  "config": "configs/e2d_bcnmixed20g_cv10_T_s44.json",
+  "run_name": null,
+  "seed": null,
+  "block": "T"
+ },
+ {
+  "config": "configs/e2d_bcnmixed20g_cv10_PADC_CO_T_s44.json",
+  "run_name": null,
+  "seed": null,
+  "block": "PADC_CO_T"
+ },
+ {
+  "config": "configs/e2d_bcnmixed20g_cv30_T_s44.json",
+  "run_name": null,
+  "seed": null,
+  "block": "T"
+ },
+ {
+  "config": "configs/e2d_bcnmixed20g_cv30_PADC_CO_T_s44.json",
+  "run_name": null,
+  "seed": null,
+  "block": "PADC_CO_T"
+ },
+ {
+  "config": "configs/e2d_bcnmixed20g_cv10_T_s45.json",
+  "run_name": null,
+  "seed": null,
+  "block": "T"
+ },
+ {
+  "config": "configs/e2d_bcnmixed20g_cv10_PADC_CO_T_s45.json",
+  "run_name": null,
+  "seed": null,
+  "block": "PADC_CO_T"
+ },
+ {
+  "config": "configs/e2d_bcnmixed20g_cv30_T_s45.json",
+  "run_name": null,
+  "seed": null,
+  "block": "T"
+ },
+ {
+  "config": "configs/e2d_bcnmixed20g_cv30_PADC_CO_T_s45.json",
+  "run_name": null,
+  "seed": null,
+  "block": "PADC_CO_T"
+ },
+ {
+  "config": "configs/e2d_bcnmixed20g_cv10_T_s46.json",
+  "run_name": null,
+  "seed": null,
+  "block": "T"
+ },
+ {
+  "config": "configs/e2d_bcnmixed20g_cv10_PADC_CO_T_s46.json",
+  "run_name": null,
+  "seed": null,
+  "block": "PADC_CO_T"
+ },
+ {
+  "config": "configs/e2d_bcnmixed20g_cv30_T_s46.json",
+  "run_name": null,
+  "seed": null,
+  "block": "T"
+ },
+ {
+  "config": "configs/e2d_bcnmixed20g_cv30_PADC_CO_T_s46.json",
+  "run_name": null,
+  "seed": null,
+  "block": "PADC_CO_T"
+ }
+]

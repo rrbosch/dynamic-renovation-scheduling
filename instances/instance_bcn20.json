@@ -476,5 +476,6 @@
     ],
     "n_lifted": 0,
     "applied": "2026-09-29 decision #15"
-  }
+  },
+  "heuristic_safeguard": "zone_cut"
 }

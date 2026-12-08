@@ -1,0 +1,422 @@
+[
+ {
+  "config": "configs/e1_sf20g_T_s42.json",
+  "run_name": null,
+  "seed": null,
+  "block": "T"
+ },
+ {
+  "config": "configs/e1_sf20g_PERASSET_T_s42.json",
+  "run_name": null,
+  "seed": null,
+  "block": "PERASSET_T"
+ },
+ {
+  "config": "configs/e1_sf20g_DECOMP_T_s42.json",
+  "run_name": null,
+  "seed": null,
+  "block": "DECOMP_T"
+ },
+ {
+  "config": "configs/e1_sf20g_PADC_T_s42.json",
+  "run_name": null,
+  "seed": null,
+  "block": "PADC_T"
+ },
+ {
+  "config": "configs/e1_sf20g_PADC_CO_T_s42.json",
+  "run_name": null,
+  "seed": null,
+  "block": "PADC_CO_T"
+ },
+ {
+  "config": "configs/e1_sf20g_PERASSET_CO_T_s42.json",
+  "run_name": null,
+  "seed": null,
+  "block": "PERASSET_CO_T"
+ },
+ {
+  "config": "configs/e1_sf20g_PADC_ALL_T_s42.json",
+  "run_name": null,
+  "seed": null,
+  "block": "PADC_ALL_T"
+ },
+ {
+  "config": "configs/e1_sf38g_T_s42.json",
+  "run_name": null,
+  "seed": null,
+  "block": "T"
+ },
+ {
+  "config": "configs/e1_sf38g_PERASSET_T_s42.json",
+  "run_name": null,
+  "seed": null,
+  "block": "PERASSET_T"
+ },
+ {
+  "config": "configs/e1_sf38g_DECOMP_T_s42.json",
+  "run_name": null,
+  "seed": null,
+  "block": "DECOMP_T"
+ },
+ {
+  "config": "configs/e1_sf38g_PADC_T_s42.json",
+  "run_name": null,
+  "seed": null,
+  "block": "PADC_T"
+ },
+ {
+  "config": "configs/e1_sf38g_PADC_CO_T_s42.json",
+  "run_name": null,
+  "seed": null,
+  "block": "PADC_CO_T"
+ },
+ {
+  "config": "configs/e1_sf38g_PERASSET_CO_T_s42.json",
+  "run_name": null,
+  "seed": null,
+  "block": "PERASSET_CO_T"
+ },
+ {
+  "config": "configs/e1_sf38g_PADC_ALL_T_s42.json",
+  "run_name": null,
+  "seed": null,
+  "block": "PADC_ALL_T"
+ },
+ {
+  "config": "configs/e1_sf20g_T_s43.json",
+  "run_name": null,
+  "seed": null,
+  "block": "T"
+ },
+ {
+  "config": "configs/e1_sf20g_PERASSET_T_s43.json",
+  "run_name": null,
+  "seed": null,
+  "block": "PERASSET_T"
+ },
+ {
+  "config": "configs/e1_sf20g_DECOMP_T_s43.json",
+  "run_name": null,
+  "seed": null,
+  "block": "DECOMP_T"
+ },
+ {
+  "config": "configs/e1_sf20g_PADC_T_s43.json",
+  "run_name": null,
+  "seed": null,
+  "block": "PADC_T"
+ },
+ {
+  "config": "configs/e1_sf20g_PADC_CO_T_s43.json",
+  "run_name": null,
+  "seed": null,
+  "block": "PADC_CO_T"
+ },
+ {
+  "config": "configs/e1_sf20g_PERASSET_CO_T_s43.json",
+  "run_name": null,
+  "seed": null,
+  "block": "PERASSET_CO_T"
+ },
+ {
+  "config": "configs/e1_sf20g_PADC_ALL_T_s43.json",
+  "run_name": null,
+  "seed": null,
+  "block": "PADC_ALL_T"
+ },
+ {
+  "config": "configs/e1_sf38g_T_s43.json",
+  "run_name": null,
+  "seed": null,
+  "block": "T"
+ },
+ {
+  "config": "configs/e1_sf38g_PERASSET_T_s43.json",
+  "run_name": null,
+  "seed": null,
+  "block": "PERASSET_T"
+ },
+ {
+  "config": "configs/e1_sf38g_DECOMP_T_s43.json",
+  "run_name": null,
+  "seed": null,
+  "block": "DECOMP_T"
+ },
+ {
+  "config": "configs/e1_sf38g_PADC_T_s43.json",
+  "run_name": null,
+  "seed": null,
+  "block": "PADC_T"
+ },
+ {
+  "config": "configs/e1_sf38g_PADC_CO_T_s43.json",
+  "run_name": null,
+  "seed": null,
+  "block": "PADC_CO_T"
+ },
+ {
+  "config": "configs/e1_sf38g_PERASSET_CO_T_s43.json",
+  "run_name": null,
+  "seed": null,
+  "block": "PERASSET_CO_T"
+ },
+ {
+  "config": "configs/e1_sf38g_PADC_ALL_T_s43.json",
+  "run_name": null,
+  "seed": null,
+  "block": "PADC_ALL_T"
+ },
+ {
+  "config": "configs/e1_sf20g_T_s44.json",
+  "run_name": null,
+  "seed": null,
+  "block": "T"
+ },
+ {
+  "config": "configs/e1_sf20g_PERASSET_T_s44.json",
+  "run_name": null,
+  "seed": null,
+  "block": "PERASSET_T"
+ },
+ {
+  "config": "configs/e1_sf20g_DECOMP_T_s44.json",
+  "run_name": null,
+  "seed": null,
+  "block": "DECOMP_T"
+ },
+ {
+  "config": "configs/e1_sf20g_PADC_T_s44.json",
+  "run_name": null,
+  "seed": null,
+  "block": "PADC_T"
+ },
+ {
+  "config": "configs/e1_sf20g_PADC_CO_T_s44.json",
+  "run_name": null,
+  "seed": null,
+  "block": "PADC_CO_T"
+ },
+ {
+  "config": "configs/e1_sf20g_PERASSET_CO_T_s44.json",
+  "run_name": null,
+  "seed": null,
+  "block": "PERASSET_CO_T"
+ },
+ {
+  "config": "configs/e1_sf20g_PADC_ALL_T_s44.json",
+  "run_name": null,
+  "seed": null,
+  "block": "PADC_ALL_T"
+ },
+ {
+  "config": "configs/e1_sf38g_T_s44.json",
+  "run_name": null,
+  "seed": null,
+  "block": "T"
+ },
+ {
+  "config": "configs/e1_sf38g_PERASSET_T_s44.json",
+  "run_name": null,
+  "seed": null,
+  "block": "PERASSET_T"
+ },
+ {
+  "config": "configs/e1_sf38g_DECOMP_T_s44.json",
+  "run_name": null,
+  "seed": null,
+  "block": "DECOMP_T"
+ },
+ {
+  "config": "configs/e1_sf38g_PADC_T_s44.json",
+  "run_name": null,
+  "seed": null,
+  "block": "PADC_T"
+ },
+ {
+  "config": "configs/e1_sf38g_PADC_CO_T_s44.json",
+  "run_name": null,
+  "seed": null,
+  "block": "PADC_CO_T"
+ },
+ {
+  "config": "configs/e1_sf38g_PERASSET_CO_T_s44.json",
+  "run_name": null,
+  "seed": null,
+  "block": "PERASSET_CO_T"
+ },
+ {
+  "config": "configs/e1_sf38g_PADC_ALL_T_s44.json",
+  "run_name": null,
+  "seed": null,
+  "block": "PADC_ALL_T"
+ },
+ {
+  "config": "configs/e1_sf20g_T_s45.json",
+  "run_name": null,
+  "seed": null,
+  "block": "T"
+ },
+ {
+  "config": "configs/e1_sf20g_PERASSET_T_s45.json",
+  "run_name": null,
+  "seed": null,
+  "block": "PERASSET_T"
+ },
+ {
+  "config": "configs/e1_sf20g_DECOMP_T_s45.json",
+  "run_name": null,
+  "seed": null,
+  "block": "DECOMP_T"
+ },
+ {
+  "config": "configs/e1_sf20g_PADC_T_s45.json",
+  "run_name": null,
+  "seed": null,
+  "block": "PADC_T"
+ },
+ {
+  "config": "configs/e1_sf20g_PADC_CO_T_s45.json",
+  "run_name": null,
+  "seed": null,
+  "block": "PADC_CO_T"
+ },
+ {
+  "config": "configs/e1_sf20g_PERASSET_CO_T_s45.json",
+  "run_name": null,
+  "seed": null,
+  "block": "PERASSET_CO_T"
+ },
+ {
+  "config": "configs/e1_sf20g_PADC_ALL_T_s45.json",
+  "run_name": null,
+  "seed": null,
+  "block": "PADC_ALL_T"
+ },
+ {
+  "config": "configs/e1_sf38g_T_s45.json",
+  "run_name": null,
+  "seed": null,
+  "block": "T"
+ },
+ {
+  "config": "configs/e1_sf38g_PERASSET_T_s45.json",
+  "run_name": null,
+  "seed": null,
+  "block": "PERASSET_T"
+ },
+ {
+  "config": "configs/e1_sf38g_DECOMP_T_s45.json",
+  "run_name": null,
+  "seed": null,
+  "block": "DECOMP_T"
+ },
+ {
+  "config": "configs/e1_sf38g_PADC_T_s45.json",
+  "run_name": null,
+  "seed": null,
+  "block": "PADC_T"
+ },
+ {
+  "config": "configs/e1_sf38g_PADC_CO_T_s45.json",
+  "run_name": null,
+  "seed": null,
+  "block": "PADC_CO_T"
+ },
+ {
+  "config": "configs/e1_sf38g_PERASSET_CO_T_s45.json",
+  "run_name": null,
+  "seed": null,
+  "block": "PERASSET_CO_T"
+ },
+ {
+  "config": "configs/e1_sf38g_PADC_ALL_T_s45.json",
+  "run_name": null,
+  "seed": null,
+  "block": "PADC_ALL_T"
+ },
+ {
+  "config": "configs/e1_sf20g_T_s46.json",
+  "run_name": null,
+  "seed": null,
+  "block": "T"
+ },
+ {
+  "config": "configs/e1_sf20g_PERASSET_T_s46.json",
+  "run_name": null,
+  "seed": null,
+  "block": "PERASSET_T"
+ },
+ {
+  "config": "configs/e1_sf20g_DECOMP_T_s46.json",
+  "run_name": null,
+  "seed": null,
+  "block": "DECOMP_T"
+ },
+ {
+  "config": "configs/e1_sf20g_PADC_T_s46.json",
+  "run_name": null,
+  "seed": null,
+  "block": "PADC_T"
+ },
+ {
+  "config": "configs/e1_sf20g_PADC_CO_T_s46.json",
+  "run_name": null,
+  "seed": null,
+  "block": "PADC_CO_T"
+ },
+ {
+  "config": "configs/e1_sf20g_PERASSET_CO_T_s46.json",
+  "run_name": null,
+  "seed": null,
+  "block": "PERASSET_CO_T"
+ },
+ {
+  "config": "configs/e1_sf20g_PADC_ALL_T_s46.json",
+  "run_name": null,
+  "seed": null,
+  "block": "PADC_ALL_T"
+ },
+ {
+  "config": "configs/e1_sf38g_T_s46.json",
+  "run_name": null,
+  "seed": null,
+  "block": "T"
+ },
+ {
+  "config": "configs/e1_sf38g_PERASSET_T_s46.json",
+  "run_name": null,
+  "seed": null,
+  "block": "PERASSET_T"
+ },
+ {
+  "config": "configs/e1_sf38g_DECOMP_T_s46.json",
+  "run_name": null,
+  "seed": null,
+  "block": "DECOMP_T"
+ },
+ {
+  "config": "configs/e1_sf38g_PADC_T_s46.json",
+  "run_name": null,
+  "seed": null,
+  "block": "PADC_T"
+ },
+ {
+  "config": "configs/e1_sf38g_PADC_CO_T_s46.json",
+  "run_name": null,
+  "seed": null,
+  "block": "PADC_CO_T"
+ },
+ {
+  "config": "configs/e1_sf38g_PERASSET_CO_T_s46.json",
+  "run_name": null,
+  "seed": null,
+  "block": "PERASSET_CO_T"
+ },
+ {
+  "config": "configs/e1_sf38g_PADC_ALL_T_s46.json",
+  "run_name": null,
+  "seed": null,
+  "block": "PADC_ALL_T"
+ }
+]
