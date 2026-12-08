@@ -5,7 +5,7 @@
 # Usage (login node, ~/Code_v2):
 #   sbatch --job-name=rl_screen_bcn40g hpc/screen_bcn.sh bcnmixed40g
 #   sbatch --job-name=rl_screen_bcn80g hpc/screen_bcn.sh bcnmixed80g
-# Then: python -P experiments/screen_dinit.py top results/_screen/<inst>.json
+# Then: python experiments/screen_dinit.py top results/_screen/<inst>.json
 #       python configs/gen_paper_exp.py --screen-floors <inst> results/_screen/<inst>.json
 #       WALLTIME=36:00:00 bash hpc/submit.sh hpc/registries/bcn_screen_floors_<inst>.json 0-5
 #SBATCH --job-name=rl_screen
@@ -25,7 +25,7 @@ cd ~/Code_v2/
 mkdir -p hpc/logs results/_screen
 export OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1
 echo "[screen] $INST host=$(hostname) start=$(date -Is)"
-PYTHONPATH=. python -P experiments/screen_dinit.py run "instances/instance_${INST}.json" "results/_screen/${INST}.json" \
+PYTHONPATH=. python experiments/screen_dinit.py run "instances/instance_${INST}.json" "results/_screen/${INST}.json" \
     --n-cand 500 --n-roll 10 --workers "${SLURM_CPUS_PER_TASK:-128}" --cand-seed 0
-python -P experiments/screen_dinit.py top "results/_screen/${INST}.json" --k 10
+python experiments/screen_dinit.py top "results/_screen/${INST}.json" --k 10
 echo "[screen] done=$(date -Is)"
