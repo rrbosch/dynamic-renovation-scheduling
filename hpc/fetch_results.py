@@ -43,7 +43,7 @@ for ns in {nss}; do
     d=${{d%/}}; n=${{d##*/}}
     if [ -f "$d/eval_curve.csv" ] || [ -d "$d/snapshots" ]; then c=rl
     elif [ -f "$d/best_params.json" ]; then c=heuristic; else c=other; fi
-    if [ -d "$d/posthoc_eval_selected" ]; then p=1; else p=0; fi
+    if [ -d "$d/posthoc_eval_selected" ] || grep -q '"final_val"' "$d/selected.json" 2>/dev/null; then p=1; else p=0; fi
     echo "RUN $ns $n $c $p"
   done
 done
@@ -96,7 +96,9 @@ def local_rows(nss: list[str], local_root: Path) -> list[tuple[str, str, str, bo
     for ns in nss:
         base = local_root / "results" / ns
         for d in sorted(p for p in base.glob("*") if p.is_dir()):
-            rows.append((ns, d.name, classify(d), (d / "posthoc_eval_selected").is_dir()))
+            sel = d / "selected.json"
+            final_won = sel.exists() and '"final_val"' in sel.read_text()   # final agent selected: posthoc_eval/
+            rows.append((ns, d.name, classify(d), (d / "posthoc_eval_selected").is_dir() or final_won))
     return rows
 
 
@@ -132,6 +134,8 @@ def main() -> None:
     ap.add_argument("--max-gb", type=float, default=5.0, help="ask before downloading more than this")
     ap.add_argument("--yes", action="store_true", help="do not ask, even above --max-gb")
     ap.add_argument("--dry-run", action="store_true", help="remote checks + size estimate only")
+    ap.add_argument("--exclude", action="append", default=[],
+                    help="extra tar --exclude pattern (e.g. a run dir still being written); repeatable")
     a = ap.parse_args()
 
     nss = a.namespaces
@@ -153,7 +157,8 @@ def main() -> None:
         return
 
     print(f"\npacking ~/{archive} on {a.host} ...")
-    ssh(a.host, f"cd {root} && tar czf ~/{shlex.quote(archive)} --exclude='*.pkl' {paths}")
+    excl = " ".join(f"--exclude={shlex.quote(x)}" for x in a.exclude)
+    ssh(a.host, f"cd {root} && tar czf ~/{shlex.quote(archive)} --exclude='*.pkl' {excl} {paths}")
     size = int(ssh(a.host, f"stat -c %s ~/{shlex.quote(archive)}").strip())
     print(f"archive size: {size / 1e9:.3f} GB")
     if size > a.max_gb * 1e9 and not a.yes:
