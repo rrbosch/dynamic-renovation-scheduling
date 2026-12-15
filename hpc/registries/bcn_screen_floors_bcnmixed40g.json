@@ -1,0 +1,38 @@
+[
+ {
+  "config": "configs/scr_bcnmixed40g_c217_clairvoyant.json",
+  "run_name": null,
+  "seed": null,
+  "block": "screen_floor"
+ },
+ {
+  "config": "configs/scr_bcnmixed40g_c217_safereactive.json",
+  "run_name": null,
+  "seed": null,
+  "block": "screen_safereactive"
+ },
+ {
+  "config": "configs/scr_bcnmixed40g_c112_clairvoyant.json",
+  "run_name": null,
+  "seed": null,
+  "block": "screen_floor"
+ },
+ {
+  "config": "configs/scr_bcnmixed40g_c112_safereactive.json",
+  "run_name": null,
+  "seed": null,
+  "block": "screen_safereactive"
+ },
+ {
+  "config": "configs/scr_bcnmixed40g_c323_clairvoyant.json",
+  "run_name": null,
+  "seed": null,
+  "block": "screen_floor"
+ },
+ {
+  "config": "configs/scr_bcnmixed40g_c323_safereactive.json",
+  "run_name": null,
+  "seed": null,
+  "block": "screen_safereactive"
+ }
+]

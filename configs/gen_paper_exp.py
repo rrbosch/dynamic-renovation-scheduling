@@ -135,6 +135,8 @@ def floor(inst: str, ns: str, base: str, n_episodes: int = 50) -> dict:
     cfg['instance'] = f'instances/instance_{inst}.json'
     cfg['run_name'] = f'{ns}/{inst}_clairvoyant'
     cfg['training']['n_eval_episodes'] = n_episodes
+    if n_episodes != 50:      # run.py's final evaluation reads final_eval_episodes (default 50)
+        cfg['training']['final_eval_episodes'] = n_episodes
     return cfg
 
 

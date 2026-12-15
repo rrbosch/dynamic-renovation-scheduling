@@ -1,0 +1,21 @@
+{
+  "network": "barcelona",
+  "tap_backend": "algb",
+  "seed": 42,
+  "instance": "instances/_screen/instance_bcnmixed40g_c112.json",
+  "training": {
+    "n_episodes": 1,
+    "n_eval_episodes": 3,
+    "n_workers": 16,
+    "eval_seed": 42,
+    "final_eval_episodes": 3
+  },
+  "agent": {
+    "agent_type": "clairvoyant",
+    "extra": {
+      "use_dp": true,
+      "time_budget_s": 97200
+    }
+  },
+  "run_name": "bcn_screen/bcnmixed40g_c112_clairvoyant"
+}
